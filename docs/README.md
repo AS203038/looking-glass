@@ -34,12 +34,14 @@ This `docs/` tree is the authoritative documentation for operators, contributors
 │   ├── server/main.go       # Looking Glass HTTP/2 daemon (embeds WebUI)
 │   └── cli/                 # lg-cli (cobra subcommands)
 ├── pkg/                     # Reusable Go packages
+│   ├── bmp/                 # RFC 7854 BMP collector & Redis RIB store
 │   ├── errs/                # Sentinel errors surfaced to clients
 │   ├── http/                # HTTP/2 listener, middleware chain
-│   │   ├── grpc/            # ConnectRPC service + health checker
+│   │   ├── grpc/            # ConnectRPC service, versioning & health checker
 │   │   └── webui/           # /_app/env.js runtime-config injector
-│   ├── routers/             # Template registry + bundled *.yml
-│   └── utils/               # Config, SSH, IP/CIDR, sanitisers, TLS, version
+│   ├── logging/             # Component-tagged structured slog logger
+│   ├── routers/             # Template registry, bundled *.yml & parse/ parsers
+│   └── utils/               # Config, SSH, NETCONF, IP/CIDR, sanitisers, TLS, version
 ├── protobuf/                # buf-managed .proto + generated Go/TS
 ├── webui/                   # SvelteKit 5 + Tailwind 4 + Catppuccin UI
 ├── example.config.yaml      # Annotated reference config

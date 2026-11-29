@@ -22,6 +22,7 @@ const (
 
 	maxEmptyHScanRounds = 64
 	hmgetBatchSize      = 500
+	bmpStreamBatchSize  = 500
 )
 
 // PeerInfo records BGP peer session status retrieved via BMP.
@@ -615,4 +616,348 @@ func fetchRoutesFromIndexMembers(ctx context.Context, rdb *redis.Client, router 
 		}
 	}
 	return routes, nil
+}
+
+// emitRouteBatches delivers routes to onBatch in chunks of at most bmpStreamBatchSize.
+func emitRouteBatches(routes []RouteInfo, onBatch func([]RouteInfo) error) error {
+	if onBatch == nil || len(routes) == 0 {
+		return nil
+	}
+	for start := 0; start < len(routes); start += bmpStreamBatchSize {
+		end := start + bmpStreamBatchSize
+		if end > len(routes) {
+			end = len(routes)
+		}
+		if err := onBatch(routes[start:end]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// StreamBMPPeers streams BGP peers for router in HScan batches to onBatch.
+func StreamBMPPeers(ctx context.Context, rdb *redis.Client, router string, onBatch func([]PeerInfo) error) error {
+	if rdb == nil || onBatch == nil {
+		return nil
+	}
+	key := redisBMPPeersPrefix + router
+	cursor := uint64(0)
+	for {
+		keys, nextCursor, err := rdb.HScan(ctx, key, cursor, "*", bmpStreamBatchSize).Result()
+		if err != nil {
+			return err
+		}
+		batch := make([]PeerInfo, 0, len(keys)/2)
+		for i := 0; i+1 < len(keys); i += 2 {
+			var peer PeerInfo
+			if err := json.Unmarshal([]byte(keys[i+1]), &peer); err == nil {
+				batch = append(batch, peer)
+			}
+		}
+		if len(batch) > 0 {
+			if err := onBatch(batch); err != nil {
+				return err
+			}
+		}
+		cursor = nextCursor
+		if cursor == 0 {
+			break
+		}
+	}
+	return nil
+}
+
+// StreamBMPPeerRoutes streams peer RIB routes matching queryType to onBatch.
+// When limit > 0, it streams up to one bounded page starting at cursor and returns
+// the next cursor; when limit <= 0, it streams the full RIB starting at cursor.
+func StreamBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router, peerIP, queryType string, cursor uint64, limit int64, onBatch func([]RouteInfo) error) (uint64, error) {
+	if rdb == nil {
+		return 0, nil
+	}
+	ribKey := redisBMPRibPrefix + router + ":" + peerIP
+	bounded := limit > 0
+	if bounded && limit > 50000 {
+		limit = 50000
+	}
+
+	var emitted int64
+	emptyRounds := 0
+	for {
+		scanCount := int64(bmpStreamBatchSize)
+		if bounded {
+			rem := limit - emitted
+			if rem <= 0 {
+				break
+			}
+			if rem < scanCount {
+				scanCount = rem
+			}
+		}
+		keys, nextCursor, err := rdb.HScan(ctx, ribKey, cursor, "*", scanCount).Result()
+		if err != nil {
+			return 0, err
+		}
+		batch := make([]RouteInfo, 0, len(keys)/2)
+		for i := 0; i+1 < len(keys); i += 2 {
+			var r RouteInfo
+			if err := json.Unmarshal([]byte(keys[i+1]), &r); err == nil && matchQueryType(r, queryType) {
+				batch = append(batch, r)
+			}
+		}
+		if len(batch) > 0 {
+			emptyRounds = 0
+			emitted += int64(len(batch))
+			if err := emitRouteBatches(batch, onBatch); err != nil {
+				return 0, err
+			}
+		} else if bounded {
+			emptyRounds++
+		}
+		cursor = nextCursor
+		if cursor == 0 {
+			break
+		}
+		if bounded && (emitted >= limit || emptyRounds >= maxEmptyHScanRounds) {
+			break
+		}
+	}
+	return cursor, nil
+}
+
+// StreamBMPRoutesByPrefix streams matching prefix/LPM routes across all peers on router.
+func StreamBMPRoutesByPrefix(ctx context.Context, rdb *redis.Client, router, targetPrefix string, onBatch func([]RouteInfo) error) error {
+	if rdb == nil {
+		return nil
+	}
+	var peers []PeerInfo
+	if err := StreamBMPPeers(ctx, rdb, router, func(b []PeerInfo) error {
+		peers = append(peers, b...)
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	foundExact := false
+	if strings.Contains(targetPrefix, "/") {
+		batch := make([]RouteInfo, 0, min(len(peers), bmpStreamBatchSize))
+		for _, p := range peers {
+			ribKey := redisBMPRibPrefix + router + ":" + p.IP
+			val, err := rdb.HGet(ctx, ribKey, targetPrefix).Result()
+			if err == nil {
+				var r RouteInfo
+				if err := json.Unmarshal([]byte(val), &r); err == nil {
+					foundExact = true
+					batch = append(batch, r)
+					if len(batch) >= bmpStreamBatchSize {
+						if onBatch != nil {
+							if err := onBatch(batch); err != nil {
+								return err
+							}
+						}
+						batch = batch[:0]
+					}
+				}
+			}
+		}
+		if len(batch) > 0 && onBatch != nil {
+			if err := onBatch(batch); err != nil {
+				return err
+			}
+		}
+	}
+
+	if !foundExact {
+		candidates := generateIPPrefixes(targetPrefix)
+		if len(candidates) > 0 {
+			batch := make([]RouteInfo, 0, min(len(peers), bmpStreamBatchSize))
+			for _, p := range peers {
+				ribKey := redisBMPRibPrefix + router + ":" + p.IP
+				res, err := rdb.HMGet(ctx, ribKey, candidates...).Result()
+				if err == nil {
+					for _, val := range res {
+						if val != nil {
+							if valStr, ok := val.(string); ok && valStr != "" {
+								var r RouteInfo
+								if err := json.Unmarshal([]byte(valStr), &r); err == nil {
+									batch = append(batch, r)
+									if len(batch) >= bmpStreamBatchSize {
+										if onBatch != nil {
+											if err := onBatch(batch); err != nil {
+												return err
+											}
+										}
+										batch = batch[:0]
+									}
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+			if len(batch) > 0 && onBatch != nil {
+				if err := onBatch(batch); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// StreamBMPRoutesByCommunity streams all routes tagged with community across all peers on router.
+func StreamBMPRoutesByCommunity(ctx context.Context, rdb *redis.Client, router, community string, onBatch func([]RouteInfo) error) error {
+	if rdb == nil {
+		return nil
+	}
+	members, err := rdb.SMembers(ctx, communityIndexKey(router, community)).Result()
+	if err != nil {
+		return err
+	}
+	return streamRoutesFromIndexMembers(ctx, rdb, router, members, onBatch)
+}
+
+// StreamBMPRoutesByLargeCommunity streams all routes tagged with largeCommunity across all peers on router.
+func StreamBMPRoutesByLargeCommunity(ctx context.Context, rdb *redis.Client, router, largeCommunity string, onBatch func([]RouteInfo) error) error {
+	if rdb == nil {
+		return nil
+	}
+	members, err := rdb.SMembers(ctx, largeCommunityIndexKey(router, largeCommunity)).Result()
+	if err != nil {
+		return err
+	}
+	return streamRoutesFromIndexMembers(ctx, rdb, router, members, onBatch)
+}
+
+// StreamBMPRoutesByASPath streams all routes matching pattern across all peers on router.
+func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pattern string, onBatch func([]RouteInfo) error) error {
+	if rdb == nil {
+		return nil
+	}
+	asns := extractASNsFromPattern(pattern)
+	if len(asns) > 0 {
+		keys := make([]string, 0, len(asns))
+		for _, asn := range asns {
+			keys = append(keys, asIndexKey(router, asn))
+		}
+		var (
+			members []string
+			err     error
+		)
+		if len(keys) == 1 {
+			members, err = rdb.SMembers(ctx, keys[0]).Result()
+		} else {
+			members, err = rdb.SInter(ctx, keys...).Result()
+		}
+		if err != nil {
+			return err
+		}
+		re, err := compileASPathRegex(pattern)
+		if err != nil {
+			return err
+		}
+		scratch := make([]byte, 0, 128)
+		return streamRoutesFromIndexMembers(ctx, rdb, router, members, func(batch []RouteInfo) error {
+			matched := make([]RouteInfo, 0, len(batch))
+			for _, r := range batch {
+				var ok bool
+				ok, scratch = matchASPathBytes(re, r.ASPath, scratch)
+				if ok {
+					matched = append(matched, r)
+				}
+			}
+			if len(matched) > 0 && onBatch != nil {
+				return onBatch(matched)
+			}
+			return nil
+		})
+	}
+
+	re, err := compileASPathRegex(pattern)
+	if err != nil {
+		return err
+	}
+	var peers []PeerInfo
+	if err := StreamBMPPeers(ctx, rdb, router, func(b []PeerInfo) error {
+		peers = append(peers, b...)
+		return nil
+	}); err != nil {
+		return err
+	}
+	scratch := make([]byte, 0, 128)
+	for _, p := range peers {
+		ribKey := redisBMPRibPrefix + router + ":" + p.IP
+		cursor := uint64(0)
+		for {
+			keys, nextCursor, err := rdb.HScan(ctx, ribKey, cursor, "*", bmpStreamBatchSize).Result()
+			if err != nil {
+				break
+			}
+			batch := make([]RouteInfo, 0, len(keys)/2)
+			for i := 0; i+1 < len(keys); i += 2 {
+				var r RouteInfo
+				if err := json.Unmarshal([]byte(keys[i+1]), &r); err == nil && r.Accepted {
+					var ok bool
+					ok, scratch = matchASPathBytes(re, r.ASPath, scratch)
+					if ok {
+						batch = append(batch, r)
+					}
+				}
+			}
+			if len(batch) > 0 {
+				if err := emitRouteBatches(batch, onBatch); err != nil {
+					return err
+				}
+			}
+			cursor = nextCursor
+			if cursor == 0 {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// streamRoutesFromIndexMembers fetches RouteInfo objects in hmgetBatchSize chunks
+// and passes each decoded batch directly to onBatch.
+func streamRoutesFromIndexMembers(ctx context.Context, rdb *redis.Client, router string, members []string, onBatch func([]RouteInfo) error) error {
+	if len(members) == 0 {
+		return nil
+	}
+
+	byPeer := make(map[string][]string)
+	for _, m := range members {
+		if peerIP, prefix, ok := strings.Cut(m, ":"); ok {
+			byPeer[peerIP] = append(byPeer[peerIP], prefix)
+		}
+	}
+
+	for peerIP, prefixes := range byPeer {
+		ribKey := redisBMPRibPrefix + router + ":" + peerIP
+		for start := 0; start < len(prefixes); start += hmgetBatchSize {
+			end := start + hmgetBatchSize
+			if end > len(prefixes) {
+				end = len(prefixes)
+			}
+			vals, err := rdb.HMGet(ctx, ribKey, prefixes[start:end]...).Result()
+			if err != nil {
+				continue
+			}
+			batch := make([]RouteInfo, 0, len(vals))
+			for _, val := range vals {
+				if valStr, ok := val.(string); ok && valStr != "" {
+					var r RouteInfo
+					if err := json.Unmarshal([]byte(valStr), &r); err == nil {
+						batch = append(batch, r)
+					}
+				}
+			}
+			if len(batch) > 0 && onBatch != nil {
+				if err := onBatch(batch); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

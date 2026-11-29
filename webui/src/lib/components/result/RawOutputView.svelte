@@ -1,6 +1,7 @@
 <script lang="ts">
 	interface Props {
 		split?: boolean;
+		streaming?: boolean;
 		visibleLines: string[];
 		filteredCount: number;
 		visibleCompareLines?: string[];
@@ -13,6 +14,7 @@
 
 	let {
 		split = false,
+		streaming = false,
 		visibleLines,
 		filteredCount,
 		visibleCompareLines = [],
@@ -22,6 +24,15 @@
 		windowStep,
 		onShowMore
 	}: Props = $props();
+
+	let preEl: HTMLPreElement | undefined = $state();
+
+	$effect(() => {
+		void visibleLines.length;
+		if (streaming && !split && preEl) {
+			preEl.scrollTop = preEl.scrollHeight;
+		}
+	});
 </script>
 
 {#if split}
@@ -65,6 +76,7 @@
 	{/if}
 {:else}
 	<pre
+		bind:this={preEl}
 		class="flex-1 overflow-auto px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre"
 		style="background-color: var(--color-bg-inset); color: var(--color-fg);"><code
 			>{visibleLines.join('\n')}</code

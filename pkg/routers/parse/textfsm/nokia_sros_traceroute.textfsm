@@ -1,23 +1,25 @@
-Value Filldown target ([^,\s]+)
-Value Filldown source ([0-9a-fA-F:.]+)
+Value Filldown target ([^),\s]+)
+Value Filldown source ([^,\s]+)
 Value Required ttl (\d+)
 Value ip1 ([0-9a-fA-F:.]+)
 Value hostname1 ([\w.:\-]+)
+Value meta1 ((?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\])(?:\s+(?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\]))*)
 Value rtt_ms1 (\d+(?:\.\d+)?)
+Value ann1 (!\S+(?:\s+!\S+)*)
 Value ip2 ([0-9a-fA-F:.]+)
+Value hostname2 ([\w.:\-]+)
+Value meta2 ((?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\])(?:\s+(?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\]))*)
 Value rtt_ms2 (\d+(?:\.\d+)?)
+Value ann2 (!\S+(?:\s+!\S+)*)
 Value ip3 ([0-9a-fA-F:.]+)
+Value hostname3 ([\w.:\-]+)
+Value meta3 ((?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\])(?:\s+(?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\]))*)
 Value rtt_ms3 (\d+(?:\.\d+)?)
+Value ann3 (!\S+(?:\s+!\S+)*)
 
-# MD-CLI prints the source address and a lost probe as "0.0.0.0  *"; it can then repeat the TTL for the other probes.
-# A reply can have an annotation such as !H after its RTT.
+# MD-CLI prints a lost first probe as "0.0.0.0  *" and can repeat the TTL on another line.
+# Probes can carry inline ECMP responders, <MPLS:...> stacks, [AS ...], and !H/!N flags.
 Start
-  ^traceroute\s+to\s+${target}(?:\s+from\s+${source})?,
-  ^\s*${ttl}\s+${hostname1}\s+\(${ip1}\)\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s+${rtt_ms2}\s+ms(?:\s+!\S*)?\s+${rtt_ms3}\s+ms(?:\s+!\S*)? -> Record
-  ^\s*${ttl}\s+${ip1}\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s+${rtt_ms2}\s+ms(?:\s+!\S*)?\s+${rtt_ms3}\s+ms(?:\s+!\S*)? -> Record
-  ^\s*${ttl}\s+${hostname1}\s+\(${ip1}\)\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s+${rtt_ms2}\s+ms(?:\s+!\S*)?\s+\* -> Record
-  ^\s*${ttl}\s+${ip1}\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s+${rtt_ms2}\s+ms(?:\s+!\S*)?\s+\* -> Record
-  ^\s*${ttl}\s+${ip1}\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s+\*\s+\* -> Record
-  ^\s*${ttl}\s+${hostname1}\s+\(${ip1}\)\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s+${rtt_ms2}\s+ms(?:\s+!\S*)?\s*$$ -> Record
-  ^\s*${ttl}\s+${hostname1}\s+\(${ip1}\)\s+${rtt_ms1}\s+ms(?:\s+!\S*)?\s*$$ -> Record
-  ^\s*${ttl}\s+(?:0\.0\.0\.0\s+)?\*(?:\s+\*)*\s*$$ -> Record
+  ^traceroute6?\s+to\s+(?:\S+\s+\()?${target}(?:\s*\))?(?:\s+from\s+${source})?
+  ^\s*${ttl}\s+(?:(?:(?:${hostname1}\s+\()?${ip1}\s*\)?(?:\s+${meta1})?\s+)?${rtt_ms1}\s+ms(?:\s+${ann1})?|(?:0\.0\.0\.0\s+)?\*)(?:\s+(?:(?:(?:${hostname2}\s+\()?${ip2}\s*\)?(?:\s+${meta2})?\s+)?${rtt_ms2}\s+ms(?:\s+${ann2})?|\*))?(?:\s+(?:(?:(?:${hostname3}\s+\()?${ip3}\s*\)?(?:\s+${meta3})?\s+)?${rtt_ms3}\s+ms(?:\s+${ann3})?|\*))?\s*$$ -> Record
+  ^\s*\d+\s -> Error "unknown hop line"

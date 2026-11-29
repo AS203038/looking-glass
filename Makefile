@@ -37,6 +37,7 @@ COVERAGE_FILE  ?= coverage.out
 IMAGE_NAME     ?= looking-glass
 IMAGE_TAG      ?= $(VERSION)
 DOCKER_PLATFORM ?=
+DOCKER_ARGS    ?=
 CONFIG_FILE    ?= $(ROOT_DIR)/config.yaml
 PORT           ?= 8080
 
@@ -74,6 +75,7 @@ help: ## Show this help message
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "IMAGE_NAME" "Docker image name (default: $(IMAGE_NAME))"
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "IMAGE_TAG" "Docker image tag (default: $(IMAGE_TAG))"
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "DOCKER_PLATFORM" "Optional Docker build platform (e.g. linux/arm64)"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "DOCKER_ARGS" "Extra flags passed to docker run (e.g. DOCKER_ARGS=\"-v /host:/ctr:ro\")"
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "CONFIG_FILE" "Config file mounted by docker-run (default: $(CONFIG_FILE))"
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "PORT" "Host port mapped by docker-run (default: $(PORT))"
 
@@ -284,7 +286,7 @@ docker-build: ## Build the Docker image
 	DOCKER_BUILDKIT=1 $(DOCKER) build "$${args[@]}" "$(ROOT_DIR)"
 
 .PHONY: docker-run
-docker-run: ## Run the Docker image (requires CONFIG_FILE, default ./config.yaml)
+docker-run: ## Run the Docker image (requires CONFIG_FILE, default ./config.yaml; pass extra flags via DOCKER_ARGS="...")
 	@if [ ! -f "$(CONFIG_FILE)" ]; then \
 		printf "Error: config file not found: %s\n" "$(CONFIG_FILE)" >&2; \
 		printf "Copy example.config.yaml to config.yaml or pass CONFIG_FILE=/path/to/config.yaml\n" >&2; \
@@ -296,6 +298,7 @@ docker-run: ## Run the Docker image (requires CONFIG_FILE, default ./config.yaml
 		--security-opt=no-new-privileges:true \
 		-p "$(PORT):8080" \
 		-v "$(CONFIG_FILE):/config.yaml:ro" \
+		$(DOCKER_ARGS) $(ARGS) \
 		"$(IMAGE_NAME):$(IMAGE_TAG)"
 
 ##@ Cleanup

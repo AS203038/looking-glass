@@ -28,16 +28,16 @@ bgp:
         - show route protocol bgp aspath-regex "{{.ASPath}}" table {{.Cfg.VRF}}.inet6.0 detail
     peer_routes:
         received:
-            - show route receive-protocol bgp {{.PeerIP}}
+            - show route receive-protocol bgp {{.PeerIP}} detail
         accepted:
             ipv4:
                 - show route protocol bgp neighbor {{.PeerIP}} table {{.Cfg.VRF}}.inet.0 detail
             ipv6:
                 - show route protocol bgp neighbor {{.PeerIP}} table {{.Cfg.VRF}}.inet6.0 detail
         rejected:
-            - show route receive-protocol bgp {{.PeerIP}} filtered
+            - show route receive-protocol bgp {{.PeerIP}} filtered detail
         advertised:
-            - show route advertising-protocol bgp {{.PeerIP}}
+            - show route advertising-protocol bgp {{.PeerIP}} detail
 
 parsers:
     ping:

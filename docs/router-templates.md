@@ -239,7 +239,7 @@ The template-rendering layer returns one of two states:
 
 The underlying `text/template` error is logged server-side with a detailed tag (router type, op, command index, raw template) — see `tplLogTag` in `yaml.go`. RPC clients only ever see the sentinel.
 
-After rendering, command execution failures (SSH dial, auth, exec non-zero, command timeout, …) are also surfaced as coarse sentinel errors (`errs.ConnectionFailed`, `errs.AuthFailed`, `errs.ExecFailed`, `errs.ExecTimeout`, `errs.ExecCanceled`, `errs.PoolExhausted`); see [architecture.md](./architecture.md) for the full error propagation story. By default, `SSHExec` bounds command execution to `60s`, which can be tuned globally via `grpc.command_timeout` or per device via `devices[].command_timeout`.
+After rendering, command execution failures (SSH dial, auth, exec non-zero, command timeout, …) are also surfaced as coarse sentinel errors (`errs.ConnectionFailed`, `errs.AuthFailed`, `errs.ExecFailed`, `errs.ExecTimeout`, `errs.ExecCanceled`, `errs.PoolExhausted`); see [architecture.md](./architecture.md) for the full error propagation story. By default, unary `SSHExec` bounds command execution to `60s` and caps output at 64 MiB per command, while streaming `SSHExecStream` leaves output uncapped (for full BGP tables) and uses `command_timeout` as a sliding idle-read timeout bounded overall by a 30-minute hard ceiling; both can be tuned globally via `grpc.command_timeout` or per device via `devices[].command_timeout`.
 
 ## Loading rules
 
@@ -272,7 +272,7 @@ parsers:
     template: arista_eos_show_bgp_paths
 ```
 
-Valid keys: `ping`, `traceroute`, `bgp.summary`, `bgp.route`, `bgp.community`, `bgp.largecommunity`, `bgp.aspath`. Unknown keys are ignored; unknown `kind:` values fall back to `raw` with a warning in the log.
+Valid keys: `ping`, `traceroute`, `bgp.summary`, `bgp.route`, `bgp.community`, `bgp.largecommunity`, `bgp.aspath`, `bgp.peer_routes`. Unknown keys are ignored; unknown `kind:` values fall back to `raw` with a warning in the log.
 
 ### Parser kinds
 
@@ -308,10 +308,10 @@ Templates live at `pkg/routers/parse/textfsm/<name>.textfsm` in the bundled set,
 
 The Go side knows how to project records into the typed payloads by **column name** (case-insensitive). Per operation:
 
-* `ping` → `target`, `source`, `packets_sent`, `packets_received`, `loss_pct`, `rtt_min_ms`, `rtt_avg_ms`, `rtt_max_ms`, `rtt_mdev_ms`.
-* `traceroute` → one record per hop with `ttl`, `ip`, `hostname`, `rtt_ms`, `asn`; plus optional `target` / `source` Filldown'd across rows.
+* `ping` → summary columns `target`, `source`, `packets_sent`, `packets_received`, `loss_pct`, `rtt_min_ms`, `rtt_avg_ms`, `rtt_max_ms`, `rtt_mdev_ms`; plus optional per-reply streaming columns `seq`, `rtt_ms`, and `rtt_us` so `PingStream` can emit live `PingStats` snapshots as replies arrive.
+* `traceroute` → one record per hop (or probe) with `ttl`, `ip`, `hostname`, `rtt_ms`, `asn`, plus optional `meta` (raw `<MPLS:...>`, `[MPLS: Label ...]`, and `[AS ...]` decorations), `ann` (ICMP flags like `!H`/`!N`), and `mtu` (or multi-probe numbered columns `ip1`/`hostname1`/`meta1`/`rtt_ms1`/`ann1`/`asn1`/`mtu1`, `ip2`/…, `ip3`/… when a hop line carries multiple probes/ECMP responders); plus optional `target` / `source` Filldown'd across rows.
 * `bgp.summary` → one record per peer with `peer_ip`, `peer_asn`, `description`, `state`, `state_detail`, `uptime` (mapped to protobuf `uptime_seconds`), `prefixes_received`, `prefixes_accepted`, `prefixes_sent`, `address_family`; plus optional `local_asn` / `router_id` Filldown'd.
-* `bgp.route` / `bgp.community` / `bgp.largecommunity` / `bgp.aspath` → one record per BGP path with `prefix`, `nexthop`, `as_path` (List of ASNs or single space-joined string), `origin`, `med`, `local_pref`, `communities` (List of `ASN:VAL` strings), `large_communities` (List), `best` (string; recognised truthy values include `true`, `1`, `yes`, `>`, `*`), `peer_ip`, `peer_asn`, `age` (mapped to protobuf `age_seconds`).
+* `bgp.route` / `bgp.community` / `bgp.largecommunity` / `bgp.aspath` → one record per BGP path with `prefix`, `nexthop`, `as_path` (List of ASNs or single space-joined string, including `{AS-SET}` / `(confed)` delimiters), `origin`, `med`, `local_pref`, `communities` (List of `ASN:VAL` strings, named well-known communities, or BIRD `(ASN, VAL)` tuples), `large_communities` (List), `best` (string; recognised truthy values include `true`, `1`, `yes`, `>`, `*`), `peer_ip`, `peer_asn`, `age` (mapped to protobuf `age_seconds`).
 
 Columns the template does not emit simply land at their proto zero value — nothing in the parser is mandatory.
 
@@ -319,7 +319,7 @@ Caveat: gotextfsm treats the first blank line after the `Value` declarations as 
 
 ### Authoring native-JSON schema support
 
-`native_json` schema names map to Go decoders in `pkg/routers/parse/json.go`. To add a new schema you need a small Go change (define the input shape, add a case in `JSONParser.Parse`, project onto the typed payload). The intent is that operators need to do this very rarely — TextFSM should be the path of least resistance for adding new vendors.
+`native_json` schema names map to Go streaming decoders in `pkg/routers/parse/json.go`. To add a new schema you need a small Go change (define the input shape, wire a streaming decoder in `JSONParser.NewStream`, project onto `StreamEvent` batches and the terminal payload). The intent is that operators need to do this very rarely — TextFSM should be the path of least resistance for adding new vendors.
 
 ## Authoring a new template
 
@@ -421,7 +421,7 @@ The command lists are rendered as for SSH exec. Then, for each command:
 * The device `hostname` must point at the NETCONF port, usually `host:830`. The server opens the SSH subsystem `netconf` (RFC 6242) there and supports base:1.0 and base:1.1 framing.
 * `username`, `password`, `ssh_key` and `ssh_pool_size` work as for SSH exec. The user needs NETCONF access on the device.
 * Each request opens a new SSH connection and a NETCONF session (hello exchange), sends one RPC per command in order, then closes the session and the connection. No connection is reused, because SR OS drops it after `close-session`. `ssh_pool_size` only limits the number of open connections. When all of them are in use, a request fails at once with a `resource_exhausted` error, and the health check marks the device unhealthy unless BMP is active for it. Set `ssh_pool_size` to at least the number of parallel requests you expect, or to `0` for no limit.
-* The NETCONF subsystem request and the hello exchange have a timeout of 30 seconds. Each RPC has a timeout of 10 minutes, which includes the read of the reply. The device sends the reply only when the command is done: an SR OS traceroute with all probes lost takes 30 hops × 3 probes × 5 seconds = 7.5 minutes. The `close-session` RPC has a timeout of 10 seconds. A request can run several commands, and each RPC has its own timeout. A reverse proxy in front of the server must allow a response time that covers the whole request: the SSH connection setup (up to 60 seconds: 30 for the TCP connect and 30 for the handshake), the NETCONF setup (30 seconds), 10 minutes for each command and the `close-session` RPC (10 seconds).
+* The NETCONF subsystem request and the hello exchange have a timeout of 30 seconds. Each unary RPC (`NetconfExec`) has a timeout of 10 minutes (or `command_timeout`) and a 64 MiB output cap, which includes the read of the reply: an SR OS traceroute with all probes lost takes 30 hops × 3 probes × 5 seconds = 7.5 minutes. Streaming RPCs (`NetconfExecStream`) stream XML output blocks incrementally without an output byte cap (matching `SSHExecStream` for full BGP tables), using `command_timeout` as a sliding idle-read timeout bounded overall by a 30-minute hard stream ceiling or caller cancellation/deadline. The `close-session` RPC has a timeout of 10 seconds. A unary request can run several commands, and each RPC has its own timeout. A reverse proxy in front of the server must allow a response time that covers the whole request: the SSH connection setup (up to 60 seconds: 30 for the TCP connect and 30 for the handshake), the NETCONF setup (30 seconds), 10 minutes for each command and the `close-session` RPC (10 seconds).
 * When the client disconnects, the server closes the SSH connection, so the request does not keep its `ssh_pool_size` slot. An SSH connection setup that is in progress first runs to its limit of up to 60 seconds.
 * The health check opens and closes a NETCONF session. A device whose SSH port answers but whose NETCONF does not is marked unhealthy, unless BMP is active for it.
 
@@ -538,6 +538,7 @@ We welcome contributions of a proper test harness — see [development.md](./dev
 
 | Template            | File                                       | Notes                                                                     |
 | ------------------- | ------------------------------------------ | ------------------------------------------------------------------------- |
+| `bird`              | `pkg/routers/bird.yml`                     | BIRD 2 route server / daemon via `birdc` using `bird_community` / `bird_large_community` helpers. |
 | `frrouting`         | `pkg/routers/frrouting.yml`                | Unix `ping`/`traceroute`; `vtysh -c` for BGP. Best base for Linux hosts.  |
 | `cisco_ios`         | `pkg/routers/cisco_ios.yml`                | Uses `{{.IP.Family}}` directly for `bgp.route`.                            |
 | `arista_eos`        | `pkg/routers/arista_eos.yml`               | EOS wants `ip`/`ipv6` before `bgp`, not `ipv4`/`ipv6` — uses a conditional. |

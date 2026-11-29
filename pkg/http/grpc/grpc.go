@@ -16,6 +16,8 @@ import (
 	"github.com/AS203038/looking-glass/pkg/logging"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	"github.com/AS203038/looking-glass/protobuf/lookingglass/v0/lookingglassconnect"
+	"go.f0o.dev/version-intercept/router"
+	routerconnect "go.f0o.dev/version-intercept/router/connect"
 )
 
 // Health is the process-wide [grpchealth.Checker].
@@ -28,13 +30,26 @@ const maxRequestBytes = 1 << 20
 
 var healthcheckInterval = time.Minute
 
-// Mux mounts the LookingGlassService and the gRPC health endpoint onto
-// mux, marks the service as Serving, and launches the [healthcheck] loop.
-// The returned channel is closed when the loop returns after ctx is cancelled.
+// Mux mounts the microversioned LookingGlassService and the unversioned gRPC
+// health endpoint onto mux, marks the service as Serving, and launches the
+// [healthcheck] loop. The returned channel is closed when the loop returns after
+// ctx is cancelled.
 func Mux(ctx context.Context, mux *http.ServeMux, rts utils.RouterMap) <-chan struct{} {
-	server := newServer(NewLookingGlassService(ctx, rts))
-	grpchealth.Register(server, Health)
-	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(maxRequestBytes))
+	lgServer := newServer(NewLookingGlassService(ctx, rts))
+	svcMux := http.NewServeMux()
+	connecthttp.Mount(svcMux, lgServer, connecthttp.WithReadMaxBytes(maxRequestBytes))
+
+	vr := router.New("lookingglass")
+	v10 := router.MustParseVersion("1.0")
+	v11 := router.MustParseVersion("1.1")
+	vr.Register(v10, router.Range{Min: v10, Max: v10}, svcMux)
+	vr.Register(v11, router.Range{Min: v11}, svcMux)
+	mux.Handle("/"+lookingglassconnect.LookingGlassServiceName+"/", vr)
+
+	healthServer := connect.NewServer()
+	grpchealth.Register(healthServer, Health)
+	connecthttp.Mount(mux, healthServer, connecthttp.WithReadMaxBytes(maxRequestBytes))
+
 	Health.SetStatus(lookingglassconnect.LookingGlassServiceName, grpchealth.StatusServing)
 	done := make(chan struct{})
 	go func() {
@@ -44,9 +59,13 @@ func Mux(ctx context.Context, mux *http.ServeMux, rts utils.RouterMap) <-chan st
 	return done
 }
 
-// newServer returns a Connect server with svc registered and the error codes of publicErrors.
+// newServer returns a Connect server with svc registered, microversion
+// enforcement, and the error codes of publicErrors.
 func newServer(svc lookingglassconnect.LookingGlassServiceHandler) *connect.Server {
-	server := connect.NewServer(publicErrorInterceptor)
+	server := connect.NewServer(
+		routerconnect.VersioningInterceptor(routerconnect.WithLogger(logging.Component("version"))),
+		publicErrorInterceptor,
+	)
 	lookingglassconnect.RegisterLookingGlassServiceHandler(server, svc)
 	return server
 }

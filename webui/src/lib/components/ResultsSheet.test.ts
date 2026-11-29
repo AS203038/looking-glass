@@ -4,7 +4,7 @@ import { get } from 'svelte/store';
 import { fromJson } from '@bufbuild/protobuf';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import { _reset as resetRouters, clearSelection, routers, selectMany } from '$lib/stores/routers';
-import { _resetQuery, hasRun, lastRun, results } from '$lib/stores/query';
+import { _resetQuery, hasRun, isRunning, lastRun, results } from '$lib/stores/query';
 import { setSheetState, sheetState } from '$lib/stores/sheet';
 import ResultsSheet from './ResultsSheet.svelte';
 
@@ -100,5 +100,34 @@ describe('ResultsSheet', () => {
 		const { getByText } = render(ResultsSheet);
 		expect(getByText('timed out')).toBeTruthy();
 		expect(getByText('Command timed out: router did not answer in time')).toBeTruthy();
+	});
+
+	it('renders a non-nested Stop button while running and preserves partial structured output on cancel', () => {
+		isRunning.set(true);
+		results.set({
+			'1': {
+				...get(results)['1'],
+				status: 'running',
+				startedAt: Date.now()
+			}
+		});
+		const { container, getByRole, unmount } = render(ResultsSheet);
+		expect(container.querySelectorAll('button button')).toHaveLength(0);
+		expect(getByRole('button', { name: 'Stop running queries' })).toBeTruthy();
+		unmount();
+
+		isRunning.set(false);
+		results.set({
+			'1': {
+				...get(results)['1'],
+				status: 'error',
+				partial: true,
+				errorKind: 'canceled',
+				error: 'Canceled'
+			}
+		});
+		const second = render(ResultsSheet);
+		expect(second.getByText(/partial results/i)).toBeTruthy();
+		expect(second.getByText(/Ping: 1\.1\.1\.1/)).toBeTruthy();
 	});
 });

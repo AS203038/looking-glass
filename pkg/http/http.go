@@ -36,6 +36,8 @@ type httpwriter struct {
 	Status int
 }
 
+var _ http.Flusher = (*httpwriter)(nil)
+
 // Header delegates to the wrapped ResponseWriter.
 func (w *httpwriter) Header() http.Header {
 	return w.ResponseWriter.Header()
@@ -50,6 +52,17 @@ func (w *httpwriter) Unwrap() http.ResponseWriter {
 func (w *httpwriter) WriteHeader(status int) {
 	w.Status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+// FlushError forwards flush requests to the wrapped ResponseWriter via
+// [http.ResponseController], preserving underlying flush errors.
+func (w *httpwriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Flush delegates to the wrapped ResponseWriter via [http.ResponseController].
+func (w *httpwriter) Flush() {
+	_ = w.FlushError()
 }
 
 // loggingHandler wraps h with a structured slog access log and emits
@@ -253,6 +266,7 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 			http.MethodPost,
 		},
 		AllowedHeaders: []string{
+			"Api-Version",
 			"Authorization",
 			"Accept-Encoding",
 			"Content-Encoding",
@@ -268,6 +282,10 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 			"sentry-trace",             // Used for Sentry distributed tracing.
 		},
 		ExposedHeaders: []string{
+			"Api-Version",
+			"Api-Min-Version",
+			"Api-Max-Version",
+			"Deprecation",
 			"Content-Encoding",         // Unused in web browsers, but added for future-proofing.
 			"Connect-Content-Encoding", // Unused in web browsers, but added for future-proofing.
 			"Grpc-Status",              // Required for gRPC-web.

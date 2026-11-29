@@ -4,21 +4,36 @@ Value origin (\S+)
 Value local_pref (\d+)
 Value med (\d+)
 Value as_path (\d+(?:[,\s]+\d+)*)
-Value communities (\d+:\d+(?:,\d+:\d+)*)
+Value communities (\S+)
 Value large_communities (\d+:\d+:\d+(?:,\d+:\d+:\d+)*)
 Value best (A)
 Value description (\S+)
 
 Start
+  ^\s*(?:\d+\s+)?[B-Za-z+\-]*${best}[B-Za-z+\-]*\s+(?:afi=|dst-address=) -> Continue
+  ^.*dst-address=${prefix} -> Continue
+  ^.*gateway=${nexthop} -> Continue
+  ^.*dst-address= -> InRoute
+
+InRoute
+  ^\s*(?:\d+\s+)?(?:[A-Za-z+\-]+\s+)?(?:afi=|dst-address=) -> Continue.Record
+  ^\s*(?:\d+\s+)?[B-Za-z+\-]*${best}[B-Za-z+\-]*\s+(?:afi=|dst-address=) -> Continue
   ^.*dst-address=${prefix} -> Continue
   ^.*gateway=${nexthop} -> Continue
   ^.*bgp\.session=${description} -> Continue
   ^.*\.as-path="${as_path}" -> Continue
   ^.*\.as-path="${as_path}$$ -> ASPathCont
+  ^.*\.communities=${communities} -> Continue
   ^.*\.large-communities=${large_communities} -> Continue
+  ^.*\.local-pref=${local_pref} -> Continue
   ^.*\.med=${med} -> Continue
-  ^.*\.origin=${origin}.*$$ -> Record
+  ^.*\.origin=${origin}
 
 ASPathCont
-  ^\s*${as_path}"\s*\.large-communities=${large_communities}\s+\.med=${med}\s+\.origin=${origin}.*$$ -> Record Start
-  ^\s*${as_path}" -> Start
+  ^\s*${as_path}" -> Continue
+  ^.*\.communities=${communities} -> Continue
+  ^.*\.large-communities=${large_communities} -> Continue
+  ^.*\.local-pref=${local_pref} -> Continue
+  ^.*\.med=${med} -> Continue
+  ^.*\.origin=${origin} -> InRoute
+  ^. -> InRoute

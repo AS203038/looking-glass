@@ -2,6 +2,8 @@ package parse
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -453,6 +455,62 @@ func TestTextFSMParserJuniperTraceroute(t *testing.T) {
 	}
 }
 
+func TestTextFSMParserAristaEOSTraceroute(t *testing.T) {
+	const out = `traceroute to 20.112.250.133 (20.112.250.133) from 192.0.2.1, 30 hops max, 60 byte packets
+ 7  195.128.254.12 (195.128.254.12)  1.445 ms  1.434 ms  1.443 ms
+ 8  * * *
+ 9  51.10.41.29 (51.10.41.29)  5.231 ms 51.10.40.235 (51.10.40.235)  5.471 ms  4.760 ms
+10  104.44.23.31 (104.44.23.31) <MPLS:L=24399,E=1,S=0,T=1/L=19237,E=1,S=1,T=1>  5.489 ms 104.44.23.15 (104.44.23.15) <MPLS:L=24196,E=1,S=0,T=1/L=23868,E=1,S=1,T=1>  5.617 ms 104.44.23.31 (104.44.23.31) <MPLS:L=24399,E=1,S=0,T=1/L=19237,E=1,S=1,T=1>  5.573 ms
+11  13.106.164.77 (13.106.164.77) <MPLS:L=79413,E=1,S=0,T=1/L=23864,E=1,S=1,T=1>  845.968 ms * 13.106.164.77 (13.106.164.77) <MPLS:L=79413,E=1,S=0,T=1/L=23870,E=1,S=1,T=1>  878.090 ms
+12  * 51.10.36.60 (51.10.36.60)  4.657 ms 51.10.36.42 (51.10.36.42)  4.633 ms
+13  * 51.10.13.2 (51.10.13.2)  6.386 ms *
+14  2001:db8::1 (2001:db8::1)  1.200 ms  1.300 ms  1.400 ms
+`
+	r := TextFSMParser{}.Parse(OpTraceroute, []byte(out), Config{Template: "arista_eos_traceroute"})
+	if r.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("Status = %v, want OK", r.Status)
+	}
+	tp := r.Payload.(*pb.TracerouteParsed)
+	if tp.Target != "20.112.250.133" || tp.Source != "192.0.2.1" {
+		t.Errorf("target=%q source=%q, want 20.112.250.133 / 192.0.2.1", tp.Target, tp.Source)
+	}
+	var got []string
+	for _, h := range tp.Hops {
+		var probes []string
+		for _, p := range h.Probes {
+			probes = append(probes, fmt.Sprintf("%s/%g", p.Ip, p.RttMs))
+		}
+		got = append(got, fmt.Sprintf("%d:%s", h.Ttl, strings.Join(probes, ",")))
+	}
+	want := []string{
+		"7:195.128.254.12/1.445,/1.434,/1.443",
+		"8:/0",
+		"9:51.10.41.29/5.231,51.10.40.235/5.471,/4.76",
+		"10:104.44.23.31/5.489,104.44.23.15/5.617,104.44.23.31/5.573",
+		"11:13.106.164.77/845.968,/0,13.106.164.77/878.09",
+		"12:/0,51.10.36.60/4.657,51.10.36.42/4.633",
+		"13:/0,51.10.13.2/6.386",
+		"14:2001:db8::1/1.2,/1.3,/1.4",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("hops:\n got %v\nwant %v", got, want)
+	}
+	// Verify MPLS stack extraction on hop 10 (index 3) and hop 11 (index 4).
+	hop10p0 := tp.Hops[3].Probes[0].MplsLabels
+	if len(hop10p0) != 2 || hop10p0[0].Label != 24399 || hop10p0[0].Exp != 1 || hop10p0[0].BottomOfStack || hop10p0[0].Ttl != 1 ||
+		hop10p0[1].Label != 19237 || !hop10p0[1].BottomOfStack {
+		t.Errorf("hop 10 probe 0 MplsLabels = %+v", hop10p0)
+	}
+	hop10p1 := tp.Hops[3].Probes[1].MplsLabels
+	if len(hop10p1) != 2 || hop10p1[0].Label != 24196 || hop10p1[1].Label != 23868 {
+		t.Errorf("hop 10 probe 1 MplsLabels = %+v", hop10p1)
+	}
+	hop11p2 := tp.Hops[4].Probes[2].MplsLabels
+	if len(hop11p2) != 2 || hop11p2[0].Label != 79413 || hop11p2[1].Label != 23870 {
+		t.Errorf("hop 11 probe 2 MplsLabels = %+v", hop11p2)
+	}
+}
+
 const nokiaPingSample = `PING 1.1.1.1 56 data bytes
 64 bytes from 1.1.1.1: icmp_seq=1 ttl=58 time=2.04ms.
 64 bytes from 1.1.1.1: icmp_seq=2 ttl=58 time=2.10ms.
@@ -633,7 +691,7 @@ func TestTextFSMParserMikroTikPing(t *testing.T) {
 	if stats.LossPct != 0 {
 		t.Errorf("LossPct = %f, want 0", stats.LossPct)
 	}
-	if stats.RttMinMs != 1 || stats.RttAvgMs != 2 || stats.RttMaxMs != 4 {
+	if stats.RttMinMs != 1.204 || stats.RttAvgMs != 2.1 || stats.RttMaxMs != 4.2 {
 		t.Errorf("rtt: min=%f avg=%f max=%f",
 			stats.RttMinMs, stats.RttAvgMs, stats.RttMaxMs)
 	}
@@ -1924,8 +1982,8 @@ func TestTextFSMParserMikroTikBGPSummary(t *testing.T) {
 	if s.Peers[1].PeerAsn != 65002 {
 		t.Errorf("peer1 asn = %d, want 65002", s.Peers[1].PeerAsn)
 	}
-	if s.Peers[1].Description != "" {
-		t.Errorf("peer1 description = %q, want empty", s.Peers[1].Description)
+	if s.Peers[1].Description != "peer2" {
+		t.Errorf("peer1 description = %q, want peer2", s.Peers[1].Description)
 	}
 }
 
@@ -2008,4 +2066,812 @@ func equalStr(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestTextFSMStreamIncrementalMidCommand(t *testing.T) {
+	p := TextFSMParser{}
+	st := p.NewStream(OpBGPRoute, Config{Template: "arista_eos_show_bgp_paths"})
+	defer st.Close()
+
+	var events []StreamEvent
+	emit := func(ev StreamEvent) error {
+		events = append(events, ev)
+		return nil
+	}
+
+	part1 := "BGP routing table entry for 192.0.2.0/24\n" +
+		" Paths: (1 available, best #1)\n" +
+		"  65001\n" +
+		"    10.0.0.1 from 10.0.0.1 (10.0.0.1)\n" +
+		"      Origin IGP, metric 0, localpref 100, weight 0, valid, external, best\n" +
+		"      Last update: 1d02h ago\n"
+	part2 := "BGP routing table entry for 198.51.100.0/24\n" +
+		" Paths: (1 available, best #1)\n" +
+		"  65002\n" +
+		"    10.0.0.2 from 10.0.0.2 (10.0.0.2)\n" +
+		"      Origin IGP, metric 0, localpref 100, weight 0, valid, external\n" +
+		"      Last update: 2d01h ago\n"
+
+	// Split mid-line across two Feed calls and verify record 1 emits before part2 or Finish.
+	mid := len(part1) / 2
+	if err := st.Feed([]byte(part1[:mid]), emit); err != nil {
+		t.Fatalf("Feed part1[:mid]: %v", err)
+	}
+	if err := st.Feed([]byte(part1[mid:]), emit); err != nil {
+		t.Fatalf("Feed part1[mid:]: %v", err)
+	}
+	if len(events) != 1 || len(events[0].Paths) != 1 || events[0].Paths[0].GetPrefix() != "192.0.2.0/24" {
+		t.Fatalf("expected 1 path emitted mid-command before part2, got %+v", events)
+	}
+
+	if err := st.Feed([]byte(part2), emit); err != nil {
+		t.Fatalf("Feed part2: %v", err)
+	}
+	res, err := st.Finish(emit)
+	if err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("Status = %v, want OK", res.Status)
+	}
+	var streamed []*pb.BGPPath
+	for _, ev := range events {
+		streamed = append(streamed, ev.Paths...)
+	}
+	if len(streamed) != 2 || streamed[1].GetPrefix() != "198.51.100.0/24" {
+		t.Fatalf("streamed paths = %+v, want 2 paths", streamed)
+	}
+
+	unary := p.Parse(OpBGPRoute, []byte(part1+part2), Config{Template: "arista_eos_show_bgp_paths"})
+	if unary.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("unary Status = %v, want OK", unary.Status)
+	}
+	uPaths := unary.Payload.(*pb.BGPPaths).GetPaths()
+	if len(uPaths) != len(streamed) {
+		t.Fatalf("unary paths = %d, streamed = %d", len(uPaths), len(streamed))
+	}
+	for i := range streamed {
+		if !proto.Equal(streamed[i], uPaths[i]) {
+			t.Errorf("path[%d] mismatch:\nstreamed=%+v\nunary=%+v", i, streamed[i], uPaths[i])
+		}
+	}
+}
+
+func TestTextFSMStreamFillupFallback(t *testing.T) {
+	tmp := t.TempDir()
+	tfsmDir := filepath.Join(tmp, "textfsm")
+	if err := os.MkdirAll(tfsmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tplBody := `Value prefix ([0-9.]+/\d+)
+Value Fillup nexthop ([0-9.]+)
+
+Start
+  ^P\s+${prefix} -> Record
+  ^NH\s+${nexthop}
+
+EOF
+`
+	const tplName = "test_fillup_overlay"
+	if err := os.WriteFile(filepath.Join(tfsmDir, tplName+".textfsm"), []byte(tplBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROUTER_DIR", tmp)
+	templateCache.Delete(tplName)
+	t.Cleanup(func() { templateCache.Delete(tplName) })
+
+	st := TextFSMParser{}.NewStream(OpBGPRoute, Config{Template: tplName})
+	defer st.Close()
+
+	var midCount, totalCount int
+	var emitted []*pb.BGPPath
+	emit := func(ev StreamEvent) error {
+		totalCount += len(ev.Paths)
+		emitted = append(emitted, ev.Paths...)
+		return nil
+	}
+	if err := st.Feed([]byte("P 192.0.2.0/24\n"), emit); err != nil {
+		t.Fatal(err)
+	}
+	midCount = totalCount
+	if midCount != 0 {
+		t.Fatalf("expected 0 mid-stream emissions for Fillup template, got %d", midCount)
+	}
+	if err := st.Feed([]byte("NH 10.0.0.9\n"), emit); err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.Finish(emit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != pb.ParseStatus_PARSE_STATUS_OK || len(emitted) != 1 || emitted[0].GetNexthop() != "10.0.0.9" {
+		t.Fatalf("Fillup fallback got res=%v paths=%+v", res, emitted)
+	}
+}
+
+func TestTextFSMStreamMidStreamError(t *testing.T) {
+	st := TextFSMParser{}.NewStream(OpBGPSummary, Config{Template: "juniper_junos_show_bgp_summary"})
+	defer st.Close()
+
+	emit := func(StreamEvent) error { return nil }
+	chunk := "Groups: 1 Peers: 1 Down peers: 0\nPeer                     AS      InPkt     OutPkt    OutQ   Flaps Last Up/Dwn State|#Active/Received/Accepted/Damped...\n10.0.0.2              65001          1          1       0       0       1d02h Establ\n  inet.0: 1/2/1/0\n198.51.100.9+179      64510         10         10       0       0        1:00 Establ.\n"
+	if err := st.Feed([]byte(chunk), emit); err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.Finish(emit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != pb.ParseStatus_PARSE_STATUS_PARSE_FAILED {
+		t.Fatalf("Status = %v, want PARSE_FAILED on mid-stream TextFSM Error rule", res.Status)
+	}
+}
+
+// TestTextFSMStreamPingAndTraceroute verifies incremental live stats/hops are emitted during Feed before Finish.
+func TestTextFSMStreamPingAndTraceroute(t *testing.T) {
+	t.Run("arista_eos_ping", func(t *testing.T) {
+		st := TextFSMParser{}.NewStream(OpPing, Config{Template: "arista_eos_ping"})
+		defer st.Close()
+
+		var live []*pb.PingStats
+		emit := func(ev StreamEvent) error {
+			if ev.Ping != nil {
+				live = append(live, ev.Ping)
+			}
+			return nil
+		}
+		if err := st.Feed([]byte("PING 1.1.1.1 (1.1.1.1) from 10.0.0.1 : 56(84) bytes of data.\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(live) != 0 {
+			t.Fatalf("expected 0 stats after header only, got %d", len(live))
+		}
+		if err := st.Feed([]byte("64 bytes from 1.1.1.1: icmp_seq=1 ttl=58 time=2.00 ms\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(live) != 1 || live[0].PacketsReceived != 1 || live[0].Target != "1.1.1.1" || live[0].Source != "10.0.0.1" {
+			t.Fatalf("live after reply 1 = %+v", live)
+		}
+		if err := st.Feed([]byte("64 bytes from 1.1.1.1: icmp_seq=3 ttl=58 time=4.00 ms\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(live) != 2 || live[1].PacketsSent != 3 || live[1].PacketsReceived != 2 || live[1].RttAvgMs != 3 {
+			t.Fatalf("live after reply 2 = %+v", live)
+		}
+		if err := st.Feed([]byte("3 packets transmitted, 2 received, 33.3% packet loss\nrtt min/avg/max/mdev = 2.0/3.0/4.0/1.0 ms\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		res, err := st.Finish(emit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Status = %v, want OK", res.Status)
+		}
+		if len(live) != 2 {
+			t.Fatalf("expected 2 live reply events (no duplicate summary event), got %d", len(live))
+		}
+		stats, ok := res.Payload.(*pb.PingStats)
+		if !ok || stats.PacketsSent != 3 || stats.PacketsReceived != 2 || stats.RttMdevMs != 1 {
+			t.Fatalf("final stats = %+v", res.Payload)
+		}
+	})
+
+	t.Run("line_buffer_overflow", func(t *testing.T) {
+		st := TextFSMParser{}.NewStream(OpBGPRoute, Config{Template: "arista_eos_show_bgp_paths"})
+		defer st.Close()
+
+		if err := st.Feed([]byte(strings.Repeat("a", 4*1024*1024+1)), nil); err != nil {
+			t.Fatal(err)
+		}
+		res, err := st.Finish(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != pb.ParseStatus_PARSE_STATUS_PARSE_FAILED {
+			t.Fatalf("Status = %v, want PARSE_FAILED on oversized newline-free line", res.Status)
+		}
+	})
+
+	t.Run("mikrotik_routeros_ping", func(t *testing.T) {
+		st := TextFSMParser{}.NewStream(OpPing, Config{Template: "mikrotik_routeros_ping"})
+		defer st.Close()
+
+		var live []*pb.PingStats
+		emit := func(ev StreamEvent) error {
+			if ev.Ping != nil {
+				live = append(live, ev.Ping)
+			}
+			return nil
+		}
+		if err := st.Feed([]byte("  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  58 1ms500us  echo reply\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(live) != 1 || live[0].PacketsSent != 1 || live[0].PacketsReceived != 1 || live[0].RttMinMs != 1.5 {
+			t.Fatalf("mikrotik live after seq 0 = %+v", live)
+		}
+		if err := st.Feed([]byte("    sent=1 received=1 packet-loss=0% min-rtt=1ms500us avg-rtt=1ms500us\n      max-rtt=1ms500us \n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		res, err := st.Finish(emit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Status = %v, want OK", res.Status)
+		}
+	})
+
+	t.Run("arista_eos_traceroute", func(t *testing.T) {
+		st := TextFSMParser{}.NewStream(OpTraceroute, Config{Template: "arista_eos_traceroute"})
+		defer st.Close()
+
+		var hops []*pb.TracerouteHop
+		emit := func(ev StreamEvent) error {
+			hops = append(hops, ev.Hops...)
+			return nil
+		}
+		if err := st.Feed([]byte("traceroute to 1.1.1.1 (1.1.1.1) from 10.0.0.1\n 1  gw (10.0.0.254)  0.5 ms\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(hops) != 1 || hops[0].Ttl != 1 || len(hops[0].Probes) != 1 || hops[0].Probes[0].Ip != "10.0.0.254" {
+			t.Fatalf("mid-stream hop 1 = %+v", hops)
+		}
+		if err := st.Feed([]byte(" 2  *\n"), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(hops) != 2 || hops[1].Ttl != 2 || len(hops[1].Probes) != 1 || hops[1].Probes[0].Ip != "" {
+			t.Fatalf("mid-stream hop 2 = %+v", hops)
+		}
+		res, err := st.Finish(emit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tp, ok := res.Payload.(*pb.TracerouteParsed)
+		if res.Status != pb.ParseStatus_PARSE_STATUS_OK || !ok || len(tp.Hops) != 2 || tp.Target != "1.1.1.1" || tp.Source != "10.0.0.1" {
+			t.Fatalf("final traceroute = %+v (status %v)", res.Payload, res.Status)
+		}
+	})
+
+	t.Run("nokia_sros_traceroute_ttl_merge", func(t *testing.T) {
+		st := TextFSMParser{}.NewStream(OpTraceroute, Config{Template: "nokia_sros_traceroute"})
+		defer st.Close()
+
+		var emitted []*pb.TracerouteHop
+		emit := func(ev StreamEvent) error {
+			emitted = append(emitted, ev.Hops...)
+			return nil
+		}
+		chunk := "traceroute to 1.1.1.1 from 10.0.0.1, 30 hops max\n" +
+			"  1  10.0.0.254  1.0 ms  *  *\n" +
+			"  1  gw2 (10.0.0.253)  2.0 ms  3.0 ms\n"
+		if err := st.Feed([]byte(chunk), emit); err != nil {
+			t.Fatal(err)
+		}
+		if len(emitted) != 1 || len(emitted[0].Probes) != 3 {
+			t.Fatalf("expected merged TTL 1 hop with 3 probes, got %+v", emitted)
+		}
+		res, err := st.Finish(emit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tp := res.Payload.(*pb.TracerouteParsed)
+		if len(tp.Hops) != 1 || len(tp.Hops[0].Probes) != 3 {
+			t.Fatalf("final merged hops = %+v", tp.Hops)
+		}
+	})
+}
+
+// TestTextFSMStreamBatchingAfterFirstRow verifies immediate first-row emission followed by DefaultStreamBatchSize batching.
+func TestTextFSMStreamBatchingAfterFirstRow(t *testing.T) {
+	st := TextFSMParser{}.NewStream(OpBGPRoute, Config{Template: "arista_eos_show_bgp_paths"})
+	defer st.Close()
+
+	var batches []int
+	total := 0
+	emit := func(ev StreamEvent) error {
+		if len(ev.Paths) > 0 {
+			batches = append(batches, len(ev.Paths))
+			total += len(ev.Paths)
+		}
+		return nil
+	}
+
+	makeEntry := func(i int) string {
+		return fmt.Sprintf(
+			"BGP routing table entry for 10.%d.%d.0/24\n Paths: (1 available, best #1)\n  65001\n    10.0.0.1 from 10.0.0.1 (10.0.0.1)\n      Origin IGP, metric 0, localpref 100, weight 0, valid, external\n      Last update: 1d02h ago\n",
+			(i>>8)&0xff, i&0xff,
+		)
+	}
+
+	if err := st.Feed([]byte(makeEntry(0)), emit); err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 || batches[0] != 1 {
+		t.Fatalf("expected immediate first batch of 1 path, got %v", batches)
+	}
+
+	// Feeding small chunks of 10 paths at a time must buffer until DefaultStreamBatchSize (500).
+	for base := 1; base < 510; base += 10 {
+		var sb strings.Builder
+		for j := 0; j < 10; j++ {
+			sb.WriteString(makeEntry(base + j))
+		}
+		if err := st.Feed([]byte(sb.String()), emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(batches) != 2 || batches[1] != DefaultStreamBatchSize {
+		t.Fatalf("expected second batch of %d paths before Finish, got %v", DefaultStreamBatchSize, batches)
+	}
+	res, err := st.Finish(emit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != pb.ParseStatus_PARSE_STATUS_OK || total != 511 || len(batches) != 3 || batches[2] != 10 {
+		t.Fatalf("unexpected final batches=%v total=%d res=%+v", batches, total, res)
+	}
+}
+
+type parsedTestResult struct {
+	Ping       *pb.PingStats
+	Traceroute *pb.TracerouteParsed
+	BgpSummary *pb.BGPSummaryParsed
+	BgpPaths   *pb.BGPPaths
+}
+
+func mustParseAll(t *testing.T, tmpl, out string) parsedTestResult {
+	t.Helper()
+	var op Op
+	switch {
+	case strings.HasSuffix(tmpl, "_ping"):
+		op = OpPing
+	case strings.HasSuffix(tmpl, "_traceroute"):
+		op = OpTraceroute
+	case strings.HasSuffix(tmpl, "_summary"), strings.HasSuffix(tmpl, "_protocols"), strings.HasSuffix(tmpl, "_session"):
+		op = OpBGPSummary
+	default:
+		op = OpBGPRoute
+	}
+	r := TextFSMParser{}.Parse(op, []byte(out), Config{Template: tmpl})
+	if r.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("%s (%s): Parse status = %v, want OK", tmpl, op, r.Status)
+	}
+	var res parsedTestResult
+	switch p := r.Payload.(type) {
+	case *pb.PingStats:
+		res.Ping = p
+	case *pb.TracerouteParsed:
+		res.Traceroute = p
+	case *pb.BGPSummaryParsed:
+		res.BgpSummary = p
+	case *pb.BGPPaths:
+		res.BgpPaths = p
+	default:
+		t.Fatalf("%s (%s): unexpected payload type %T", tmpl, op, r.Payload)
+	}
+	return res
+}
+
+func TestTemplateAuditRegressions_TracerouteAndPing(t *testing.T) {
+	t.Run("cisco_ios_traceroute_mpls_ecmp_stars_ipv6", func(t *testing.T) {
+		const out = `Tracing the route to 2001:db8::1
+
+  1 2001:db8:1::1 [MPLS: Label 24001 Exp 0] 2 msec 1 msec 3 msec
+  2 * 198.51.100.1 [AS 65001] 4 msec !H 198.51.100.2 5 msec
+    198.51.100.3 6 msec !N
+`
+		got := mustParseAll(t, "cisco_ios_traceroute", out)
+		tp := got.Traceroute
+		if tp == nil || tp.Target != "2001:db8::1" || len(tp.Hops) != 2 {
+			t.Fatalf("unexpected traceroute: %+v", tp)
+		}
+		if tp.Hops[0].Ttl != 1 || len(tp.Hops[0].Probes) != 3 || tp.Hops[0].Probes[0].Ip != "2001:db8:1::1" || tp.Hops[0].Probes[2].RttMs != 3 {
+			t.Fatalf("unexpected hop 1: %+v", tp.Hops[0])
+		}
+		if m := tp.Hops[0].Probes[0].MplsLabels; len(m) != 1 || m[0].Label != 24001 || m[0].Exp != 0 || !m[0].BottomOfStack {
+			t.Errorf("expected Cisco [MPLS: Label 24001 Exp 0], got %+v", m)
+		}
+		if tp.Hops[1].Ttl != 2 || len(tp.Hops[1].Probes) != 4 {
+			t.Fatalf("unexpected hop 2 probes count (%d): %+v", len(tp.Hops[1].Probes), tp.Hops[1])
+		}
+		if tp.Hops[1].Probes[0].Ip != "" || tp.Hops[1].Probes[0].RttMs != 0 {
+			t.Errorf("expected leading * probe on hop 2, got %+v", tp.Hops[1].Probes[0])
+		}
+		if tp.Hops[1].Probes[1].Ip != "198.51.100.1" || tp.Hops[1].Probes[1].Asn != 65001 || tp.Hops[1].Probes[1].RttMs != 4 ||
+			!slices.Equal(tp.Hops[1].Probes[1].Annotations, []string{"!H"}) {
+			t.Errorf("unexpected hop 2 probe 2: %+v", tp.Hops[1].Probes[1])
+		}
+		if tp.Hops[1].Probes[2].Ip != "198.51.100.2" || tp.Hops[1].Probes[2].RttMs != 5 {
+			t.Errorf("unexpected hop 2 probe 3: %+v", tp.Hops[1].Probes[2])
+		}
+		if tp.Hops[1].Probes[3].Ip != "198.51.100.3" || tp.Hops[1].Probes[3].RttMs != 6 ||
+			!slices.Equal(tp.Hops[1].Probes[3].Annotations, []string{"!N"}) {
+			t.Errorf("unexpected hop 2 probe 4: %+v", tp.Hops[1].Probes[3])
+		}
+	})
+
+	t.Run("nokia_sros_traceroute_ecmp_stars_mpls", func(t *testing.T) {
+		const out = `traceroute to 20.112.250.133, 30 hops max, 40 byte packets
+  1  core-1.example (192.0.2.1) <MPLS:L=24399,E=1,S=1,T=1>  1.10 ms  1.20 ms  1.30 ms
+  2  * edge-a (198.51.100.1)  4.50 ms edge-b (198.51.100.2)  4.80 ms
+  3  edge-c (198.51.100.3)  5.10 ms * *
+`
+		got := mustParseAll(t, "nokia_sros_traceroute", out)
+		tp := got.Traceroute
+		if tp == nil || len(tp.Hops) != 3 {
+			t.Fatalf("unexpected nokia traceroute: %+v", tp)
+		}
+		if len(tp.Hops[0].Probes) != 3 || tp.Hops[0].Probes[0].Hostname != "core-1.example" || tp.Hops[0].Probes[2].RttMs != 1.30 {
+			t.Errorf("unexpected hop 1: %+v", tp.Hops[0])
+		}
+		if m := tp.Hops[0].Probes[0].MplsLabels; len(m) != 1 || m[0].Label != 24399 || m[0].Exp != 1 || !m[0].BottomOfStack || m[0].Ttl != 1 {
+			t.Errorf("expected Nokia MPLS label 24399, got %+v", m)
+		}
+		if len(tp.Hops[1].Probes) != 3 || tp.Hops[1].Probes[0].Ip != "" || tp.Hops[1].Probes[1].Ip != "198.51.100.1" || tp.Hops[1].Probes[2].Ip != "198.51.100.2" {
+			t.Errorf("unexpected hop 2: %+v", tp.Hops[1])
+		}
+		if len(tp.Hops[2].Probes) != 1 || tp.Hops[2].Probes[0].Ip != "198.51.100.3" || tp.Hops[2].Probes[0].RttMs != 5.10 {
+			t.Errorf("unexpected hop 3: %+v", tp.Hops[2])
+		}
+	})
+
+	t.Run("cisco_ios_ping_derived_loss", func(t *testing.T) {
+		const out0 = `Sending 5, 100-byte ICMP Echos to 192.0.2.1, timeout is 2 seconds:
+.....
+Success rate is 0 percent (0/5)
+`
+		got0 := mustParseAll(t, "cisco_ios_ping", out0)
+		if got0.Ping == nil || got0.Ping.PacketsSent != 5 || got0.Ping.PacketsReceived != 0 || got0.Ping.LossPct != 100 {
+			t.Fatalf("unexpected 0/5 ping: %+v", got0.Ping)
+		}
+
+		const out40 = `Sending 5, 100-byte ICMP Echos to 192.0.2.1, timeout is 2 seconds:
+!..!
+Success rate is 60 percent (3/5), round-trip min/avg/max = 1/2/3 ms
+`
+		got40 := mustParseAll(t, "cisco_ios_ping", out40)
+		if got40.Ping == nil || got40.Ping.PacketsSent != 5 || got40.Ping.PacketsReceived != 3 || got40.Ping.LossPct != 40 {
+			t.Fatalf("unexpected 3/5 ping: %+v", got40.Ping)
+		}
+	})
+
+	t.Run("arista_eos_ping_errors_clause", func(t *testing.T) {
+		const out = `PING 192.0.2.1 (192.0.2.1) from 198.51.100.1 : 72(100) bytes of data.
+
+--- 192.0.2.1 ping statistics ---
+5 packets transmitted, 0 received, +5 errors, 100% packet loss, time 4000ms
+`
+		got := mustParseAll(t, "arista_eos_ping", out)
+		if got.Ping == nil || got.Ping.Target != "192.0.2.1" || got.Ping.Source != "198.51.100.1" || got.Ping.PacketsSent != 5 || got.Ping.PacketsReceived != 0 || got.Ping.LossPct != 100 {
+			t.Fatalf("unexpected arista ping: %+v", got.Ping)
+		}
+	})
+
+	t.Run("mikrotik_routeros_ping_loss_us_singleline", func(t *testing.T) {
+		const outLoss = `  SEQ HOST                                     SIZE TTL TIME       STATUS
+    0 192.0.2.1                                                  timeout
+    1 192.0.2.1                                                  timeout
+    sent=2 received=0 packet-loss=100%
+`
+		gotLoss := mustParseAll(t, "mikrotik_routeros_ping", outLoss)
+		if gotLoss.Ping == nil || gotLoss.Ping.PacketsSent != 2 || gotLoss.Ping.PacketsReceived != 0 || gotLoss.Ping.LossPct != 100 {
+			t.Fatalf("unexpected mikrotik 100%% loss ping: %+v", gotLoss.Ping)
+		}
+
+		const outSingle = `  SEQ HOST                                     SIZE TTL TIME       STATUS
+    0 192.0.2.1                                  56  64 450us
+    sent=1 received=1 packet-loss=0% min-rtt=0ms450us avg-rtt=0ms450us max-rtt=0ms450us
+`
+		gotSingle := mustParseAll(t, "mikrotik_routeros_ping", outSingle)
+		if gotSingle.Ping == nil || gotSingle.Ping.Target != "192.0.2.1" || gotSingle.Ping.PacketsSent != 1 || gotSingle.Ping.PacketsReceived != 1 || gotSingle.Ping.RttAvgMs != 0.45 {
+			t.Fatalf("unexpected mikrotik single-line us ping: %+v", gotSingle.Ping)
+		}
+	})
+}
+
+func TestTemplateAuditRegressions_BIRDAndArista(t *testing.T) {
+	t.Run("bird_show_route_multiprefix_ecmp_tuples", func(t *testing.T) {
+		const out = `Table master4:
+192.0.2.0/24         unicast [peer_a 12:00:00] * (100) [AS65001i]
+	via 198.51.100.1 on eth0
+	Type: BGP univ
+	BGP.origin: IGP
+	BGP.as_path: 65001
+	BGP.next_hop: 198.51.100.1
+	BGP.med: 20
+	BGP.local_pref: 150
+	BGP.community: (65000,100) (65000, 200)
+                     unicast [peer_b 12:00:00] (100) [i]
+	via 198.51.100.2 on eth0
+	Type: BGP univ
+	BGP.origin: IGP
+	BGP.as_path:
+	BGP.next_hop: 198.51.100.2
+	BGP.local_pref: 100
+198.51.100.0/24      unicast [peer_c 12:00:00] * (100) [AS65002i]
+	via 203.0.113.1 on eth0
+	Type: BGP univ
+	BGP.origin: EGP
+	BGP.as_path: 65002
+	BGP.next_hop: 203.0.113.1
+	BGP.large_community: (203038, 1, 100)
+`
+		got := mustParseAll(t, "bird_show_route", out)
+		if got.BgpPaths == nil || len(got.BgpPaths.Paths) != 3 {
+			t.Fatalf("expected 3 paths, got %+v", got.BgpPaths)
+		}
+		p0, p1, p2 := got.BgpPaths.Paths[0], got.BgpPaths.Paths[1], got.BgpPaths.Paths[2]
+		if p0.Prefix != "192.0.2.0/24" || !p0.Best || p0.Med != 20 || p0.LocalPref != 150 || !equalStr(p0.Communities, []string{"65000:100", "65000:200"}) {
+			t.Errorf("unexpected p0: %+v", p0)
+		}
+		if p1.Prefix != "192.0.2.0/24" || p1.Best || p1.Nexthop != "198.51.100.2" || len(p1.AsPath) != 0 {
+			t.Errorf("unexpected p1 (ECMP without prefix repeat): %+v", p1)
+		}
+		if p2.Prefix != "198.51.100.0/24" || p2.Origin != "egp" || !equalStr(p2.LargeCommunities, []string{"203038:1:100"}) {
+			t.Errorf("unexpected p2 (prefix must not be overwritten): %+v", p2)
+		}
+	})
+
+	t.Run("bird_show_protocols_names_bird2_down", func(t *testing.T) {
+		const out = `Name       Proto      Table      State  Since         Info
+device1    Device     ---        up     2024-01-01
+peer-a.v4  BGP        ---        up     2024-01-01    Established
+  BGP state:          Established
+    Neighbor address: 192.0.2.1
+    Neighbor AS:      65001
+    Routes:         10 imported, 2 filtered, 5 exported, 8 preferred
+peer-b.v6  BGP        ---        start  2024-01-02    Idle
+  BGP state:          Idle
+    Neighbor address: 2001:db8::2
+    Neighbor AS:      65002
+`
+		got := mustParseAll(t, "bird_show_protocols", out)
+		if got.BgpSummary == nil || len(got.BgpSummary.Peers) != 2 {
+			t.Fatalf("expected 2 BGP peers (ignoring device1), got %+v", got.BgpSummary)
+		}
+		p0, p1 := got.BgpSummary.Peers[0], got.BgpSummary.Peers[1]
+		if p0.Description != "peer-a.v4" || p0.State != "established" || p0.PrefixesReceived != 10 || p0.PrefixesAccepted != 8 || p0.PrefixesSent != 5 {
+			t.Errorf("unexpected p0: %+v", p0)
+		}
+		if p1.Description != "peer-b.v6" || p1.State != "idle" || p1.PeerIp != "2001:db8::2" || p1.PeerAsn != 65002 {
+			t.Errorf("unexpected p1 (idle without Routes:): %+v", p1)
+		}
+	})
+
+	t.Run("arista_eos_show_bgp_paths_single_record_local_set_named_comm", func(t *testing.T) {
+		const out = `BGP routing table information for VRF default
+Router identifier 192.0.2.1, local AS number 203038
+BGP routing table entry for 203.0.113.0/24
+ Paths: 2 available
+  65001 {65002 65003}
+    198.51.100.1 from 198.51.100.1 (198.51.100.1)
+      Origin IGP, metric 10, localpref 100, IGP metric 0, weight 0, tag 0
+      Received 00:05:00 ago, valid, external, best
+      Community: 65000:100 no-export
+      Rx SAFI: Unicast
+      Last update: 00:05:00 ago
+  Local
+    0.0.0.0 from 0.0.0.0 (192.0.2.1)
+      Origin IGP, metric 0, localpref 100, weight 32768, valid, local, best
+`
+		got := mustParseAll(t, "arista_eos_show_bgp_paths", out)
+		if got.BgpPaths == nil || len(got.BgpPaths.Paths) != 2 {
+			t.Fatalf("expected exactly 2 paths (no double record on Rx SAFI + Last update), got %d: %+v", len(got.BgpPaths.GetPaths()), got.BgpPaths)
+		}
+		p0, p1 := got.BgpPaths.Paths[0], got.BgpPaths.Paths[1]
+		if !equalU32(p0.AsPath, []uint32{65001, 65002, 65003}) || !equalStr(p0.Communities, []string{"65000:100", "no-export"}) || !p0.Best {
+			t.Errorf("unexpected p0: %+v", p0)
+		}
+		if len(p1.AsPath) != 0 || !p1.Best || p1.Nexthop != "0.0.0.0" {
+			t.Errorf("unexpected Local p1 without Rx SAFI/Last update: %+v", p1)
+		}
+	})
+
+	t.Run("arista_eos_show_bgp_table_filldown_and_wrapped_ipv6", func(t *testing.T) {
+		const out = `BGP routing table information for VRF default
+Router identifier 192.0.2.1, local AS number 203038
+          Network                Next Hop              Metric  AIGP       LocPref Weight  Path
+ * >      192.0.2.0/24           198.51.100.1          0       -          100     0       65001 i
+ *                               198.51.100.2          10      -          90      0       65002 e
+ * >      2001:db8:abcd:ef01::/64
+                                 2001:db8::1           0       -          100     0       65003 ?
+`
+		got := mustParseAll(t, "arista_eos_show_bgp_table", out)
+		if got.BgpPaths == nil || len(got.BgpPaths.Paths) != 3 {
+			t.Fatalf("expected 3 paths, got %+v", got.BgpPaths)
+		}
+		if got.BgpPaths.Paths[1].Prefix != "192.0.2.0/24" || got.BgpPaths.Paths[1].Best || got.BgpPaths.Paths[1].Nexthop != "198.51.100.2" {
+			t.Errorf("unexpected alternate path: %+v", got.BgpPaths.Paths[1])
+		}
+		if got.BgpPaths.Paths[2].Prefix != "2001:db8:abcd:ef01::/64" || !got.BgpPaths.Paths[2].Best || got.BgpPaths.Paths[2].Nexthop != "2001:db8::1" || got.BgpPaths.Paths[2].Origin != "?" {
+			t.Errorf("unexpected wrapped IPv6 path: %+v", got.BgpPaths.Paths[2])
+		}
+	})
+
+	t.Run("arista_and_cisco_bgp_summary_wrapped_ipv6_and_paren_state", func(t *testing.T) {
+		const aristaOut = `BGP summary information for VRF default
+Router identifier 192.0.2.1, local AS number 203038
+Neighbor        V AS           MsgRcvd   MsgSent  InQ OutQ  Up/Down State   PfxRcd  PfxAcc
+2001:db8:abcd:ef01::1
+                4 65001            100       120    0    0 01:02:03 Idle (No route) 0      0
+`
+		gotArista := mustParseAll(t, "arista_eos_show_bgp_summary", aristaOut)
+		if gotArista.BgpSummary == nil || len(gotArista.BgpSummary.Peers) != 1 {
+			t.Fatalf("arista: expected 1 wrapped peer, got %+v", gotArista.BgpSummary)
+		}
+		pa := gotArista.BgpSummary.Peers[0]
+		if pa.PeerIp != "2001:db8:abcd:ef01::1" || pa.PeerAsn != 65001 || pa.State != "idle (no route)" {
+			t.Errorf("arista: unexpected peer: %+v", pa)
+		}
+
+		const ciscoOut = `BGP router identifier 192.0.2.1, local AS number 203038
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+2001:db8:abcd:ef01::1
+                4        65001     100     120        1    0    0 01:02:03 Idle (Admin)
+`
+		gotCisco := mustParseAll(t, "cisco_ios_show_bgp_summary", ciscoOut)
+		if gotCisco.BgpSummary == nil || len(gotCisco.BgpSummary.Peers) != 1 {
+			t.Fatalf("cisco: expected 1 wrapped peer, got %+v", gotCisco.BgpSummary)
+		}
+		pc := gotCisco.BgpSummary.Peers[0]
+		if pc.PeerIp != "2001:db8:abcd:ef01::1" || pc.PeerAsn != 65001 || pc.State != "idle (admin)" {
+			t.Errorf("cisco: unexpected peer: %+v", pc)
+		}
+	})
+}
+
+func TestTemplateAuditRegressions_CiscoJunOSNokiaMikroTik(t *testing.T) {
+	t.Run("cisco_ios_show_bgp_paths_metric_local_flags_no_update", func(t *testing.T) {
+		const out = `BGP routing table entry for 192.0.2.0/24, version 10
+Paths: (2 available, best #1, table default)
+  Advertised to update-groups:
+     1
+  Refresh Epoch 1
+  65001
+    198.51.100.1 (metric 10) from 198.51.100.1 (198.51.100.1)
+      Origin IGP, metric 5, localpref 100, valid, external, best, multipath
+      Community: 65000:100 no-export
+      rx pathid: 0, tx pathid: 0x0
+      Updated on Jan 1 2024 00:00:00 UTC
+  Local
+    0.0.0.0 from 0.0.0.0 (192.0.2.1)
+      Origin IGP, localpref 100, weight 32768, valid, sourced, local, best
+`
+		got := mustParseAll(t, "cisco_ios_show_bgp_paths", out)
+		if got.BgpPaths == nil || len(got.BgpPaths.Paths) != 2 {
+			t.Fatalf("expected 2 paths, got %+v", got.BgpPaths)
+		}
+		p0, p1 := got.BgpPaths.Paths[0], got.BgpPaths.Paths[1]
+		if p0.Nexthop != "198.51.100.1" || p0.PeerIp != "198.51.100.1" || !p0.Best || !equalStr(p0.Communities, []string{"65000:100", "no-export"}) {
+			t.Errorf("unexpected cisco p0: %+v", p0)
+		}
+		if len(p1.AsPath) != 0 || !p1.Best || p1.Nexthop != "0.0.0.0" {
+			t.Errorf("unexpected cisco Local p1: %+v", p1)
+		}
+	})
+
+	t.Run("juniper_junos_show_route_bgp_no_localpref_empty_aspath_asset", func(t *testing.T) {
+		const out = `inet.0: 10 destinations, 10 routes (10 active, 0 holddown, 0 hidden)
+192.0.2.0/24 (2 entries, 1 announced)
+     *BGP    Preference: 170/-101
+             Next hop type: Indirect
+             Next hop: 198.51.100.1 via et-0/0/0.0, selected
+             Protocol next hop: 198.51.100.1
+             State: <Active Int Ext>
+             Peer AS: 65001
+             Age: 10:00 	Metric: 5
+             AS path: I
+             Communities: 65000:100 no-export
+      BGP    Preference: 170/-101
+             Next hop: 198.51.100.2 via et-0/0/1.0
+             State: <Int Ext>
+             Peer AS: 65002
+             Age: 05:00
+             Localpref: 200
+             AS path: 65002 {65003} I (Originator)
+`
+		got := mustParseAll(t, "juniper_junos_show_route_bgp", out)
+		if got.BgpPaths == nil || len(got.BgpPaths.Paths) != 2 {
+			t.Fatalf("expected 2 junos paths, got %+v", got.BgpPaths)
+		}
+		p0, p1 := got.BgpPaths.Paths[0], got.BgpPaths.Paths[1]
+		if !p0.Best || len(p0.AsPath) != 0 || p0.Origin != "i" || p0.Med != 5 || !equalStr(p0.Communities, []string{"65000:100", "no-export"}) {
+			t.Errorf("unexpected junos p0 without Localpref: %+v", p0)
+		}
+		if p1.Best || p1.LocalPref != 200 || !equalU32(p1.AsPath, []uint32{65002, 65003}) || p1.Origin != "i" {
+			t.Errorf("unexpected junos p1 with AS-set + Originator: %+v", p1)
+		}
+	})
+
+	t.Run("nokia_sros_show_bgp_routes_and_summary", func(t *testing.T) {
+		const routesOut = `===============================================================================
+BGP Router ID:192.0.2.1        AS:203038      Local AS:203038
+===============================================================================
+-------------------------------------------------------------------------------
+Network        : 192.0.2.0/24                   Nexthop         : 198.51.100.1
+Peer           : 198.51.100.1
+From           : 198.51.100.1
+Origin IGP     : IGP                            Local Pref.     : 100
+MED            : 50
+AS-Path        : No As-Path
+Community      : No Community Members
+Flags          : Used  Valid  Best  IGP
+-------------------------------------------------------------------------------
+`
+		gotRoutes := mustParseAll(t, "nokia_sros_show_bgp_routes", routesOut)
+		if gotRoutes.BgpPaths == nil || len(gotRoutes.BgpPaths.Paths) != 1 {
+			t.Fatalf("expected 1 nokia route without Age :, got %+v", gotRoutes.BgpPaths)
+		}
+		rp := gotRoutes.BgpPaths.Paths[0]
+		if rp.Prefix != "192.0.2.0/24" || !rp.Best || rp.Med != 50 || len(rp.AsPath) != 0 || len(rp.Communities) != 0 {
+			t.Errorf("unexpected nokia route: %+v", rp)
+		}
+
+		const summaryOut = `===============================================================================
+BGP Neighbor Summary
+===============================================================================
+Neighbor
+Description
+                   AS PktRcvd InQ  Up/Down   State|Rcv/Act/Sent (Addr Family)
+                      PktSent OutQ
+-------------------------------------------------------------------------------
+fe80::1%eth0
+                65535.1   100    0 00h05m00s 10/8/5 (IPv6)
+                          120    0
+-------------------------------------------------------------------------------
+`
+		gotSum := mustParseAll(t, "nokia_sros_show_bgp_summary", summaryOut)
+		if gotSum.BgpSummary == nil || len(gotSum.BgpSummary.Peers) != 1 {
+			t.Fatalf("expected 1 nokia summary peer, got %+v", gotSum.BgpSummary)
+		}
+		sp := gotSum.BgpSummary.Peers[0]
+		if sp.PeerIp != "fe80::1%eth0" || sp.PeerAsn != 4294901761 || sp.State != "established" || sp.AddressFamily != "IPv6" {
+			t.Errorf("unexpected nokia scoped-IPv6/asdot peer: %+v", sp)
+		}
+	})
+
+	t.Run("mikrotik_routeros_session_routes_advertisements", func(t *testing.T) {
+		const sessionOut = `Flags: E - established
+ 0   name="IX Peer"
+     remote.address=192.0.2.10 .as=65001
+     local.address=198.51.100.1 .as=203038
+     state=idle
+`
+		gotSess := mustParseAll(t, "mikrotik_routeros_show_bgp_session", sessionOut)
+		if gotSess.BgpSummary == nil || len(gotSess.BgpSummary.Peers) != 1 {
+			t.Fatalf("expected 1 idle mikrotik session, got %+v", gotSess.BgpSummary)
+		}
+		sp := gotSess.BgpSummary.Peers[0]
+		if sp.Description != "IX Peer" || sp.PeerIp != "192.0.2.10" || sp.PeerAsn != 65001 || sp.State != "idle" {
+			t.Errorf("unexpected mikrotik idle session: %+v", sp)
+		}
+
+		const routesOut = `Flags: b - bgp, A - active
+ 0 Ab dst-address=192.0.2.0/24 gateway=198.51.100.1 immediate-gw=198.51.100.1
+      belongs-to="bgp-IP-198.51.100.1"
+      bgp.peer-cache-id=*1 .as-path="65001,65002" .local-pref=150 .origin=igp
+      .communities=65000:100,no-export
+`
+		gotRoutes := mustParseAll(t, "mikrotik_routeros_show_bgp_routes", routesOut)
+		if gotRoutes.BgpPaths == nil || len(gotRoutes.BgpPaths.Paths) != 1 {
+			t.Fatalf("expected 1 mikrotik route, got %+v", gotRoutes.BgpPaths)
+		}
+		rp := gotRoutes.BgpPaths.Paths[0]
+		if !rp.Best || rp.LocalPref != 150 || !equalU32(rp.AsPath, []uint32{65001, 65002}) || !equalStr(rp.Communities, []string{"65000:100", "no-export"}) {
+			t.Errorf("unexpected mikrotik route: %+v", rp)
+		}
+
+		const advOut = ` 0 peer=peer1-1 dst=203.0.113.0/24 afi=ip4 local-pref=100 med=20
+   nexthop=198.51.100.1 origin=0 communities=65000:100 large-communities=203038:1:100
+`
+		gotAdv := mustParseAll(t, "mikrotik_routeros_show_bgp_advertisements", advOut)
+		if gotAdv.BgpPaths == nil || len(gotAdv.BgpPaths.Paths) != 1 {
+			t.Fatalf("expected 1 mikrotik advertisement without as-path, got %+v", gotAdv.BgpPaths)
+		}
+		ap := gotAdv.BgpPaths.Paths[0]
+		if ap.Prefix != "203.0.113.0/24" || ap.LocalPref != 100 || ap.Med != 20 || len(ap.AsPath) != 0 || !equalStr(ap.Communities, []string{"65000:100"}) || !equalStr(ap.LargeCommunities, []string{"203038:1:100"}) {
+			t.Errorf("unexpected mikrotik advertisement: %+v", ap)
+		}
+	})
 }

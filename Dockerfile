@@ -3,7 +3,7 @@
 FROM --platform=$BUILDPLATFORM bufbuild/buf:latest AS buf-builder
 ENV BUF_CACHE_DIR=/cache/buf
 WORKDIR /opt/protobuf
-COPY protobuf/buf.yaml protobuf/buf.gen.yaml ./
+COPY protobuf/buf.yaml protobuf/buf.lock protobuf/buf.gen.yaml ./
 COPY protobuf/lookingglass ./lookingglass
 RUN --mount=type=cache,id=buf,target=/cache/buf \
     buf generate
@@ -23,6 +23,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm install --frozen-lockfile
 COPY webui ./webui
 COPY --from=buf-builder /opt/protobuf/lookingglass ./protobuf/lookingglass
+COPY --from=buf-builder /opt/protobuf/versionintercept ./protobuf/versionintercept
 RUN pnpm --dir webui run build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
