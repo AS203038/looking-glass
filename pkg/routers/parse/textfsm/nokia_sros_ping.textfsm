@@ -1,4 +1,6 @@
-Value Required target ([0-9a-fA-F:.]+)
+Value Filldown,Required target ([0-9a-fA-F:.]+)
+Value seq (\d+)
+Value rtt_ms (\d+(?:\.\d+)?)
 Value packets_sent (\d+)
 Value packets_received (\d+)
 Value loss_pct (\d+(?:\.\d+)?)
@@ -11,6 +13,7 @@ Start
   ^PING\s+${target}\s+\d+\s+data\s+bytes -> Stats
 
 Stats
+  ^\d+\s+bytes\s+from\s+\S+:\s+icmp_seq=${seq}\s+.*time=${rtt_ms}\s*ms -> Record
   ^${packets_sent}\s+packets\s+transmitted,\s+${packets_received}\s+packets\s+received,\s+${loss_pct}%\s+packet\s+loss
   ^round-trip\s+min\s+=\s+${rtt_min_ms}ms,\s+avg\s+=\s+${rtt_avg_ms}ms,\s+max\s+=\s+${rtt_max_ms}ms,\s+stddev\s+=\s+${rtt_mdev_ms}ms -> Record End
 

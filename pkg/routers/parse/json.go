@@ -2,57 +2,674 @@ package parse
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
-	"slices"
 	"strings"
+	"sync"
 
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
-	"google.golang.org/protobuf/proto"
 )
 
 // JSONParser is the [Parser] backed by vendor-native JSON output.
 // The schema selector (Config.Schema) chooses the input shape:
-// "frr_bgp_route_v1" for FRR route/community/aspath lookups, and
+// "frr_bgp_route_v1" for FRR route/community/aspath/peer-routes lookups, and
 // "frr_bgp_summary_v1" for FRR summary lookups.
 type JSONParser struct{}
 
 // Name implements [Parser].
 func (JSONParser) Name() string { return "native_json" }
 
-// Parse implements [Parser] by dispatching on op.
-func (p JSONParser) Parse(op Op, raw []byte, cfg Config) Result {
-	parseLog.Debug("parser run",
+// NewStream implements [Parser] by returning a streaming FRR JSON parser for op.
+func (p JSONParser) NewStream(op Op, cfg Config) Stream {
+	parseLog.Debug("parser stream start",
 		slog.String("parser", "native_json"),
 		slog.String("op", string(op)),
-		slog.String("schema", cfg.Schema),
-		slog.Int("raw_bytes", len(raw)))
-	switch op {
-	case OpBGPRoute, OpBGPCommunity, OpBGPLargeCommunity, OpBGPASPath:
-		res := parseFRRBGPPaths(raw)
-		if bp, ok := res.Payload.(*pb.BGPPaths); ok {
-			parseLog.Debug("parser ok",
-				slog.String("parser", "native_json"),
-				slog.String("op", string(op)),
-				slog.String("schema", cfg.Schema),
-				slog.Int("paths", len(bp.Paths)))
-		}
-		return res
-	case OpBGPSummary:
-		res := parseFRRBGPSummary(raw)
-		if bs, ok := res.Payload.(*pb.BGPSummaryParsed); ok {
-			parseLog.Debug("parser ok",
-				slog.String("parser", "native_json"),
-				slog.String("op", string(op)),
-				slog.String("schema", cfg.Schema),
-				slog.Int("peers", len(bs.Peers)))
-		}
-		return res
+		slog.String("schema", cfg.Schema))
+	switch {
+	case isBGPPathOp(op):
+		return newFRRJSONStream(func(dec *json.Decoder, pushEvent func(StreamEvent) bool) Result {
+			return streamFRRBGPPaths(dec, op, cfg, pushEvent)
+		})
+	case op == OpBGPSummary:
+		return newFRRJSONStream(func(dec *json.Decoder, pushEvent func(StreamEvent) bool) Result {
+			return streamFRRBGPSummary(dec, op, cfg, pushEvent)
+		})
 	default:
 		parseLog.Warn("native_json parser has no handler",
 			slog.String("op", string(op)),
 			slog.String("schema", cfg.Schema))
-		return Missing(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
+		return &staticResultStream{res: Missing(pb.ParserKind_PARSER_KIND_NATIVE_JSON)}
 	}
+}
+
+// Parse implements [Parser] by collecting the streaming parser result for legacy unary callers.
+func (p JSONParser) Parse(op Op, raw []byte, cfg Config) Result {
+	return CollectAll(p, op, raw, cfg)
+}
+
+type jsonStep struct {
+	ev       *StreamEvent
+	needMore bool
+	done     bool
+	res      Result
+}
+
+type jsonChunkReader struct {
+	inCh    <-chan []byte
+	outCh   chan<- jsonStep
+	closed  <-chan struct{}
+	flushFn func() bool
+	cur     []byte
+	started bool
+	eof     bool
+}
+
+func (r *jsonChunkReader) Read(p []byte) (int, error) {
+	for len(r.cur) == 0 {
+		if r.eof {
+			return 0, io.EOF
+		}
+		if r.flushFn != nil {
+			if !r.flushFn() {
+				return 0, io.ErrClosedPipe
+			}
+		}
+		if r.started {
+			select {
+			case r.outCh <- jsonStep{needMore: true}:
+			case <-r.closed:
+				return 0, io.ErrClosedPipe
+			}
+		}
+		r.started = true
+		select {
+		case b, ok := <-r.inCh:
+			if !ok {
+				r.eof = true
+				return 0, io.EOF
+			}
+			r.cur = b
+		case <-r.closed:
+			return 0, io.ErrClosedPipe
+		}
+	}
+	n := copy(p, r.cur)
+	r.cur = r.cur[n:]
+	return n, nil
+}
+
+type frrJSONStream struct {
+	inCh      chan []byte
+	outCh     chan jsonStep
+	closed    chan struct{}
+	closeOnce sync.Once
+	inOnce    sync.Once
+	wg        sync.WaitGroup
+	done      bool
+	finalRes  Result
+}
+
+func newFRRJSONStream(run func(dec *json.Decoder, pushEvent func(StreamEvent) bool) Result) *frrJSONStream {
+	s := &frrJSONStream{
+		inCh:   make(chan []byte),
+		outCh:  make(chan jsonStep),
+		closed: make(chan struct{}),
+	}
+	var flushHook func() bool
+	r := &jsonChunkReader{
+		inCh:   s.inCh,
+		outCh:  s.outCh,
+		closed: s.closed,
+		flushFn: func() bool {
+			if flushHook != nil {
+				return flushHook()
+			}
+			return true
+		},
+	}
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		var (
+			pendingPaths []*pb.BGPPath
+			pendingPeers []*pb.BGPPeer
+			pendingASN   uint32
+			pendingRID   string
+			hasPending   bool
+			emittedFirst bool
+		)
+		emitNow := func(ev StreamEvent) bool {
+			select {
+			case s.outCh <- jsonStep{ev: &ev}:
+				return true
+			case <-s.closed:
+				return false
+			}
+		}
+		flushPending := func() bool {
+			if !hasPending && len(pendingPaths) == 0 && len(pendingPeers) == 0 {
+				return true
+			}
+			if len(pendingPaths) > 0 || len(pendingPeers) > 0 {
+				emittedFirst = true
+			}
+			ev := StreamEvent{
+				Paths:    pendingPaths,
+				Peers:    pendingPeers,
+				LocalASN: pendingASN,
+				RouterID: pendingRID,
+			}
+			pendingPaths = nil
+			pendingPeers = nil
+			pendingASN = 0
+			pendingRID = ""
+			hasPending = false
+			return emitNow(ev)
+		}
+		flushHook = func() bool {
+			if !emittedFirst {
+				return flushPending()
+			}
+			return true
+		}
+
+		pushEvent := func(ev StreamEvent) bool {
+			if len(ev.Paths) > 0 {
+				pendingPaths = append(pendingPaths, ev.Paths...)
+				hasPending = true
+				if len(pendingPaths) >= DefaultStreamBatchSize {
+					if !flushPending() {
+						return false
+					}
+				}
+			}
+			if len(ev.Peers) > 0 {
+				pendingPeers = append(pendingPeers, ev.Peers...)
+				hasPending = true
+			}
+			if ev.LocalASN != 0 {
+				pendingASN = ev.LocalASN
+				hasPending = true
+			}
+			if ev.RouterID != "" {
+				pendingRID = ev.RouterID
+				hasPending = true
+			}
+			if len(pendingPeers) >= DefaultStreamBatchSize {
+				return flushPending()
+			}
+			return true
+		}
+
+		dec := json.NewDecoder(r)
+		res := run(dec, pushEvent)
+		if !flushPending() {
+			return
+		}
+		select {
+		case s.outCh <- jsonStep{done: true, res: res}:
+		case <-s.closed:
+		}
+	}()
+	return s
+}
+
+func (s *frrJSONStream) isClosed() bool {
+	select {
+	case <-s.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *frrJSONStream) Feed(chunk []byte, emit func(StreamEvent) error) error {
+	if s.done || s.isClosed() || len(chunk) == 0 {
+		return nil
+	}
+	select {
+	case s.inCh <- chunk:
+	case <-s.closed:
+		return nil
+	}
+	for {
+		select {
+		case step := <-s.outCh:
+			if step.ev != nil {
+				if err := emit(*step.ev); err != nil {
+					s.Close()
+					return err
+				}
+			}
+			if step.needMore {
+				return nil
+			}
+			if step.done {
+				s.done = true
+				s.finalRes = step.res
+				return nil
+			}
+		case <-s.closed:
+			return nil
+		}
+	}
+}
+
+func (s *frrJSONStream) Finish(emit func(StreamEvent) error) (Result, error) {
+	if s.done {
+		return s.finalRes, nil
+	}
+	if s.isClosed() {
+		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON), nil
+	}
+	s.inOnce.Do(func() { close(s.inCh) })
+	for {
+		select {
+		case step := <-s.outCh:
+			if step.ev != nil {
+				if err := emit(*step.ev); err != nil {
+					s.Close()
+					return Result{}, err
+				}
+			}
+			if step.done {
+				s.done = true
+				s.finalRes = step.res
+				return s.finalRes, nil
+			}
+		case <-s.closed:
+			return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON), nil
+		}
+	}
+}
+
+func (s *frrJSONStream) Close() {
+	s.closeOnce.Do(func() { close(s.closed) })
+	s.wg.Wait()
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	var raw json.RawMessage
+	return dec.Decode(&raw)
+}
+
+func streamFRRBGPPaths(dec *json.Decoder, op Op, cfg Config, pushEvent func(StreamEvent) bool) Result {
+	decodedAny := false
+	parsedAnyObj := false
+	totalPaths := 0
+
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			break
+		}
+		delim, ok := tok.(json.Delim)
+		if !ok || delim != '{' {
+			continue
+		}
+		parsedAnyObj = true
+
+		var (
+			matchedEnv    bool
+			sawRoutesKey  bool
+			singlePrefix  string
+			pendingSingle []frrBGPPath
+		)
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				goto done
+			}
+			key, ok := kTok.(string)
+			if !ok {
+				goto done
+			}
+			switch key {
+			case "routes":
+				vTok, err := dec.Token()
+				if err != nil {
+					goto done
+				}
+				if vTok == nil {
+					continue
+				}
+				d, ok := vTok.(json.Delim)
+				if !ok || d != '{' {
+					goto done
+				}
+				sawRoutesKey = true
+				matchedEnv = true
+				decodedAny = true
+				for dec.More() {
+					pTok, err := dec.Token()
+					if err != nil {
+						goto done
+					}
+					prefix, ok := pTok.(string)
+					if !ok {
+						goto done
+					}
+					arrTok, err := dec.Token()
+					if err != nil {
+						goto done
+					}
+					if arrTok == nil {
+						continue
+					}
+					ad, ok := arrTok.(json.Delim)
+					if !ok || ad != '[' {
+						goto done
+					}
+					for dec.More() {
+						var p frrBGPPath
+						if err := dec.Decode(&p); err != nil {
+							goto done
+						}
+						totalPaths++
+						if !pushEvent(StreamEvent{Paths: []*pb.BGPPath{projectFRRPath(prefix, p)}}) {
+							goto done
+						}
+					}
+					if _, err := dec.Token(); err != nil { // closing ']'
+						goto done
+					}
+				}
+				if _, err := dec.Token(); err != nil { // closing '}'
+					goto done
+				}
+			case "prefix", "network":
+				var s string
+				if err := dec.Decode(&s); err != nil {
+					goto done
+				}
+				if singlePrefix == "" {
+					singlePrefix = s
+				}
+				if singlePrefix != "" && len(pendingSingle) > 0 {
+					matchedEnv = true
+					decodedAny = true
+					for _, p := range pendingSingle {
+						totalPaths++
+						if !pushEvent(StreamEvent{Paths: []*pb.BGPPath{projectFRRPath(singlePrefix, p)}}) {
+							goto done
+						}
+					}
+					pendingSingle = nil
+				}
+			case "paths":
+				arrTok, err := dec.Token()
+				if err != nil {
+					goto done
+				}
+				if arrTok == nil {
+					continue
+				}
+				ad, ok := arrTok.(json.Delim)
+				if !ok || ad != '[' {
+					goto done
+				}
+				for dec.More() {
+					var p frrBGPPath
+					if err := dec.Decode(&p); err != nil {
+						goto done
+					}
+					if singlePrefix != "" {
+						matchedEnv = true
+						decodedAny = true
+						totalPaths++
+						if !pushEvent(StreamEvent{Paths: []*pb.BGPPath{projectFRRPath(singlePrefix, p)}}) {
+							goto done
+						}
+					} else {
+						pendingSingle = append(pendingSingle, p)
+					}
+				}
+				if _, err := dec.Token(); err != nil { // closing ']'
+					goto done
+				}
+			default:
+				if err := skipJSONValue(dec); err != nil {
+					goto done
+				}
+			}
+		}
+		if _, err := dec.Token(); err != nil { // closing top-level '}'
+			goto done
+		}
+		if !matchedEnv && !sawRoutesKey {
+			parseLog.Warn("frr bgp json: neither routes-map nor single-prefix envelope matched")
+		}
+	}
+
+done:
+	if !parsedAnyObj {
+		parseLog.Warn("frr bgp json: no top-level JSON objects found")
+		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
+	}
+	if !decodedAny {
+		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
+	}
+	parseLog.Debug("parser ok",
+		slog.String("parser", "native_json"),
+		slog.String("op", string(op)),
+		slog.String("schema", cfg.Schema),
+		slog.Int("paths", totalPaths))
+	return OK(pb.ParserKind_PARSER_KIND_NATIVE_JSON, nil)
+}
+
+func decodeFRRSummaryPeers(dec *json.Decoder, fixedLabel string, pushEvent func(StreamEvent) bool, totalPeers *int) (bool, bool) {
+	pTok, err := dec.Token()
+	if err != nil {
+		return false, false
+	}
+	if pTok == nil {
+		return false, true
+	}
+	pd, ok := pTok.(json.Delim)
+	if !ok || pd != '{' {
+		return false, false
+	}
+	for dec.More() {
+		ipTok, err := dec.Token()
+		if err != nil {
+			return false, false
+		}
+		ip, ok := ipTok.(string)
+		if !ok {
+			return false, false
+		}
+		var p frrBGPSummaryPeer
+		if err := dec.Decode(&p); err != nil {
+			return false, false
+		}
+		label := fixedLabel
+		if label == "" {
+			label = peerAFILabel(ip)
+		}
+		*totalPeers++
+		if !pushEvent(StreamEvent{Peers: []*pb.BGPPeer{{
+			PeerIp:           ip,
+			PeerAsn:          p.RemoteAs,
+			Description:      p.Description,
+			State:            strings.ToLower(p.State),
+			UptimeSeconds:    p.PeerUptimeMsec / 1000,
+			PrefixesReceived: p.PfxRcd,
+			PrefixesAccepted: p.PfxRcd,
+			PrefixesSent:     p.PfxSnt,
+			AddressFamily:    label,
+		}}}) {
+			return false, false
+		}
+	}
+	if _, err := dec.Token(); err != nil { // closing peers '}'
+		return false, false
+	}
+	return true, true
+}
+
+func decodeFRRSummaryAFIDecoder(dec *json.Decoder, fixedLabel string, pushEvent func(StreamEvent) bool, totalPeers *int) (bool, bool) {
+	vTok, err := dec.Token()
+	if err != nil {
+		return false, false
+	}
+	if vTok == nil {
+		return false, true
+	}
+	d, ok := vTok.(json.Delim)
+	if !ok || d != '{' {
+		return false, false
+	}
+	for dec.More() {
+		kTok, err := dec.Token()
+		if err != nil {
+			return false, false
+		}
+		key, ok := kTok.(string)
+		if !ok {
+			return false, false
+		}
+		switch key {
+		case "routerId":
+			var rid string
+			if err := dec.Decode(&rid); err != nil {
+				return false, false
+			}
+			if rid != "" && !pushEvent(StreamEvent{RouterID: rid}) {
+				return true, false
+			}
+		case "as":
+			var asn uint32
+			if err := dec.Decode(&asn); err != nil {
+				return false, false
+			}
+			if asn != 0 && !pushEvent(StreamEvent{LocalASN: asn}) {
+				return true, false
+			}
+		case "peers":
+			if _, ok := decodeFRRSummaryPeers(dec, fixedLabel, pushEvent, totalPeers); !ok {
+				return true, false
+			}
+		default:
+			if err := skipJSONValue(dec); err != nil {
+				return false, false
+			}
+		}
+	}
+	if _, err := dec.Token(); err != nil { // closing AFI '}'
+		return false, false
+	}
+	return true, true
+}
+
+func peerAFILabel(ip string) string {
+	switch {
+	case strings.Contains(ip, ":"):
+		return "ipv6-unicast"
+	case strings.Contains(ip, "."):
+		return "ipv4-unicast"
+	default:
+		return ""
+	}
+}
+
+func streamFRRBGPSummary(dec *json.Decoder, op Op, cfg Config, pushEvent func(StreamEvent) bool) Result {
+	decodedAny := false
+	parsedAnyObj := false
+	totalPeers := 0
+
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			break
+		}
+		delim, ok := tok.(json.Delim)
+		if !ok || delim != '{' {
+			continue
+		}
+		parsedAnyObj = true
+
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				goto done
+			}
+			key, ok := kTok.(string)
+			if !ok {
+				goto done
+			}
+			switch key {
+			case "ipv4Unicast":
+				matched, ok := decodeFRRSummaryAFIDecoder(dec, "ipv4-unicast", pushEvent, &totalPeers)
+				if !ok {
+					goto done
+				}
+				if matched {
+					decodedAny = true
+				}
+			case "ipv6Unicast":
+				matched, ok := decodeFRRSummaryAFIDecoder(dec, "ipv6-unicast", pushEvent, &totalPeers)
+				if !ok {
+					goto done
+				}
+				if matched {
+					decodedAny = true
+				}
+			case "routerId":
+				var rid string
+				if err := dec.Decode(&rid); err != nil {
+					goto done
+				}
+				if rid != "" && !pushEvent(StreamEvent{RouterID: rid}) {
+					goto done
+				}
+			case "as":
+				var asn uint32
+				if err := dec.Decode(&asn); err != nil {
+					goto done
+				}
+				if asn != 0 && !pushEvent(StreamEvent{LocalASN: asn}) {
+					goto done
+				}
+			case "peers":
+				matched, ok := decodeFRRSummaryPeers(dec, "", pushEvent, &totalPeers)
+				if !ok {
+					goto done
+				}
+				if matched {
+					decodedAny = true
+				}
+			default:
+				if err := skipJSONValue(dec); err != nil {
+					goto done
+				}
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			goto done
+		}
+	}
+
+done:
+	if !parsedAnyObj {
+		parseLog.Warn("frr bgp summary json: no top-level JSON objects found")
+		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
+	}
+	if !decodedAny {
+		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
+	}
+	parseLog.Debug("parser ok",
+		slog.String("parser", "native_json"),
+		slog.String("op", string(op)),
+		slog.String("schema", cfg.Schema),
+		slog.Int("peers", totalPeers))
+	return OK(pb.ParserKind_PARSER_KIND_NATIVE_JSON, nil)
 }
 
 // frrBGPRoutesEnvelope is the multi-prefix "routes" map shape used
@@ -150,65 +767,6 @@ type frrBGPPeerRef struct {
 type frrBGPLastUpdate struct {
 	Epoch  json.Number `json:"epoch"`
 	String string      `json:"string"`
-}
-
-// parseFRRBGPPaths decodes one or more FRR BGP route-list JSON
-// envelopes (concatenated when a template ran v4 and v6 commands
-// in sequence) into [pb.BGPPaths]. An envelope that decoded
-// structurally but produced zero paths is reported as OK with an
-// empty payload; PARSE_FAILED is reserved for the case where no
-// envelope shape matched anywhere.
-type frrBGPRoutesChunk struct {
-	Routes  map[string][]frrBGPPath `json:"routes"`
-	Prefix  string                  `json:"prefix"`
-	Paths   []frrBGPPath            `json:"paths"`
-	Network string                  `json:"network"`
-}
-
-func parseFRRBGPPaths(raw []byte) Result {
-	paths := &pb.BGPPaths{}
-	chunks := splitJSONObjects(raw)
-	if len(chunks) == 0 {
-		parseLog.Warn("frr bgp json: no top-level JSON objects found")
-		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
-	}
-	decodedAny := false
-	for _, chunk := range chunks {
-		var env frrBGPRoutesChunk
-		if err := json.Unmarshal(chunk, &env); err == nil {
-			if env.Routes != nil {
-				decodedAny = true
-				total := 0
-				for _, ps := range env.Routes {
-					total += len(ps)
-				}
-				paths.Paths = slices.Grow(paths.Paths, total)
-				for prefix, ps := range env.Routes {
-					for _, p := range ps {
-						paths.Paths = append(paths.Paths, projectFRRPath(prefix, p))
-					}
-				}
-				continue
-			}
-			prefix := env.Prefix
-			if prefix == "" {
-				prefix = env.Network
-			}
-			if prefix != "" && len(env.Paths) > 0 {
-				decodedAny = true
-				paths.Paths = slices.Grow(paths.Paths, len(env.Paths))
-				for _, p := range env.Paths {
-					paths.Paths = append(paths.Paths, projectFRRPath(prefix, p))
-				}
-				continue
-			}
-		}
-		parseLog.Warn("frr bgp json: neither routes-map nor single-prefix envelope matched")
-	}
-	if !decodedAny {
-		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
-	}
-	return OK(pb.ParserKind_PARSER_KIND_NATIVE_JSON, proto.Message(paths))
 }
 
 // tryFRRSinglePrefixJSON decodes the {prefix, paths: []} envelope
@@ -439,20 +997,7 @@ func splitJSONObjects(raw []byte) [][]byte {
 	return out
 }
 
-// frrBGPSummaryAFI is one per-AFI block of an FRR BGP summary.
-type frrBGPSummaryAFI struct {
-	RouterID string                       `json:"routerId"`
-	AS       uint32                       `json:"as"`
-	Peers    map[string]frrBGPSummaryPeer `json:"peers"`
-}
-
-// frrBGPSummaryRoot is the wrapped multi-AFI envelope shape.
-type frrBGPSummaryRoot struct {
-	IPv4Unicast *frrBGPSummaryAFI `json:"ipv4Unicast,omitempty"`
-	IPv6Unicast *frrBGPSummaryAFI `json:"ipv6Unicast,omitempty"`
-}
-
-// frrBGPSummaryPeer is one peer row in an [frrBGPSummaryAFI].
+// frrBGPSummaryPeer is one peer row in an FRR BGP summary.
 type frrBGPSummaryPeer struct {
 	RemoteAs       uint32 `json:"remoteAs"`
 	Description    string `json:"description"`
@@ -460,100 +1005,4 @@ type frrBGPSummaryPeer struct {
 	PeerUptimeMsec uint64 `json:"peerUptimeMsec"`
 	PfxRcd         uint64 `json:"pfxRcd"`
 	PfxSnt         uint64 `json:"pfxSnt"`
-}
-
-// parseFRRBGPSummary decodes one or more FRR `show bgp summary
-// json` envelopes into [pb.BGPSummaryParsed]. Wrapped multi-AFI
-// and direct single-AFI shapes are both accepted; a chunk with
-// an empty peers map is reported as OK with no peer rows.
-type frrBGPSummaryChunk struct {
-	IPv4Unicast *frrBGPSummaryAFI            `json:"ipv4Unicast,omitempty"`
-	IPv6Unicast *frrBGPSummaryAFI            `json:"ipv6Unicast,omitempty"`
-	RouterID    string                       `json:"routerId"`
-	AS          uint32                       `json:"as"`
-	Peers       map[string]frrBGPSummaryPeer `json:"peers"`
-}
-
-func parseFRRBGPSummary(raw []byte) Result {
-	out := &pb.BGPSummaryParsed{}
-	chunks := splitJSONObjects(raw)
-	if len(chunks) == 0 {
-		parseLog.Warn("frr bgp summary json: no top-level JSON objects found")
-		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
-	}
-	decodedAny := false
-	for _, chunk := range chunks {
-		var c frrBGPSummaryChunk
-		if err := json.Unmarshal(chunk, &c); err != nil {
-			parseLog.Warn("frr bgp summary json unmarshal",
-				slog.Any("err", err))
-			continue
-		}
-		if c.IPv4Unicast != nil || c.IPv6Unicast != nil {
-			decodedAny = true
-			mergeFRRSummary(out, c.IPv4Unicast, "ipv4-unicast")
-			mergeFRRSummary(out, c.IPv6Unicast, "ipv6-unicast")
-			continue
-		}
-		if c.Peers == nil {
-			continue
-		}
-		decodedAny = true
-		direct := frrBGPSummaryAFI{RouterID: c.RouterID, AS: c.AS, Peers: c.Peers}
-		mergeFRRSummary(out, &direct, inferAFILabel(direct.Peers))
-	}
-	if !decodedAny {
-		return Failed(pb.ParserKind_PARSER_KIND_NATIVE_JSON)
-	}
-	return OK(pb.ParserKind_PARSER_KIND_NATIVE_JSON, proto.Message(out))
-}
-
-// inferAFILabel returns "ipv4-unicast" / "ipv6-unicast" / "" based
-// on whether every peer key in peers parses as an IPv4 address,
-// every key parses as an IPv6 address, or the set is mixed.
-func inferAFILabel(peers map[string]frrBGPSummaryPeer) string {
-	v4, v6 := false, false
-	for ip := range peers {
-		if strings.Contains(ip, ":") {
-			v6 = true
-		} else if strings.Contains(ip, ".") {
-			v4 = true
-		}
-	}
-	switch {
-	case v4 && !v6:
-		return "ipv4-unicast"
-	case v6 && !v4:
-		return "ipv6-unicast"
-	default:
-		return ""
-	}
-}
-
-// mergeFRRSummary appends one AFI block onto out, stamping label as
-// each peer row's address_family.
-func mergeFRRSummary(out *pb.BGPSummaryParsed, afi *frrBGPSummaryAFI, label string) {
-	if afi == nil {
-		return
-	}
-	if out.RouterId == "" {
-		out.RouterId = afi.RouterID
-	}
-	if out.LocalAsn == 0 {
-		out.LocalAsn = afi.AS
-	}
-	out.Peers = slices.Grow(out.Peers, len(afi.Peers))
-	for ip, p := range afi.Peers {
-		out.Peers = append(out.Peers, &pb.BGPPeer{
-			PeerIp:           ip,
-			PeerAsn:          p.RemoteAs,
-			Description:      p.Description,
-			State:            strings.ToLower(p.State),
-			UptimeSeconds:    p.PeerUptimeMsec / 1000,
-			PrefixesReceived: p.PfxRcd,
-			PrefixesAccepted: p.PfxRcd,
-			PrefixesSent:     p.PfxSnt,
-			AddressFamily:    label,
-		})
-	}
 }

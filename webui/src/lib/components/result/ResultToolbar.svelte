@@ -14,6 +14,8 @@
 		comparing: boolean;
 		canStructured: boolean;
 		compareHasParsed: boolean;
+		hasRaw?: boolean;
+		isRunning?: boolean;
 		viewMode: ViewMode;
 		diffViewMode: DiffViewMode;
 		parserLabel: string;
@@ -33,6 +35,8 @@
 		comparing,
 		canStructured,
 		compareHasParsed,
+		hasRaw = true,
+		isRunning = false,
 		viewMode,
 		diffViewMode,
 		parserLabel,
@@ -136,10 +140,10 @@
 					class:font-semibold={viewMode === 'raw'}
 					style:background-color={viewMode === 'raw' ? 'var(--color-bg-inset)' : 'transparent'}
 					onclick={() => onViewModeChange('raw')}
-					title="Raw output"
+					title={hasRaw ? 'Raw output' : 'Canonical ASCII representation of structured output'}
 				>
 					<FileText size={12} />
-					Raw
+					{hasRaw ? 'Raw' : 'ASCII'}
 				</button>
 			</div>
 			{#if parserLabel}
@@ -187,7 +191,9 @@
 			type="button"
 			class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
 			onclick={onCopy}
-			title="Copy full output to clipboard"
+			title={isRunning
+				? 'Copy current output to clipboard (partial — still streaming)'
+				: 'Copy full output to clipboard'}
 		>
 			<Copy size={12} />
 			{copied ? 'Copied' : 'Copy'}
@@ -196,7 +202,9 @@
 			type="button"
 			class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
 			onclick={onDownload}
-			title="Download full output as .txt"
+			title={isRunning
+				? 'Download current output as .txt (partial — still streaming)'
+				: 'Download full output as .txt'}
 		>
 			<Download size={12} />
 			Download
@@ -206,7 +214,9 @@
 				type="button"
 				class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
 				onclick={onDownloadJson}
-				title="Export structured payload as .json"
+				title={isRunning
+					? 'Export current structured payload as .json (partial — still streaming)'
+					: 'Export structured payload as .json'}
 			>
 				<FileJson size={12} />
 				JSON

@@ -4,11 +4,14 @@ plugins:
     out: .
     opt:
       - paths=source_relative
+      - Mversionintercept/annotations/v1/annotations.proto=go.f0o.dev/version-intercept/gen/versionintercept/annotations/v1
   - remote: buf.build/connectrpc/go
     out: .
     opt:
       - paths=source_relative
+      - Mversionintercept/annotations/v1/annotations.proto=go.f0o.dev/version-intercept/gen/versionintercept/annotations/v1
   - remote: buf.build/bufbuild/es:v2.12.0
     out: .
+    include_imports: true
     opt:
       - target=ts

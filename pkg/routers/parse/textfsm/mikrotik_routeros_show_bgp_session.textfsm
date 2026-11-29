@@ -1,16 +1,38 @@
-Value Required peer_ip ([0-9a-fA-F:.]+)
+Value Required peer_ip ([0-9a-fA-F:.]+(?:%\S+)?)
 Value peer_asn (\d+)
-Value description (\S+)
+Value description ([^"]+)
 Value uptime (\S+)
 Value prefixes_received (\d+)
 Value prefixes_sent (\d+)
-Value state (E)
+Value state (E|[a-z]{2,})
 
 Start
-  ^\s*\d+\s+${state}\s+name="${description}" -> Continue
+  ^\s*\d+\s+(?:${state}\s+)?name="${description}" -> Continue
+  ^\s*\d+.*remote\.address=${peer_ip} -> Continue
+  ^\s*\d+.*state=${state} -> Continue
+  ^\s*\d+.*local\.address= -> PeerInfo
+  ^\s*\d+.*\.as=${peer_asn} -> PeerInfo
+  ^\s*\d+\s+ -> InSession
+
+InSession
+  ^\s*\d+\s+ -> Continue.Record
+  ^\s*\d+\s+(?:${state}\s+)?name="${description}" -> Continue
+  ^\s*\d+.*remote\.address=${peer_ip} -> Continue
   ^.+remote\.address=${peer_ip} -> Continue
+  ^.*state=${state} -> Continue
+  ^.*local\.address= -> PeerInfo
   ^.+\.as=${peer_asn} -> PeerInfo
+  ^.+uptime=${uptime} -> Continue
+  ^.+prefix-count=${prefixes_received}
 
 PeerInfo
+  ^\s*\d+\s+ -> Continue.Record
+  ^\s*\d+\s+(?:${state}\s+)?name="${description}" -> Continue
+  ^\s*\d+.*remote\.address=${peer_ip} -> Continue
+  ^\s*\d+.*state=${state} -> Continue
+  ^\s*\d+.*local\.address= -> PeerInfo
+  ^\s*\d+.*\.as=${peer_asn} -> PeerInfo
+  ^\s*\d+\s+ -> InSession
+  ^.*state=${state} -> Continue
   ^.+uptime=${uptime} -> Continue
-  ^.+prefix-count=${prefixes_received}\s*$$ -> Record Start
+  ^.+prefix-count=${prefixes_received}

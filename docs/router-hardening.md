@@ -48,7 +48,7 @@ traceroute vrf <vrf> ip <addr>| traceroute vrf <vrf> ipv6 <addr>
 show ip bgp …                 | show ipv6 bgp …
 show ip/ipv6 bgp neighbors <peer> received-routes detail vrf <vrf>
 show ip/ipv6 bgp neighbors <peer> routes detail vrf <vrf>
-show ip/ipv6 bgp neighbors <peer> filtered-routes detail vrf <vrf>
+show ip/ipv6 bgp neighbors <peer> received-routes filtered detail vrf <vrf>
 show ip/ipv6 bgp neighbors <peer> advertised-routes detail vrf <vrf>
 ```
 
@@ -214,10 +214,10 @@ show route protocol bgp … table <vrf>.inet[6].0 detail
 show route protocol bgp community <c> table … detail
 show route protocol bgp large-community <lc> table … detail
 show route protocol bgp aspath-regex "<r>" table … detail
-show route receive-protocol bgp <peer>
+show route receive-protocol bgp <peer> detail
 show route protocol bgp neighbor <peer> table <vrf>.inet[6].0 detail
-show route receive-protocol bgp <peer> filtered
-show route advertising-protocol bgp <peer>
+show route receive-protocol bgp <peer> filtered detail
+show route advertising-protocol bgp <peer> detail
 ```
 
 That is the *complete* surface from [`pkg/routers/juniper_junos.yml`](../pkg/routers/juniper_junos.yml).

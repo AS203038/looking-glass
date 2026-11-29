@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -168,6 +167,84 @@ func parseStatusLabel(s pb.ParseStatus) string {
 	}
 }
 
+// cliFallbackMaxRawBytes caps raw stdout fallback buffering in pretty/ndjson
+// modes so multi-hundred-MiB BGP dumps do not duplicate structured memory.
+const cliFallbackMaxRawBytes = 4 * 1024 * 1024
+
+type boundedRawBuffer struct {
+	unbounded bool
+	discarded bool
+	truncated bool
+	buf       bytes.Buffer
+}
+
+func newBoundedRawBuffer(unbounded bool) *boundedRawBuffer {
+	return &boundedRawBuffer{unbounded: unbounded}
+}
+
+func (b *boundedRawBuffer) write(p []byte) {
+	if b.discarded || len(p) == 0 {
+		return
+	}
+	if b.unbounded {
+		b.buf.Write(p)
+		return
+	}
+	if b.truncated {
+		return
+	}
+	rem := cliFallbackMaxRawBytes - b.buf.Len()
+	if rem <= 0 {
+		b.truncated = true
+		return
+	}
+	if len(p) > rem {
+		b.buf.Write(p[:rem])
+		b.truncated = true
+		return
+	}
+	b.buf.Write(p)
+}
+
+func (b *boundedRawBuffer) discard() {
+	if b.unbounded || b.discarded {
+		return
+	}
+	b.discarded = true
+	b.buf.Reset()
+}
+
+func (b *boundedRawBuffer) string() string {
+	return b.buf.String()
+}
+
+// clearTTYLine erases the current TTY status line on w.
+func clearTTYLine(w *os.File) {
+	if isTTY(w) {
+		fmt.Fprint(w, "\r\x1b[K")
+	}
+}
+
+// printPrettyFooter prints the trailing parser/timestamp footer to stderr unless --quiet is set.
+func printPrettyFooter(ts time.Time, kind pb.ParserKind) {
+	if opts.Quiet {
+		return
+	}
+	label := parserKindLabel(kind)
+	if label == "" {
+		label = "unknown"
+	}
+	if !ts.IsZero() {
+		fmt.Fprintln(os.Stderr, colorize(
+			fmt.Sprintf("ts: %s · parser: %s", ts.Format(time.RFC3339), label), ansiDim,
+		))
+	} else {
+		fmt.Fprintln(os.Stderr, colorize(
+			fmt.Sprintf("parser: %s", label), ansiDim,
+		))
+	}
+}
+
 // printOpResult writes the result of a single-router operation
 // according to the global --output mode.
 func printOpResult(result string, ts time.Time) error {
@@ -175,7 +252,7 @@ func printOpResult(result string, ts time.Time) error {
 	case "raw":
 		_, err := io.WriteString(os.Stdout, result)
 		return err
-	case "json":
+	case "json", "ndjson":
 		return json.NewEncoder(os.Stdout).Encode(opResult{
 			Result:    result,
 			Timestamp: ts.Format(time.RFC3339),
@@ -211,6 +288,49 @@ func printParsedResult(result string, ts time.Time, parsed any, kind pb.ParserKi
 			ParserKind:  parserKindLabel(kind),
 			ParseStatus: parseStatusLabel(status),
 		})
+	case "ndjson":
+		enc := json.NewEncoder(os.Stdout)
+		if parsed == nil || status != pb.ParseStatus_PARSE_STATUS_OK {
+			return enc.Encode(opResult{
+				Result:      result,
+				Timestamp:   ts.Format(time.RFC3339),
+				ParserKind:  parserKindLabel(kind),
+				ParseStatus: parseStatusLabel(status),
+			})
+		}
+		switch p := parsed.(type) {
+		case *pb.PingStats:
+			return enc.Encode(p)
+		case *pb.TracerouteParsed:
+			for _, h := range p.GetHops() {
+				if err := enc.Encode(h); err != nil {
+					return err
+				}
+			}
+			return nil
+		case *pb.BGPSummaryParsed:
+			for _, peer := range p.GetPeers() {
+				if err := enc.Encode(peer); err != nil {
+					return err
+				}
+			}
+			return nil
+		case *pb.BGPPaths:
+			for _, path := range p.GetPaths() {
+				if err := enc.Encode(path); err != nil {
+					return err
+				}
+			}
+			return nil
+		default:
+			return enc.Encode(opResult{
+				Result:      result,
+				Timestamp:   ts.Format(time.RFC3339),
+				Parsed:      parsed,
+				ParserKind:  parserKindLabel(kind),
+				ParseStatus: parseStatusLabel(status),
+			})
+		}
 	default:
 		if parsed == nil || status != pb.ParseStatus_PARSE_STATUS_OK {
 			return printOpResult(result, ts)
@@ -227,15 +347,7 @@ func printParsedResult(result string, ts time.Time, parsed any, kind pb.ParserKi
 		default:
 			return printOpResult(result, ts)
 		}
-		if !opts.Quiet {
-			label := parserKindLabel(kind)
-			if label == "" {
-				label = "unknown"
-			}
-			fmt.Fprintln(os.Stderr, colorize(
-				fmt.Sprintf("ts: %s · parser: %s", ts.Format(time.RFC3339), label), ansiDim,
-			))
-		}
+		printPrettyFooter(ts, kind)
 		return nil
 	}
 }
@@ -269,6 +381,170 @@ func printPingPretty(s *pb.PingStats) {
 	w.Flush()
 }
 
+type tracerouteBranch struct {
+	ip         string
+	hostname   string
+	asn        uint32
+	mplsLabels []*pb.MPLSLabel
+	mtu        uint32
+	rtts       []string
+}
+
+func formatMPLSLabelsWire(labels []*pb.MPLSLabel) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(labels))
+	for _, l := range labels {
+		sBit := 0
+		if l.GetBottomOfStack() {
+			sBit = 1
+		}
+		parts = append(parts, fmt.Sprintf("L=%d,E=%d,S=%d,T=%d", l.GetLabel(), l.GetExp(), sBit, l.GetTtl()))
+	}
+	return "<MPLS:" + strings.Join(parts, "/") + ">"
+}
+
+func groupTracerouteHopBranches(hop *pb.TracerouteHop) (branches []tracerouteBranch, lostCount int, hopMTU uint32) {
+	probes := hop.GetProbes()
+	var (
+		lastIP, lastHost string
+		lastASN          uint32
+		lastMPLS         []*pb.MPLSLabel
+		indexByKey       = make(map[string]int, len(probes))
+	)
+	for _, p := range probes {
+		if p.GetIp() == "" && p.GetHostname() == "" && p.GetRttMs() <= 0 {
+			lostCount++
+			if p.GetMtu() > 0 && hopMTU == 0 {
+				hopMTU = p.GetMtu()
+			}
+			continue
+		}
+		ip := p.GetIp()
+		host := p.GetHostname()
+		asn := p.GetAsn()
+		mpls := p.GetMplsLabels()
+		if ip == "" && host == "" {
+			ip = lastIP
+			host = lastHost
+			if asn == 0 {
+				asn = lastASN
+			}
+			if len(mpls) == 0 {
+				mpls = lastMPLS
+			}
+		} else {
+			lastIP = ip
+			lastHost = host
+			lastASN = asn
+			lastMPLS = mpls
+		}
+		rttStr := fmt.Sprintf("%.1f ms", p.GetRttMs())
+		if anns := p.GetAnnotations(); len(anns) > 0 {
+			rttStr += " " + strings.Join(anns, " ")
+		}
+		mplsKey := formatMPLSLabelsWire(mpls)
+		key := ip + "|" + host + "|" + strconv.FormatUint(uint64(asn), 10) + "|" + mplsKey
+		if idx, ok := indexByKey[key]; ok {
+			branches[idx].rtts = append(branches[idx].rtts, rttStr)
+			if branches[idx].mtu == 0 && p.GetMtu() > 0 {
+				branches[idx].mtu = p.GetMtu()
+			}
+		} else {
+			indexByKey[key] = len(branches)
+			branches = append(branches, tracerouteBranch{
+				ip:         ip,
+				hostname:   host,
+				asn:        asn,
+				mplsLabels: mpls,
+				mtu:        p.GetMtu(),
+				rtts:       []string{rttStr},
+			})
+		}
+	}
+	return branches, lostCount, hopMTU
+}
+
+func formatBranchMeta(b tracerouteBranch) string {
+	var extras []string
+	if b.asn > 0 {
+		extras = append(extras, fmt.Sprintf("[AS %d]", b.asn))
+	}
+	if m := formatMPLSLabelsWire(b.mplsLabels); m != "" {
+		extras = append(extras, m)
+	}
+	if b.mtu > 0 {
+		extras = append(extras, fmt.Sprintf("[MTU %d]", b.mtu))
+	}
+	return strings.Join(extras, " ")
+}
+
+type tracerouteRow struct {
+	ttl  string
+	host string
+	ip   string
+	rtts string
+	meta string
+}
+
+func formatTracerouteRows(hop *pb.TracerouteHop) []tracerouteRow {
+	ttlStr := strconv.FormatUint(uint64(hop.GetTtl()), 10)
+	branches, lostCount, hopMTU := groupTracerouteHopBranches(hop)
+	if len(branches) == 0 {
+		meta := ""
+		if hopMTU > 0 {
+			meta = fmt.Sprintf("[MTU %d]", hopMTU)
+		}
+		stars := "*"
+		if lostCount > 1 {
+			stars = strings.TrimSpace(strings.Repeat("*  ", lostCount))
+		}
+		return []tracerouteRow{{ttl: ttlStr, host: "—", ip: "*", rtts: stars, meta: meta}}
+	}
+	rows := make([]tracerouteRow, 0, len(branches))
+	for i, b := range branches {
+		hostCol := "—"
+		if b.hostname != "" {
+			hostCol = b.hostname
+		}
+		ipCol := "*"
+		if b.ip != "" {
+			ipCol = b.ip
+		}
+		rttCol := strings.Join(b.rtts, "  ")
+		if i == 0 && lostCount > 0 {
+			rttCol += strings.Repeat("  *", lostCount)
+		}
+		ttlCol := ""
+		if i == 0 {
+			ttlCol = ttlStr
+		}
+		rows = append(rows, tracerouteRow{
+			ttl:  ttlCol,
+			host: hostCol,
+			ip:   ipCol,
+			rtts: rttCol,
+			meta: formatBranchMeta(b),
+		})
+	}
+	return rows
+}
+
+func printTracerouteLiveHeader(w io.Writer) {
+	fmt.Fprintln(w, colorize(fmt.Sprintf("%-3s  %-36s  %-15s  %s", "TTL", "HOST", "IP", "RTT"), ansiBold))
+}
+
+func printTracerouteHopLive(w io.Writer, hop *pb.TracerouteHop) {
+	for _, r := range formatTracerouteRows(hop) {
+		if r.meta != "" {
+			fmt.Fprintf(w, "%3s  %-36s  %-15s  %s  %s\n", r.ttl, r.host, r.ip, r.rtts, r.meta)
+		} else {
+			fmt.Fprintf(w, "%3s  %-36s  %-15s  %s\n", r.ttl, r.host, r.ip, r.rtts)
+		}
+	}
+}
+
 // printTraceroutePretty renders a [pb.TracerouteParsed] as a hop table.
 func printTraceroutePretty(tp *pb.TracerouteParsed) {
 	if tp.GetTarget() != "" || tp.GetSource() != "" {
@@ -280,31 +556,32 @@ func printTraceroutePretty(tp *pb.TracerouteParsed) {
 		}
 		fmt.Fprintln(os.Stdout)
 	}
-	w := newTabWriter(os.Stdout)
-	fmt.Fprintln(w, cBold+"TTL\tHOST\tIP\tRTT"+cReset)
+	hasMeta := false
 	for _, hop := range tp.GetHops() {
-		probes := hop.GetProbes()
-		host, ip, rtts := "—", "*", []string{}
-		if len(probes) > 0 {
-			// A probe can get no answer, also the first one: show the first probe that answered.
-			if i := slices.IndexFunc(probes, func(p *pb.TracerouteProbe) bool { return p.GetIp() != "" || p.GetHostname() != "" }); i >= 0 {
-				if probes[i].GetHostname() != "" {
-					host = probes[i].GetHostname()
-				}
-				if probes[i].GetIp() != "" {
-					ip = probes[i].GetIp()
-				}
-			}
-			for _, p := range probes {
-				if p.GetIp() != "" || p.GetRttMs() > 0 {
-					rtts = append(rtts, fmt.Sprintf("%.1f ms", p.GetRttMs()))
-				} else {
-					rtts = append(rtts, "*")
-				}
+		for _, r := range formatTracerouteRows(hop) {
+			if r.meta != "" {
+				hasMeta = true
+				break
 			}
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n",
-			hop.GetTtl(), host, ip, strings.Join(rtts, "  "))
+		if hasMeta {
+			break
+		}
+	}
+	w := newTabWriter(os.Stdout)
+	if hasMeta {
+		fmt.Fprintln(w, cBold+"TTL\tHOST\tIP\tRTT\tINFO"+cReset)
+	} else {
+		fmt.Fprintln(w, cBold+"TTL\tHOST\tIP\tRTT"+cReset)
+	}
+	for _, hop := range tp.GetHops() {
+		for _, r := range formatTracerouteRows(hop) {
+			if hasMeta {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ttl, r.host, r.ip, r.rtts, r.meta)
+			} else {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.ttl, r.host, r.ip, r.rtts)
+			}
+		}
 	}
 	w.Flush()
 }

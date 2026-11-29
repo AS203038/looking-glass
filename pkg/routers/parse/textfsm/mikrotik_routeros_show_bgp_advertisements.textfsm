@@ -4,12 +4,29 @@ Value origin (\S+)
 Value local_pref (\d+)
 Value med (\d+)
 Value as_path (\d+(?:[,\s]+\d+)*)
-Value communities (\d+:\d+(?:,\d+:\d+)*)
+Value communities (\S+)
 Value large_communities (\d+:\d+:\d+(?:,\d+:\d+:\d+)*)
 Value best (A)
 Value description (\S+)
 
 Start
-  ^\s+peer=${description}\s+dst=${prefix} -> Continue
+  ^\s*(?:\d+\s+)?peer=${description}\s+dst=${prefix} -> Continue
   ^.*nexthop=${nexthop} -> Continue
-  ^.*origin=${origin}\s+as-path=sequence\s+${as_path}.*$$ -> Record
+  ^.*local-pref=${local_pref} -> Continue
+  ^.*med=${med} -> Continue
+  ^.*(?:\s|^)communities=${communities} -> Continue
+  ^.*large-communities=${large_communities} -> Continue
+  ^.*as-path=sequence\s+${as_path} -> Continue
+  ^.*origin=${origin} -> Continue
+  ^\s*(?:\d+\s+)?peer= -> InAdv
+
+InAdv
+  ^\s*(?:\d+\s+)?peer= -> Continue.Record
+  ^\s*(?:\d+\s+)?peer=${description}\s+dst=${prefix} -> Continue
+  ^.*nexthop=${nexthop} -> Continue
+  ^.*local-pref=${local_pref} -> Continue
+  ^.*med=${med} -> Continue
+  ^.*(?:\s|^)communities=${communities} -> Continue
+  ^.*large-communities=${large_communities} -> Continue
+  ^.*as-path=sequence\s+${as_path} -> Continue
+  ^.*origin=${origin}

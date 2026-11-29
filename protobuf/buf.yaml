@@ -16,3 +16,5 @@ modules:
 
         # ENUM_ZERO_VALUE_SUFFIX: PARSE_STATUS_OK violates the _UNSPECIFIED suffix convention.
         - ENUM_ZERO_VALUE_SUFFIX
+deps:
+  - buf.build/f0o-dev/version-intercept

@@ -518,3 +518,160 @@ func TestBMPRedisPaginationASPathAndBatching(t *testing.T) {
 		t.Errorf("FindBMPRoutesByASPath indexed = (%v, %v), want non-empty", asnRoutes, err)
 	}
 }
+
+// TestStreamBMPRedis verifies batched BMP streaming iterators, cursor pagination, and early abort.
+func TestStreamBMPRedis(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to start mock redis: %v", err)
+	}
+	defer ln.Close()
+
+	var peerScanCount atomic.Int32
+	var ribScanCount atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					args, err := readMockRESPCommand(r)
+					if err != nil {
+						return
+					}
+					if len(args) == 0 {
+						continue
+					}
+					cmd := strings.ToLower(args[0])
+					switch cmd {
+					case "hello":
+						c.Write([]byte("%7\r\n$6\r\nserver\r\n$5\r\nredis\r\n$7\r\nversion\r\n$5\r\n7.0.0\r\n$5\r\nproto\r\n:2\r\n$2\r\nid\r\n:1\r\n$4\r\nmode\r\n$10\r\nstandalone\r\n$4\r\nrole\r\n$6\r\nmaster\r\n$7\r\nmodules\r\n*0\r\n"))
+					case "client":
+						c.Write([]byte("+OK\r\n"))
+					case "hscan":
+						key := ""
+						cur := "0"
+						if len(args) > 1 {
+							key = args[1]
+						}
+						if len(args) > 2 {
+							cur = args[2]
+						}
+						if strings.HasPrefix(key, redisBMPPeersPrefix) {
+							peerScanCount.Add(1)
+							p1 := `{"peer_ip":"192.0.2.1","peer_asn":65001,"state":"established"}`
+							c.Write([]byte(fmt.Sprintf("*2\r\n$1\r\n0\r\n*2\r\n$9\r\n192.0.2.1\r\n$%d\r\n%s\r\n", len(p1), p1)))
+						} else if strings.HasPrefix(key, redisBMPRibPrefix) {
+							ribScanCount.Add(1)
+							if cur == "0" {
+								r1 := `{"prefix":"192.0.2.0/24","as_path":[65001],"next_hop":"192.0.2.1","accepted":true}`
+								c.Write([]byte(fmt.Sprintf("*2\r\n$1\r\n7\r\n*2\r\n$12\r\n192.0.2.0/24\r\n$%d\r\n%s\r\n", len(r1), r1)))
+							} else {
+								r2 := `{"prefix":"198.51.100.0/24","as_path":[65002],"next_hop":"192.0.2.1","accepted":true}`
+								c.Write([]byte(fmt.Sprintf("*2\r\n$1\r\n0\r\n*2\r\n$15\r\n198.51.100.0/24\r\n$%d\r\n%s\r\n", len(r2), r2)))
+							}
+						} else {
+							c.Write([]byte("*2\r\n$1\r\n0\r\n*0\r\n"))
+						}
+					case "smembers", "sinter":
+						c.Write([]byte("*2\r\n$22\r\n192.0.2.1:192.0.2.0/24\r\n$25\r\n192.0.2.1:198.51.100.0/24\r\n"))
+					case "hmget":
+						r1 := `{"prefix":"192.0.2.0/24","as_path":[65001],"next_hop":"192.0.2.1","accepted":true}`
+						r2 := `{"prefix":"198.51.100.0/24","as_path":[65002],"next_hop":"192.0.2.1","accepted":true}`
+						c.Write([]byte(fmt.Sprintf("*2\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n", len(r1), r1, len(r2), r2)))
+					case "hget":
+						c.Write([]byte("$-1\r\n"))
+					default:
+						c.Write([]byte("+OK\r\n"))
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	client := redis.NewClient(&redis.Options{Addr: ln.Addr().String()})
+	defer client.Close()
+	ctx := context.Background()
+
+	var gotPeers []PeerInfo
+	if err := StreamBMPPeers(ctx, client, "rt1", func(b []PeerInfo) error {
+		gotPeers = append(gotPeers, b...)
+		return nil
+	}); err != nil || len(gotPeers) != 1 || peerScanCount.Load() == 0 {
+		t.Fatalf("StreamBMPPeers = (%v, %+v, scans=%d)", err, gotPeers, peerScanCount.Load())
+	}
+
+	// Bounded page returns cursor 7 after 1 route.
+	var page1 []RouteInfo
+	nextCur, err := StreamBMPPeerRoutes(ctx, client, "rt1", "192.0.2.1", "received", 0, 1, func(b []RouteInfo) error {
+		page1 = append(page1, b...)
+		return nil
+	})
+	if err != nil || nextCur != 7 || len(page1) != 1 {
+		t.Fatalf("bounded StreamBMPPeerRoutes = (cur=%d, err=%v, len=%d)", nextCur, err, len(page1))
+	}
+
+	// Unbounded (limit=0) streams all HScan pages until cursor 0.
+	var full []RouteInfo
+	nextCur, err = StreamBMPPeerRoutes(ctx, client, "rt1", "192.0.2.1", "received", 0, 0, func(b []RouteInfo) error {
+		full = append(full, b...)
+		return nil
+	})
+	if err != nil || nextCur != 0 || len(full) != 2 || ribScanCount.Load() < 3 {
+		t.Fatalf("full StreamBMPPeerRoutes = (cur=%d, err=%v, len=%d)", nextCur, err, len(full))
+	}
+
+	// Early abort stops immediately and propagates callback error.
+	stopErr := io.ErrUnexpectedEOF
+	_, err = StreamBMPPeerRoutes(ctx, client, "rt1", "192.0.2.1", "received", 0, 0, func(_ []RouteInfo) error {
+		return stopErr
+	})
+	if err != stopErr {
+		t.Fatalf("expected stopErr, got %v", err)
+	}
+
+	var commBatches []RouteInfo
+	if err := StreamBMPRoutesByCommunity(ctx, client, "rt1", "65001:100", func(b []RouteInfo) error {
+		commBatches = append(commBatches, b...)
+		return nil
+	}); err != nil || len(commBatches) != 2 {
+		t.Fatalf("StreamBMPRoutesByCommunity = (%v, len=%d)", err, len(commBatches))
+	}
+
+	var asBatches []RouteInfo
+	if err := StreamBMPRoutesByASPath(ctx, client, "rt1", "_65001_", func(b []RouteInfo) error {
+		asBatches = append(asBatches, b...)
+		return nil
+	}); err != nil || len(asBatches) != 1 || asBatches[0].Prefix != "192.0.2.0/24" {
+		t.Fatalf("StreamBMPRoutesByASPath = (%v, %+v)", err, asBatches)
+	}
+}
+
+func readMockRESPCommand(br *bufio.Reader) ([]string, error) {
+	line, err := br.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(line, "*") {
+		return nil, nil
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(line[1:]))
+	args := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		szLine, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		sz, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(szLine, "$")))
+		argBuf := make([]byte, sz+2)
+		if _, err := io.ReadFull(br, argBuf); err != nil {
+			return nil, err
+		}
+		args = append(args, string(argBuf[:sz]))
+	}
+	return args, nil
+}

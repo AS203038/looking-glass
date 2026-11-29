@@ -4,6 +4,7 @@ package lookingglass.v0;
 
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
+import "versionintercept/annotations/v1/annotations.proto";
 
 option go_package = "github.com/AS203038/looking-glass/protobuf/lookingglass/v0;lookingglass";
 option java_multiple_files = true;
@@ -12,35 +13,124 @@ option java_package = "lookingglass.v0";
 
 // LookingGlassService is the gRPC contract exposed by every Looking Glass instance.
 service LookingGlassService {
+  option (versionintercept.annotations.v1.service_versioning) = {
+    min: "1.0"
+    max: "1.1"
+  };
+
   // GetInfo returns the hostname and version of the running instance.
-  rpc GetInfo(google.protobuf.Empty) returns (GetInfoResponse) {}
+  rpc GetInfo(google.protobuf.Empty) returns (GetInfoResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.0"};
+  }
 
   // GetRouters returns one page of the router catalogue with the latest health snapshot per entry.
-  rpc GetRouters(GetRoutersRequest) returns (GetRoutersResponse) {}
+  rpc GetRouters(GetRoutersRequest) returns (GetRoutersResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.0"};
+  }
 
   // Ping issues the vendor-template ping command against the chosen router.
-  rpc Ping(PingRequest) returns (PingResponse) {}
+  rpc Ping(PingRequest) returns (PingResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // Traceroute issues the vendor-template traceroute command against the chosen router.
-  rpc Traceroute(TracerouteRequest) returns (TracerouteResponse) {}
+  rpc Traceroute(TracerouteRequest) returns (TracerouteResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // BGPSummary returns the BGP neighbour summary table for the chosen router.
-  rpc BGPSummary(BGPSummaryRequest) returns (BGPSummaryResponse) {}
+  rpc BGPSummary(BGPSummaryRequest) returns (BGPSummaryResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // BGPRoute looks up the BGP path(s) for a prefix or address.
-  rpc BGPRoute(BGPRouteRequest) returns (BGPRouteResponse) {}
+  rpc BGPRoute(BGPRouteRequest) returns (BGPRouteResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // BGPCommunity lists every route tagged with the supplied RFC 1997 standard BGP community.
-  rpc BGPCommunity(BGPCommunityRequest) returns (BGPCommunityResponse) {}
+  rpc BGPCommunity(BGPCommunityRequest) returns (BGPCommunityResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // BGPLargeCommunity lists every route tagged with the supplied RFC 8092 large BGP community.
-  rpc BGPLargeCommunity(BGPLargeCommunityRequest) returns (BGPLargeCommunityResponse) {}
+  rpc BGPLargeCommunity(BGPLargeCommunityRequest) returns (BGPLargeCommunityResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // BGPASPath lists every route whose AS-path matches the supplied regular expression.
-  rpc BGPASPath(BGPASPathRequest) returns (BGPASPathResponse) {}
+  rpc BGPASPath(BGPASPathRequest) returns (BGPASPathResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
 
   // BGPPeerRoutes lists routing details on a per-peer session basis (received, accepted, rejected, or advertised).
-  rpc BGPPeerRoutes(BGPPeerRoutesRequest) returns (BGPPeerRoutesResponse) {}
+  rpc BGPPeerRoutes(BGPPeerRoutesRequest) returns (BGPPeerRoutesResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {
+      introduced_in: "1.0"
+      deprecated_in: "1.1"
+    };
+  }
+
+  // PingStream streams live ping output chunks, incremental PingStats snapshots, and a terminal PingStats summary.
+  rpc PingStream(PingStreamRequest) returns (stream PingStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // TracerouteStream streams live traceroute output chunks, incremental TracerouteHop updates, and a terminal TracerouteParsed summary.
+  rpc TracerouteStream(TracerouteStreamRequest) returns (stream TracerouteStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // BGPSummaryStream streams BGP neighbour summary chunks, batched BGPPeer rows, and completion metadata.
+  rpc BGPSummaryStream(BGPSummaryStreamRequest) returns (stream BGPSummaryStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // BGPRouteStream streams BGP route lookup chunks, batched BGPPath rows, and completion metadata.
+  rpc BGPRouteStream(BGPRouteStreamRequest) returns (stream BGPRouteStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // BGPCommunityStream streams standard-community route lookup chunks, batched BGPPath rows, and completion metadata.
+  rpc BGPCommunityStream(BGPCommunityStreamRequest) returns (stream BGPCommunityStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // BGPLargeCommunityStream streams large-community route lookup chunks, batched BGPPath rows, and completion metadata.
+  rpc BGPLargeCommunityStream(BGPLargeCommunityStreamRequest) returns (stream BGPLargeCommunityStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // BGPASPathStream streams AS-path regex route lookup chunks, batched BGPPath rows, and completion metadata.
+  rpc BGPASPathStream(BGPASPathStreamRequest) returns (stream BGPASPathStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
+
+  // BGPPeerRoutesStream streams per-peer route lookup chunks, batched BGPPath rows, and completion metadata.
+  rpc BGPPeerRoutesStream(BGPPeerRoutesStreamRequest) returns (stream BGPPeerRoutesStreamResponse) {
+    option (versionintercept.annotations.v1.method_versioning) = {introduced_in: "1.1"};
+  }
 }
 
 // ParserKind names the pipe that produced an operation's parsed payload.
@@ -166,6 +256,18 @@ message TracerouteHop {
   repeated TracerouteProbe probes = 2;
 }
 
+// MPLSLabel represents a single RFC 4950 MPLS label stack entry reported on a traceroute probe.
+message MPLSLabel {
+  // label is the 20-bit MPLS label value.
+  uint32 label = 1;
+  // exp is the 3-bit experimental / traffic-class (CoS) value.
+  uint32 exp = 2;
+  // bottom_of_stack is true when the S (bottom-of-stack) bit is set.
+  bool bottom_of_stack = 3;
+  // ttl is the 8-bit MPLS TTL reported in the ICMP extension.
+  uint32 ttl = 4;
+}
+
 // TracerouteProbe is a single TTL probe response.
 message TracerouteProbe {
   // ip is the responding hop's IP address, or empty when the hop timed out.
@@ -176,6 +278,12 @@ message TracerouteProbe {
   float rtt_ms = 3;
   // asn is the ASN reported by the router for this hop, or zero when unknown.
   uint32 asn = 4;
+  // mpls_labels holds the ordered RFC 4950 MPLS label stack reported on this probe, if any.
+  repeated MPLSLabel mpls_labels = 5;
+  // annotations holds ICMP status or error flags reported on this probe (e.g., "!H", "!N", "!P", "!X").
+  repeated string annotations = 6;
+  // mtu is the path MTU reported on this probe (e.g., Linux `F=1500`), or zero when not reported.
+  uint32 mtu = 7;
 }
 
 // TracerouteParsed is the structured form of a traceroute run.
@@ -498,4 +606,254 @@ message BGPPeerRoutesResponse {
 
   // next_page_token is the next pagination cursor (empty when done).
   string next_page_token = 6;
+}
+
+// BGPPeers is a flat list of BGPPeer entries.
+message BGPPeers {
+  // peers is the matched peer set, in router-supplied order.
+  repeated BGPPeer peers = 1;
+}
+
+// StreamMode hints which payload events a streaming client wants on the wire.
+enum StreamMode {
+  // STREAM_MODE_UNSPECIFIED streams both raw stdout chunks and parsed structured events (default).
+  STREAM_MODE_UNSPECIFIED = 0;
+  // STREAM_MODE_RAW_ONLY streams raw stdout chunks only and skips server-side parsing.
+  STREAM_MODE_RAW_ONLY = 1;
+  // STREAM_MODE_PREFER_STRUCTURED streams parsed structured events only when a parser is active,
+  // falling back to raw stdout chunks when parsing is disabled or fails.
+  STREAM_MODE_PREFER_STRUCTURED = 2;
+}
+
+// StreamComplete carries terminal metadata emitted at the end of BGP path streams.
+message StreamComplete {
+  // timestamp is the server time when the stream completed.
+  google.protobuf.Timestamp timestamp = 1;
+  // parser_kind names the parser that ran.
+  ParserKind parser_kind = 2;
+  // parse_status reports the parser outcome.
+  ParseStatus parse_status = 3;
+  // next_page_token is the next pagination cursor when a bounded limit was requested (empty when done).
+  string next_page_token = 4;
+}
+
+// PingStreamComplete carries terminal metadata and parsed PingStats for PingStream.
+message PingStreamComplete {
+  // timestamp is the server time when the stream completed.
+  google.protobuf.Timestamp timestamp = 1;
+  // parsed is the structured form of the ping output when parse_status is OK.
+  PingStats parsed = 2;
+  // parser_kind names the parser that produced parsed.
+  ParserKind parser_kind = 3;
+  // parse_status reports the outcome of the parser attempt.
+  ParseStatus parse_status = 4;
+}
+
+// TracerouteStreamComplete carries terminal metadata and parsed TracerouteParsed for TracerouteStream.
+message TracerouteStreamComplete {
+  // timestamp is the server time when the stream completed.
+  google.protobuf.Timestamp timestamp = 1;
+  // parsed is the structured form of the traceroute output when parse_status is OK.
+  TracerouteParsed parsed = 2;
+  // parser_kind names the parser that produced parsed.
+  ParserKind parser_kind = 3;
+  // parse_status reports the outcome of the parser attempt.
+  ParseStatus parse_status = 4;
+}
+
+// BGPSummaryStreamComplete carries terminal metadata for BGPSummaryStream.
+message BGPSummaryStreamComplete {
+  // timestamp is the server time when the stream completed.
+  google.protobuf.Timestamp timestamp = 1;
+  // local_asn is the local autonomous-system number, when reported.
+  uint32 local_asn = 2;
+  // router_id is the BGP router-id, when reported.
+  string router_id = 3;
+  // parser_kind names the parser that ran.
+  ParserKind parser_kind = 4;
+  // parse_status reports the outcome of the parser attempt.
+  ParseStatus parse_status = 5;
+}
+
+// PingStreamRequest selects the router and target for a PingStream RPC.
+message PingStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // target is the destination address, CIDR, or hostname.
+  string target = 2;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 3;
+}
+
+// PingStreamResponse carries live stdout chunks, incremental PingStats snapshots, or the terminal PingStreamComplete frame.
+message PingStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router.
+    bytes chunk = 1;
+    // complete is emitted once after all chunks, carrying final parsed stats and status.
+    PingStreamComplete complete = 2;
+    // stats is an incremental PingStats snapshot emitted as individual echo replies arrive.
+    PingStats stats = 3;
+  }
+}
+
+// TracerouteStreamRequest selects the router and target for a TracerouteStream RPC.
+message TracerouteStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // target is the destination address, CIDR, or hostname.
+  string target = 2;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 3;
+}
+
+// TracerouteStreamResponse carries live stdout chunks, parsed TracerouteHop frames, or the terminal TracerouteStreamComplete frame.
+message TracerouteStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router.
+    bytes chunk = 1;
+    // complete is emitted once after all chunks and hops, carrying parsed hops, metadata, and status.
+    TracerouteStreamComplete complete = 2;
+    // hop is a parsed hop emitted incrementally as traceroute lines arrive;
+    // consecutive frames with the same non-zero ttl append probes to that hop.
+    TracerouteHop hop = 3;
+  }
+}
+
+// BGPSummaryStreamRequest selects the router for a BGPSummaryStream RPC.
+message BGPSummaryStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 2;
+}
+
+// BGPSummaryStreamResponse carries raw chunks, batched BGPPeer rows, or the terminal completion frame.
+message BGPSummaryStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router (or BMP store banner).
+    bytes chunk = 1;
+    // peers is a batch of parsed BGPPeer entries.
+    BGPPeers peers = 2;
+    // complete is emitted once after all chunks and peer batches.
+    BGPSummaryStreamComplete complete = 3;
+  }
+}
+
+// BGPRouteStreamRequest selects the router and prefix for a BGPRouteStream RPC.
+message BGPRouteStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // target is the prefix or address to look up.
+  string target = 2;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 3;
+}
+
+// BGPRouteStreamResponse carries raw chunks, batched BGPPath rows, or the terminal completion frame.
+message BGPRouteStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router (or BMP store banner).
+    bytes chunk = 1;
+    // paths is a batch of parsed BGPPath entries.
+    BGPPaths paths = 2;
+    // complete is emitted once after all chunks and path batches.
+    StreamComplete complete = 3;
+  }
+}
+
+// BGPCommunityStreamRequest selects the router and community for a BGPCommunityStream RPC.
+message BGPCommunityStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // community is the RFC 1997 standard community to look up.
+  BGPCommunity community = 2;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 3;
+}
+
+// BGPCommunityStreamResponse carries raw chunks, batched BGPPath rows, or the terminal completion frame.
+message BGPCommunityStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router (or BMP store banner).
+    bytes chunk = 1;
+    // paths is a batch of parsed BGPPath entries.
+    BGPPaths paths = 2;
+    // complete is emitted once after all chunks and path batches.
+    StreamComplete complete = 3;
+  }
+}
+
+// BGPLargeCommunityStreamRequest selects the router and large community for a BGPLargeCommunityStream RPC.
+message BGPLargeCommunityStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // community is the RFC 8092 large community to look up.
+  BGPLargeCommunity community = 2;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 3;
+}
+
+// BGPLargeCommunityStreamResponse carries raw chunks, batched BGPPath rows, or the terminal completion frame.
+message BGPLargeCommunityStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router (or BMP store banner).
+    bytes chunk = 1;
+    // paths is a batch of parsed BGPPath entries.
+    BGPPaths paths = 2;
+    // complete is emitted once after all chunks and path batches.
+    StreamComplete complete = 3;
+  }
+}
+
+// BGPASPathStreamRequest selects the router and AS-path regex for a BGPASPathStream RPC.
+message BGPASPathStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // pattern is the AS-path regex.
+  string pattern = 2;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 3;
+}
+
+// BGPASPathStreamResponse carries raw chunks, batched BGPPath rows, or the terminal completion frame.
+message BGPASPathStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router (or BMP store banner).
+    bytes chunk = 1;
+    // paths is a batch of parsed BGPPath entries.
+    BGPPaths paths = 2;
+    // complete is emitted once after all chunks and path batches.
+    StreamComplete complete = 3;
+  }
+}
+
+// BGPPeerRoutesStreamRequest selects the router, peer identification, and query filter for BGPPeerRoutesStream.
+message BGPPeerRoutesStreamRequest {
+  // router_id is the 1-based identifier returned by GetRouters.
+  int64 router_id = 1;
+  // peer_ip is the IP address of the peer session. Optional when name is used.
+  string peer_ip = 2;
+  // peer_name is the administrative name of the peer session. Optional when IP is used.
+  string peer_name = 3;
+  // query_type specifies which peer routing data to retrieve.
+  PeerRouteQueryType query_type = 4;
+  // limit is the maximum number of paths to return; zero streams all matching paths.
+  uint32 limit = 5;
+  // page_token is the pagination cursor from HSCAN.
+  string page_token = 6;
+  // mode hints which payload events the client wants on the wire.
+  StreamMode mode = 7;
+}
+
+// BGPPeerRoutesStreamResponse carries raw chunks, batched BGPPath rows, or the terminal completion frame.
+message BGPPeerRoutesStreamResponse {
+  oneof event {
+    // chunk is a slice of raw stdout emitted by the router (or BMP store banner).
+    bytes chunk = 1;
+    // paths is a batch of parsed BGPPath entries.
+    BGPPaths paths = 2;
+    // complete is emitted once after all chunks and path batches.
+    StreamComplete complete = 3;
+  }
 }

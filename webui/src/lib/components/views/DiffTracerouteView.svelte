@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { float32 } from '$lib/format';
 	import type { Pb } from '$lib/grpc';
+	import {
+		annotationTooltip,
+		formatMplsDetail,
+		formatMplsShort,
+		formatMplsWire
+	} from '$lib/traceroute';
 
 	interface Props {
 		oldTp: Pb.TracerouteParsed;
@@ -13,6 +19,44 @@
 		old?: Pb.TracerouteHop;
 		new?: Pb.TracerouteHop;
 		status: 'added' | 'removed' | 'changed' | 'unchanged';
+	}
+
+	function hopDiffKey(hop: Pb.TracerouteHop): string {
+		return hop.probes
+			.map(
+				(p) =>
+					`${p.ip}-${p.asn}-${formatMplsWire(p.mplsLabels)}-${p.annotations.join(',')}-${p.mtu}-${p.rttMs}`
+			)
+			.join('|');
+	}
+
+	function resolveProbeDisplay(probes: readonly Pb.TracerouteProbe[]) {
+		let lastIp = '';
+		let lastHost = '';
+		let lastAsn = 0;
+		let lastMpls: Pb.MPLSLabel[] = [];
+		return probes.map((p) => {
+			if (!p.ip && !p.hostname && p.rttMs <= 0) {
+				return { isReply: false, label: '*', asn: 0, mpls: [] as Pb.MPLSLabel[], probe: p };
+			}
+			let ip = p.ip;
+			let host = p.hostname;
+			let asn = p.asn;
+			let mpls = p.mplsLabels;
+			if (!ip && !host) {
+				ip = lastIp;
+				host = lastHost;
+				if (asn === 0) asn = lastAsn;
+				if (mpls.length === 0) mpls = lastMpls;
+			} else {
+				lastIp = ip;
+				lastHost = host;
+				lastAsn = asn;
+				lastMpls = mpls;
+			}
+			const label = host && host !== ip ? host : ip || host || '*';
+			return { isReply: true, label, asn, mpls, probe: p };
+		});
 	}
 
 	const maxTtl = $derived(
@@ -35,9 +79,12 @@
 			if (o && !n) arr.push({ ttl, old: o, status: 'removed' });
 			else if (!o && n) arr.push({ ttl, new: n, status: 'added' });
 			else if (o && n) {
-				const oStr = o.probes.map((p) => `${p.ip}-${p.rttMs}`).join('|');
-				const nStr = n.probes.map((p) => `${p.ip}-${p.rttMs}`).join('|');
-				arr.push({ ttl, old: o, new: n, status: oStr === nStr ? 'unchanged' : 'changed' });
+				arr.push({
+					ttl,
+					old: o,
+					new: n,
+					status: hopDiffKey(o) === hopDiffKey(n) ? 'unchanged' : 'changed'
+				});
 			}
 		}
 		return arr;
@@ -85,11 +132,22 @@
 					<td class="px-3 py-1.5 whitespace-nowrap opacity-70">
 						{#if r.old}
 							<div class="flex flex-col">
-								{#each r.old.probes as p, i (i)}
-									{#if p.ip}
-										<span>
-											{p.hostname && p.hostname !== p.ip ? p.hostname : p.ip}{#if p.asn > 0}
-												<span class="ml-1 opacity-75">AS{p.asn}</span>{/if}
+								{#each resolveProbeDisplay(r.old.probes) as item, i (i)}
+									{#if item.isReply}
+										<span class="flex items-center gap-1">
+											<span>{item.label}</span>
+											{#if item.asn > 0}
+												<span class="opacity-75">AS{item.asn}</span>
+											{/if}
+											{#if item.mpls.length > 0}
+												<span
+													class="rounded px-1 text-[10px]"
+													style="background-color: color-mix(in oklab, var(--color-info) 16%, transparent); color: var(--color-info);"
+													title={formatMplsDetail(item.mpls)}
+												>
+													MPLS {formatMplsShort(item.mpls)}
+												</span>
+											{/if}
 										</span>
 									{:else}
 										<span>*</span>
@@ -101,11 +159,22 @@
 					<td class="px-3 py-1.5 whitespace-nowrap">
 						{#if r.new}
 							<div class="flex flex-col">
-								{#each r.new.probes as p, i (i)}
-									{#if p.ip}
-										<span>
-											{p.hostname && p.hostname !== p.ip ? p.hostname : p.ip}{#if p.asn > 0}
-												<span class="ml-1 opacity-75">AS{p.asn}</span>{/if}
+								{#each resolveProbeDisplay(r.new.probes) as item, i (i)}
+									{#if item.isReply}
+										<span class="flex items-center gap-1">
+											<span>{item.label}</span>
+											{#if item.asn > 0}
+												<span class="opacity-75">AS{item.asn}</span>
+											{/if}
+											{#if item.mpls.length > 0}
+												<span
+													class="rounded px-1 text-[10px]"
+													style="background-color: color-mix(in oklab, var(--color-info) 16%, transparent); color: var(--color-info);"
+													title={formatMplsDetail(item.mpls)}
+												>
+													MPLS {formatMplsShort(item.mpls)}
+												</span>
+											{/if}
 										</span>
 									{:else}
 										<span>*</span>
@@ -118,18 +187,33 @@
 						{#if r.status === 'changed'}
 							<div class="flex flex-col items-end line-through opacity-50">
 								{#each r.old?.probes || [] as p, i (i)}
-									<span>{p.ip || p.rttMs > 0 ? float32(p.rttMs) + ' ms' : '*'}</span>
+									<span>
+										{p.ip || p.rttMs > 0
+											? float32(p.rttMs) + ' ms'
+											: '*'}{#if p.annotations.length > 0}
+											{p.annotations.join(' ')}{/if}
+									</span>
 								{/each}
 							</div>
 							<div class="flex flex-col items-end text-(--color-success)">
 								{#each r.new?.probes || [] as p, i (i)}
-									<span>{p.ip || p.rttMs > 0 ? float32(p.rttMs) + ' ms' : '*'}</span>
+									<span title={p.annotations.map(annotationTooltip).join(', ')}>
+										{p.ip || p.rttMs > 0
+											? float32(p.rttMs) + ' ms'
+											: '*'}{#if p.annotations.length > 0}
+											{p.annotations.join(' ')}{/if}
+									</span>
 								{/each}
 							</div>
 						{:else}
 							<div class="flex flex-col items-end">
 								{#each (r.new || r.old)?.probes || [] as p, i (i)}
-									<span>{p.ip || p.rttMs > 0 ? float32(p.rttMs) + ' ms' : '*'}</span>
+									<span title={p.annotations.map(annotationTooltip).join(', ')}>
+										{p.ip || p.rttMs > 0
+											? float32(p.rttMs) + ' ms'
+											: '*'}{#if p.annotations.length > 0}
+											{p.annotations.join(' ')}{/if}
+									</span>
 								{/each}
 							</div>
 						{/if}

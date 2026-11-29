@@ -14,6 +14,8 @@ export interface HistoryEntry {
 const STORAGE_KEY = 'lg-history';
 const MAX_HISTORY_ENTRIES = 15;
 const LARGE_BYTES_THRESHOLD = 262_144;
+const MAX_PERSISTED_BYTES = 1024 * 1024;
+const MAX_PERSISTED_ROWS = 2_000;
 
 function generateUUID(): string {
 	if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -79,28 +81,40 @@ function deserializeHistory(json: string): HistoryEntry[] {
 	});
 }
 
-function stripLargeBytes(entry: HistoryEntry): HistoryEntry {
+function sanitizeForStorage(entry: HistoryEntry, stripMediumBytes: boolean): HistoryEntry {
+	const byteLimit = stripMediumBytes ? LARGE_BYTES_THRESHOLD : MAX_PERSISTED_BYTES;
+	let changed = false;
 	const results: Record<string, ExecResult> = {};
 	for (const [k, res] of Object.entries(entry.results)) {
-		if (res.bytes && res.bytes.byteLength > LARGE_BYTES_THRESHOLD) {
-			results[k] = { ...res, bytes: null };
-		} else {
-			results[k] = res;
+		let next = res;
+		if (res.bytes && res.bytes.byteLength > byteLimit) {
+			next = { ...next, bytes: null };
+			changed = true;
 		}
+		if (
+			res.parsed &&
+			((res.parsed.kind === 'bgp_paths' && res.parsed.data.paths.length > MAX_PERSISTED_ROWS) ||
+				(res.parsed.kind === 'bgp_summary' && res.parsed.data.peers.length > MAX_PERSISTED_ROWS))
+		) {
+			next = { ...next, parsed: null };
+			changed = true;
+		}
+		results[k] = next;
 	}
-	return { ...entry, results };
+	return changed ? { ...entry, results } : entry;
 }
 
 function persistHistory(entries: HistoryEntry[]) {
 	if (typeof localStorage === 'undefined') return;
+	const initial = entries.map((e) => sanitizeForStorage(e, false));
 	try {
-		localStorage.setItem(STORAGE_KEY, serializeHistory(entries));
+		localStorage.setItem(STORAGE_KEY, serializeHistory(initial));
 		return;
 	} catch {
 		// Fall through to quota-recovery trimming below.
 	}
 
-	let candidate = entries.map((e, idx) => (idx > 0 ? stripLargeBytes(e) : e));
+	let candidate = initial.map((e, idx) => (idx > 0 ? sanitizeForStorage(e, true) : e));
 	while (candidate.length > 0) {
 		try {
 			localStorage.setItem(STORAGE_KEY, serializeHistory(candidate));

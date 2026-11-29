@@ -17,3 +17,4 @@ config.yaml
 
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+id_*

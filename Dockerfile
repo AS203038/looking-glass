@@ -2,7 +2,7 @@
 
 FROM --platform=$BUILDPLATFORM bufbuild/buf:latest AS buf-builder
 WORKDIR /opt/protobuf
-COPY protobuf/buf.yaml protobuf/buf.gen.yaml ./
+COPY protobuf/buf.yaml protobuf/buf.lock protobuf/buf.gen.yaml ./
 COPY protobuf/lookingglass ./lookingglass
 RUN buf generate
 

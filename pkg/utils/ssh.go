@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/errs"
@@ -35,6 +37,112 @@ var maxSSHOutputBytes = 64 << 20
 
 // maxSSHStderrBytes retains enough stderr for the 512-byte log truncation marker.
 const maxSSHStderrBytes = 513
+
+// sshStreamChunkSize is the buffer flush threshold when streaming command stdout.
+const sshStreamChunkSize = 32 * 1024
+
+// streamMaxDuration bounds the total wall-clock runtime of a single streaming
+// command sequence so slow-trickling streams cannot hold a pool slot indefinitely.
+var streamMaxDuration = 30 * time.Minute
+
+type streamWatchdog struct {
+	mu           sync.Mutex
+	stopped      bool
+	reason       string
+	paused       atomic.Bool
+	lastActivity atomic.Int64
+	idleTimeout  time.Duration
+	idleTimer    *time.Timer
+	maxTimer     *time.Timer
+}
+
+// newStreamWatchdog derives an execution context canceled with [errs.ExecTimeout]
+// if no activity occurs for idleTimeout or if total elapsed time exceeds maxDuration.
+func newStreamWatchdog(ctx context.Context, idleTimeout, maxDuration time.Duration) (context.Context, context.CancelCauseFunc, *streamWatchdog) {
+	execCtx, cancel := context.WithCancelCause(ctx)
+	wd := &streamWatchdog{idleTimeout: idleTimeout}
+	wd.lastActivity.Store(time.Now().UnixNano())
+
+	var checkIdle func()
+	checkIdle = func() {
+		wd.mu.Lock()
+		defer wd.mu.Unlock()
+		if wd.stopped {
+			return
+		}
+		if wd.paused.Load() {
+			wd.idleTimer.Reset(wd.idleTimeout)
+			return
+		}
+		rem := wd.idleTimeout - time.Since(time.Unix(0, wd.lastActivity.Load()))
+		if rem <= 0 {
+			if wd.reason == "" {
+				wd.reason = "idle"
+			}
+			cancel(errs.ExecTimeout)
+			return
+		}
+		wd.idleTimer.Reset(rem)
+	}
+	wd.idleTimer = time.AfterFunc(idleTimeout, checkIdle)
+	hardLimit := max(maxDuration, idleTimeout)
+	wd.maxTimer = time.AfterFunc(hardLimit, func() {
+		wd.mu.Lock()
+		if wd.reason == "" {
+			wd.reason = "max_duration"
+		}
+		wd.mu.Unlock()
+		cancel(errs.ExecTimeout)
+	})
+	return execCtx, cancel, wd
+}
+
+// Touch records forward progress so the sliding idle timer waits another full window.
+func (w *streamWatchdog) Touch() {
+	w.lastActivity.Store(time.Now().UnixNano())
+}
+
+// PauseIdle suspends the sliding idle timeout while downstream consumers process a chunk.
+func (w *streamWatchdog) PauseIdle() {
+	w.paused.Store(true)
+}
+
+// ResumeIdle resets the activity timestamp and re-enables the sliding idle timeout.
+func (w *streamWatchdog) ResumeIdle() {
+	w.Touch()
+	w.paused.Store(false)
+}
+
+// Reason returns the watchdog timeout cause ("idle" or "max_duration"), or empty if unset.
+func (w *streamWatchdog) Reason() string {
+	if w == nil {
+		return ""
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.reason
+}
+
+// timeoutReason returns w.Reason() if set, or "caller_deadline" as fallback.
+func timeoutReason(w *streamWatchdog) string {
+	if r := w.Reason(); r != "" {
+		return r
+	}
+	return "caller_deadline"
+}
+
+// Stop disables both the idle and hard ceiling timers.
+func (w *streamWatchdog) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
+	if w.idleTimer != nil {
+		w.idleTimer.Stop()
+	}
+	if w.maxTimer != nil {
+		w.maxTimer.Stop()
+	}
+}
 
 var errOutputTooLarge = errors.New("command output exceeded maximum size")
 
@@ -373,17 +481,215 @@ func SSHExec(ctx context.Context, router *RouterConfig, cmd []string) ([]string,
 	})
 }
 
+// execOnClientStream runs the command sequence sequentially over newly
+// instantiated sessions on client, streaming stdout chunks to onChunk as they
+// arrive (flushed on newline or sshStreamChunkSize). If wd is non-nil, it records
+// forward progress on command start and stdout reads while pausing idle checks
+// during synchronous onChunk delivery.
+func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd *streamWatchdog, client *ssh.Client, router *RouterConfig, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	buf := make([]byte, sshStreamChunkSize)
+	pending := make([]byte, 0, sshStreamChunkSize)
+
+	emit := func(cmdIndex int, data []byte) error {
+		if len(data) == 0 || onChunk == nil {
+			return nil
+		}
+		cp := make([]byte, len(data))
+		copy(cp, data)
+		if wd != nil {
+			wd.PauseIdle()
+			defer wd.ResumeIdle()
+		}
+		return onChunk(cmdIndex, cp)
+	}
+
+	for i, c := range cmd {
+		if ctx.Err() != nil {
+			return callerError(ctx)
+		}
+		if wd != nil {
+			wd.Touch()
+		}
+		sshLogAt(slog.LevelDebug, "ssh stream exec start", router,
+			slog.Int("cmd_index", i),
+			slog.String("cmd", c))
+		execStart := time.Now()
+		session, err := client.NewSession()
+		if err != nil {
+			if isExecTimeout(ctx) {
+				sshLogAt(slog.LevelWarn, "command timed out", router,
+					slog.Int("cmd_index", i),
+					slog.String("cmd", c),
+					slog.Duration("duration", time.Since(execStart)),
+					slog.String("timeout_reason", timeoutReason(wd)),
+					slog.Any("err", err))
+				return errs.ExecTimeout
+			}
+			sshLogAt(execLogLevel(ctx), "new session failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Any("err", err))
+			return errs.ExecFailed
+		}
+
+		stdoutPipe, err := session.StdoutPipe()
+		if err != nil {
+			session.Close()
+			sshLogAt(execLogLevel(ctx), "stdout pipe failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Any("err", err))
+			return errs.ExecFailed
+		}
+		stderr := cappedBuffer{max: maxSSHStderrBytes}
+		session.Stderr = &stderr
+
+		if err := session.Start(c); err != nil {
+			session.Close()
+			if isExecTimeout(ctx) {
+				sshLogAt(slog.LevelWarn, "command timed out", router,
+					slog.Int("cmd_index", i),
+					slog.String("cmd", c),
+					slog.Duration("duration", time.Since(execStart)),
+					slog.String("timeout_reason", timeoutReason(wd)),
+					slog.Any("err", err))
+				return errs.ExecTimeout
+			}
+			sshLogAt(execLogLevel(ctx), "command start failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Any("err", err))
+			return errs.ExecFailed
+		}
+
+		pending = pending[:0]
+		totalBytes := 0
+		var readErr error
+		for {
+			n, rerr := stdoutPipe.Read(buf)
+			if n > 0 {
+				if wd != nil {
+					wd.Touch()
+				}
+				totalBytes += n
+				pending = append(pending, buf[:n]...)
+
+				if nl := bytes.LastIndexByte(pending, '\n'); nl >= 0 {
+					if cbErr := emit(i, pending[:nl+1]); cbErr != nil {
+						cancel(cbErr)
+						session.Close()
+						return cbErr
+					}
+					rem := copy(pending, pending[nl+1:])
+					pending = pending[:rem]
+				}
+				if len(pending) >= sshStreamChunkSize {
+					if cbErr := emit(i, pending); cbErr != nil {
+						cancel(cbErr)
+						session.Close()
+						return cbErr
+					}
+					pending = pending[:0]
+				}
+			}
+			if rerr != nil {
+				readErr = rerr
+				break
+			}
+		}
+
+		if len(pending) > 0 {
+			if cbErr := emit(i, pending); cbErr != nil {
+				cancel(cbErr)
+				session.Close()
+				return cbErr
+			}
+			pending = pending[:0]
+		}
+
+		waitErr := session.Wait()
+		if waitErr != nil || (readErr != nil && !errors.Is(readErr, io.EOF)) {
+			err := waitErr
+			if err == nil {
+				err = readErr
+			}
+			if isExecTimeout(ctx) {
+				sshLogAt(slog.LevelWarn, "command timed out", router,
+					slog.Int("cmd_index", i),
+					slog.String("cmd", c),
+					slog.Duration("duration", time.Since(execStart)),
+					slog.String("timeout_reason", timeoutReason(wd)),
+					slog.String("stderr", truncate(stderr.String(), 512)),
+					slog.Any("err", err))
+				session.Close()
+				return errs.ExecTimeout
+			}
+			sshLogAt(execLogLevel(ctx), "command failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Duration("duration", time.Since(execStart)),
+				slog.String("stderr", truncate(stderr.String(), 512)),
+				slog.Any("err", err))
+			session.Close()
+			return errs.ExecFailed
+		}
+		sshLogAt(slog.LevelDebug, "ssh stream exec ok", router,
+			slog.Int("cmd_index", i),
+			slog.Duration("duration", time.Since(execStart)),
+			slog.Int("output_bytes", totalBytes))
+		session.Close()
+	}
+	return nil
+}
+
+// SSHExecStream opens an SSH connection to the configured router and runs each
+// command sequentially, invoking onChunk with incremental stdout bytes as they
+// arrive without an output byte cap. The router's command_timeout (default
+// sshCommandTimeout) acts as a sliding idle-read timeout reset whenever output
+// bytes arrive, bounded overall by streamMaxDuration or caller cancellation.
+func SSHExecStream(ctx context.Context, router *RouterConfig, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	timeout := router.commandTimeout(sshCommandTimeout)
+	_, err := withSSHClient(router, len(cmd), true, func(client *ssh.Client) ([]string, error) {
+		execCtx, cancel, wd := newStreamWatchdog(ctx, timeout, streamMaxDuration)
+		defer cancel(nil)
+		defer wd.Stop()
+		closed := make(chan struct{})
+		stop := context.AfterFunc(execCtx, func() {
+			client.Close()
+			close(closed)
+		})
+		err := execOnClientStream(execCtx, cancel, wd, client, router, cmd, onChunk)
+		if !stop() {
+			<-closed
+			if ctx.Err() != nil {
+				return nil, callerError(ctx)
+			}
+			if isExecTimeout(execCtx) {
+				return nil, errs.ExecTimeout
+			}
+			return nil, err
+		}
+		return nil, err
+	})
+	return err
+}
+
+// isExecTimeout reports whether ctx ended due to a deadline or [errs.ExecTimeout].
+func isExecTimeout(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), errs.ExecTimeout)
+}
+
 // callerError returns the sentinel for the end of the caller's context ctx.
 func callerError(ctx context.Context) error {
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return errs.ExecCanceled
+	if isExecTimeout(ctx) {
+		return errs.ExecTimeout
 	}
-	return errs.ExecTimeout
+	return errs.ExecCanceled
 }
 
 // execLogLevel returns the level of a failure log: a caller that went away is not a router failure.
 func execLogLevel(ctx context.Context) slog.Level {
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), errs.ExecTimeout) {
 		return slog.LevelInfo
 	}
 	return slog.LevelError

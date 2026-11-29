@@ -1,17 +1,24 @@
 Value Filldown router_id ([\d.]+)
 Value Filldown local_asn (\d+)
 Value Filldown vrf (\S+)
-Value prefix ([0-9a-fA-F:.]+/\d+)
+Value Filldown prefix ([0-9a-fA-F:.]+/\d+)
 Value nexthop ([0-9a-fA-F:.]+)
 Value med (\d+)
 Value local_pref (\d+)
 Value weight (\d+)
-Value as_path (\d+(?:\s+\d+)*)
+Value as_path ([\d{}()]+(?:\s+[\d{}()]+)*)
 Value origin ([ie?])
 Value best (>)
 
 Start
   ^\s*BGP routing table information for VRF\s+${vrf}\s*$$
   ^\s*Router identifier\s+${router_id},\s+local AS number\s+${local_asn}\s*$$
-  ^[s*\s]*${best}?[EecbLS%\s]*${prefix}\s+${nexthop}\s+(?:${med}|-)\s+\S+\s+(?:${local_pref}|-)\s+${weight}\s+(?:${as_path}\s+)?${origin}\s*$$ -> Record
+  ^[s*\s]*${best}?[EecbiRVIL~S%\s]*${prefix}\s+${nexthop}\s+(?:${med}|-)\s+\S+\s+(?:${local_pref}|-)\s+${weight}\s+(?:${as_path}\s+)?${origin}\s*$$ -> Record
+  ^[s*\s]*${best}?[EecbiRVIL~S%\s]*${prefix}\s*$$ -> Wrapped
+  ^\s*[s*\s]*${best}?[EecbiRVIL~S%\s]*${nexthop}\s+(?:${med}|-)\s+\S+\s+(?:${local_pref}|-)\s+${weight}\s+(?:${as_path}\s+)?${origin}\s*$$ -> Record
   ^\s*$$
+
+Wrapped
+  ^\s+${nexthop}\s+(?:${med}|-)\s+\S+\s+(?:${local_pref}|-)\s+${weight}\s+(?:${as_path}\s+)?${origin}\s*$$ -> Record Start
+
+EOF

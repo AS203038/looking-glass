@@ -27,8 +27,20 @@
 	}
 
 	const rawRows = $derived(paths.paths ?? []);
-	const hasOrigin = $derived(rawRows.some((p) => !!p.origin));
-	const hasAge = $derived(rawRows.some((p) => p.ageSeconds > 0n));
+	const hasOrigin = $derived.by(() => {
+		const n = Math.min(rawRows.length, 500);
+		for (let i = 0; i < n; i++) {
+			if (rawRows[i].origin) return true;
+		}
+		return false;
+	});
+	const hasAge = $derived.by(() => {
+		const n = Math.min(rawRows.length, 500);
+		for (let i = 0; i < n; i++) {
+			if (rawRows[i].ageSeconds > 0n) return true;
+		}
+		return false;
+	});
 
 	const filteredRows = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
@@ -74,7 +86,9 @@
 	}
 
 	$effect(() => {
-		void rows;
+		void searchQuery;
+		void sortKey;
+		void sortAsc;
 		if (scrollEl) {
 			scrollEl.scrollTop = 0;
 		}

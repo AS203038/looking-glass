@@ -26,6 +26,7 @@ FUZZTIME          ?= 250000x
 
 IMAGE_NAME     ?= looking-glass
 IMAGE_TAG      ?= $(VERSION)
+DOCKER_ARGS    ?=
 
 CYAN  := \033[36m
 BOLD  := \033[1m
@@ -41,9 +42,10 @@ help: ## Show this help message
 		printf "  $(CYAN)%-22s$(RESET) %s\n", $$1, $$2 \
 	}' $(MAKEFILE_LIST) | sort
 	@printf "\nUseful variables:\n"
-	@printf "  $(CYAN)VERSION$(RESET)     Version string baked into binaries (default: $(VERSION))\n"
-	@printf "  $(CYAN)IMAGE_NAME$(RESET)  Docker image name (default: $(IMAGE_NAME))\n"
-	@printf "  $(CYAN)IMAGE_TAG$(RESET)   Docker image tag (default: $(IMAGE_TAG))\n"
+	@printf "  $(CYAN)VERSION$(RESET)      Version string baked into binaries (default: $(VERSION))\n"
+	@printf "  $(CYAN)IMAGE_NAME$(RESET)   Docker image name (default: $(IMAGE_NAME))\n"
+	@printf "  $(CYAN)IMAGE_TAG$(RESET)    Docker image tag (default: $(IMAGE_TAG))\n"
+	@printf "  $(CYAN)DOCKER_ARGS$(RESET)  Extra flags passed to docker run (e.g. DOCKER_ARGS=\"-v /host:/ctr:ro\")\n"
 
 .PHONY: version
 version: ## Print computed version
@@ -214,10 +216,11 @@ docker-build: ## Build the Docker image
 		.
 
 .PHONY: docker-run
-docker-run: ## Run the Docker image (requires ./config.yaml)
+docker-run: ## Run the Docker image (requires ./config.yaml; pass extra flags via DOCKER_ARGS="...")
 	$(DOCKER) run --rm -it \
 		-p 8080:8080 \
 		-v $(ROOT_DIR)/config.yaml:/config.yaml:ro \
+		$(DOCKER_ARGS) $(ARGS) \
 		$(IMAGE_NAME):$(IMAGE_TAG)
 
 .PHONY: clean

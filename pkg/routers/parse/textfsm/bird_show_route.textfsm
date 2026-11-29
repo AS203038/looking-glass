@@ -1,16 +1,26 @@
-Value Required prefix ([0-9a-fA-F:.]+/\d+)
+Value Filldown,Required prefix ([0-9a-fA-F:.]+/\d+)
 Value nexthop ([0-9a-fA-F:.]+)
-Value as_path (\d+(?:\s+\d+)*)
+Value peer_ip ([0-9a-fA-F:.]+)
+Value as_path (\S+(?:\s+\S+)*)
+Value origin (\S+)
+Value med (\d+)
+Value local_pref (\d+)
+Value best (\*)
 Value communities (\(\d+,\s*\d+\)(?:\s+\(\d+,\s*\d+\))*)
 Value large_communities (\(\d+,\s*\d+,\s*\d+\)(?:\s+\(\d+,\s*\d+,\s*\d+\))*)
-Value local_pref (\d+)
 
 Start
-  ^${prefix}\s+unicast -> Continue
-  ^\s+BGP.next_hop:\s+${nexthop}
-  ^\s+BGP.as_path:\s+${as_path}
-  ^\s+BGP.local_pref:\s+${local_pref}
-  ^\s+BGP.community:\s+${communities}
-  ^\s+BGP.large_community:\s+${large_communities} -> Record
-  # Fallback record trigger when next prefix starts or file ends
-  ^\S+/ -> Record
+  ^${prefix}\s+unicast\s+\[\S+[^\]]*?(?:\s+from\s+${peer_ip})?\]\s*(?:${best}\s+)? -> InPath
+
+InPath
+  ^\S+/\d+\s+unicast -> Continue.Record
+  ^\s+unicast\s+\[ -> Continue.Record
+  ^${prefix}\s+unicast\s+\[\S+[^\]]*?(?:\s+from\s+${peer_ip})?\]\s*(?:${best}\s+)?
+  ^\s+unicast\s+\[\S+[^\]]*?(?:\s+from\s+${peer_ip})?\]\s*(?:${best}\s+)?
+  ^\s+BGP\.origin:\s+${origin}\s*$$
+  ^\s+BGP\.next_hop:\s+${nexthop}\s*$$
+  ^\s+BGP\.as_path:\s+${as_path}\s*$$
+  ^\s+BGP\.med:\s+${med}\s*$$
+  ^\s+BGP\.local_pref:\s+${local_pref}\s*$$
+  ^\s+BGP\.community:\s+${communities}\s*$$
+  ^\s+BGP\.large_community:\s+${large_communities}\s*$$

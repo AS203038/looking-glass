@@ -8,7 +8,7 @@ For an architectural overview, read [architecture.md](./architecture.md) first.
 
 | Tool        | Purpose                          | Version            |
 | ----------- | -------------------------------- | ------------------ |
-| Go          | Backend                          | 1.25+              |
+| Go          | Backend                          | 1.26.4+            |
 | Node.js     | WebUI build / dev server         | 22.17+ (26.x LTS recommended) |
 | pnpm        | WebUI package manager (workspace) | 11.x               |
 | `buf`       | Protobuf codegen                  | latest             |
@@ -178,12 +178,14 @@ cmd/
 └── cli/             # `lg-cli` — one file per cobra subcommand
 
 pkg/
+├── bmp/             # RFC 7854 BMP collector & Redis RIB store
 ├── errs/            # Sentinel errors (one file per concern)
 ├── http/            # HTTP/2 listener + middleware chain
-│   ├── grpc/        # ConnectRPC service + health checker
+│   ├── grpc/        # ConnectRPC service, versioning, cache & health checker
 │   └── webui/       # /_app/env.js runtime-config injector
-├── routers/         # Template registry + bundled vendor *.yml
-└── utils/           # Config, IP/CIDR, SSH, sanitize, TLS, version
+├── logging/         # Component-tagged log/slog wrapper
+├── routers/         # Template registry, bundled vendor *.yml & parse/ parsers
+└── utils/           # Config, IP/CIDR, SSH, NETCONF, sanitize, TLS, version
 
 protobuf/            # buf-managed proto + generated Go/TS clients
 
@@ -215,7 +217,7 @@ go.mod               # Single Go module: github.com/AS203038/looking-glass
 
 * **godoc on every exported identifier.** Start the comment with the identifier name. Package-level comments live on the first Go file in the package (or a `doc.go` if you prefer).
 * **`go fmt` strictly.** `make fmt-go` runs `gofmt -s -w cmd pkg`.
-* **No third-party logging.** The standard `log` package is the only logger; no `zap`, no `logrus`, no `zerolog`. Operator log lines should be greppable (one line per event, fixed-shape tags like `op=… router=…`).
+* **No third-party logging.** Standard library structured logging via `log/slog` (`pkg/logging` with `logging.Component(...)`) is the only logger; no `zap`, `logrus`, or `zerolog`. Operator log lines should be greppable (one line per event, fixed-shape attributes like `op`, `router`, `stage`).
 * **Sentinel errors over typed errors.** Add new entries to `pkg/errs/` rather than introducing struct-typed errors that carry sensitive data.
 * **No panics outside startup.** `init()` and `register()` may panic; nothing reachable from a request handler may.
 * **Stateless handlers.** No package-level mutable globals in request paths. The only legitimate globals are: the router registry (`_routers`), the Redis client (initialised once at startup), and the Sentry hub (initialised once).
@@ -294,7 +296,7 @@ See [router-templates.md § Authoring a new template](./router-templates.md#auth
 
 ### Tweaking middleware behaviour
 
-Everything lives in `pkg/http/http.go`. Middleware is composed bottom-up in `ListenAndServe`; insertion order matters. The existing structure (cache → cors → log → sentry) reflects a deliberate choice — see [architecture.md](./architecture.md).
+Everything lives in `pkg/http/http.go`. Middleware is composed bottom-up in `ListenAndServe`; insertion order matters. The existing structure (`mux → cors → securityHeaders → logging → sentry`) reflects a deliberate choice — see [architecture.md](./architecture.md) (RPC caching lives in `pkg/http/grpc/cache.go`).
 
 When adding new middleware:
 

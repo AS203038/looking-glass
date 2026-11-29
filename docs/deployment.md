@@ -367,6 +367,10 @@ server {
     location /lookingglass.v0.LookingGlassService/ {
         limit_req zone=lg burst=20 nodelay;
         proxy_pass http://looking_glass;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
     }
 }
 ```

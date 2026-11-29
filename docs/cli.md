@@ -1,6 +1,6 @@
 # `lg-cli` Reference
 
-`lg-cli` is the command-line client for Looking Glass instances. It speaks the same ConnectRPC API as the WebUI, supports the public-index registry for instance lookup, and ships three output modes for both humans and scripts.
+`lg-cli` is the command-line client for Looking Glass instances. It speaks the same ConnectRPC API as the WebUI, supports the public-index registry for instance lookup, and ships four output modes (`pretty`, `json`, `ndjson`, `raw`) for both humans and scripts.
 
 The binary is built from `cmd/cli/` and released alongside the server. Build locally with `make build-cli`.
 
@@ -17,13 +17,14 @@ The single-source help (`lg-cli --help`) is always authoritative — this page i
 | Flag                | Env var          | Default                                                                          | Notes                                                                                              |
 | ------------------- | ---------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `--index <url>`     | `LG_INDEX_URL`   | `https://raw.githubusercontent.com/AS203038/looking-glass/main/public_index.yaml` | Source of the public-index registry.                                                                |
-| `-o, --output FMT`  | `LG_OUTPUT`      | `pretty`                                                                          | One of `pretty | json | raw`.                                                                       |
-| `--timeout DUR`     | `LG_TIMEOUT`     | `60s`                                                                            | Per-invocation timeout. Go duration syntax (`90s`, `2m`, `5m30s`).                                  |
+| `-o, --output FMT`  | `LG_OUTPUT`      | `pretty`                                                                          | One of `pretty | json | ndjson | raw`.                                                             |
+| `--timeout DUR`     | `LG_TIMEOUT`     | `60s`                                                                            | Per-invocation timeout for unary RPCs; **sliding idle-receive timeout** for `*Stream` RPCs (30m hard ceiling). |
 | `--no-color`        | `LG_NO_COLOR` / `NO_COLOR` | (auto) when set                                                          | Disable ANSI colour in pretty output. Also auto-off when stdout isn't a TTY.                        |
 | `--force-color`     | —                | off                                                                              | Force ANSI colour in pretty output even when redirected.                                            |
 | `-q, --quiet`       | —                | off                                                                              | Suppress the trailing `ts:` footer in pretty output.                                                 |
 | `-v, --verbose`     | —                | off                                                                              | Diagnostic lines to stderr.                                                                          |
 | `-u, --update`      | —                | off                                                                              | Force update of locally cached data (index and routers).                                           |
+| `--api-version VER` | `LG_API_VERSION` | auto (`autopin`)                                                                 | Pin API microversion sent in `Api-Version` header (e.g. `1.0` or `1.1`). Default auto-pins per host via `version-intercept`. |
 | `-h, --help`        | —                | —                                                                                | Show help. Works at every level (`lg-cli`, `lg-cli bgp`, `lg-cli bgp route --help`).               |
 
 `--quiet` and `--verbose` are mutually exclusive.
@@ -106,11 +107,11 @@ lg-cli ping as203038 rt1.sto1 8.8.8.8
 lg-cli ping http://localhost:8080 rt 1.1.1.1
 ```
 
-Calls `Ping`. `<target>` may be an IPv4 or IPv6 address; the server-side `NewIPNetFromProtobuf` will also DNS-resolve a hostname. The server's vendor template picks the right family.
+Calls `PingStream` (falling back automatically to unary `Ping` on `1.0` servers or with `--api-version 1.0`). With `-o raw`, chunks stream live to stdout; with `-o pretty`, live echo progress updates on TTY stderr while incremental `stats` and terminal `complete` assemble the final summary; with `-o ndjson`, each `stats` frame is emitted immediately as one JSON line. `<target>` may be an IPv4 or IPv6 address; the server-side `NewIPNetFromProtobuf` will also DNS-resolve a hostname. The server's vendor template picks the right family.
 
 ### `traceroute <instance> <router> <target>` (alias `trace`)
 
-Same as `ping`, but for `Traceroute`.
+Calls `TracerouteStream` (with automatic `Traceroute` unary fallback). Streams raw chunks in `-o raw`, prints each merged hop line live as TTLs complete in `-o pretty`, and emits one JSON line per merged hop in `-o ndjson`.
 
 ### `bgp summary <instance> <router>`
 
@@ -118,7 +119,7 @@ Same as `ping`, but for `Traceroute`.
 lg-cli bgp summary as203038 1
 ```
 
-Calls `BGPSummary`. Prints the raw neighbour-summary output.
+Calls `BGPSummaryStream` (with automatic `BGPSummary` unary fallback). Streams or prints the neighbour-summary table.
 
 ### `bgp route <instance> <router> <prefix>`
 
@@ -127,7 +128,7 @@ lg-cli bgp route as203038 1 8.8.8.0/24
 lg-cli bgp route as203038 1 2001:db8::/32
 ```
 
-Calls `BGPRoute`. `<prefix>` may be either family, with or without a mask. The server picks the right family-specific template.
+Calls `BGPRouteStream` (with automatic `BGPRoute` unary fallback). `<prefix>` may be either family, with or without a mask. The server picks the right family-specific template.
 
 ### `bgp community <instance> <router> <community>`
 
@@ -138,8 +139,8 @@ lg-cli bgp community as203038 1 214503:8:3607    # RFC 8092 large
 
 The format is auto-detected from the number of colon-separated fields:
 
-* Two fields → `BGPCommunity` (standard).
-* Three fields → `BGPLargeCommunity` (large).
+* Two fields → `BGPCommunityStream` (standard; falls back to `BGPCommunity`).
+* Three fields → `BGPLargeCommunityStream` (large; falls back to `BGPLargeCommunity`).
 * Anything else → error.
 
 ### `bgp aspath <instance> <router> <regex>` (alias `as-path`)
@@ -149,7 +150,7 @@ lg-cli bgp aspath as203038 1 65000
 lg-cli bgp aspath as203038 1 _65000_
 ```
 
-Calls `BGPASPath`. The regex is forwarded verbatim; the server's `SanitizeASPathRegex` enforces the digit/underscore allow-list.
+Calls `BGPASPathStream` (with automatic `BGPASPath` unary fallback). The regex is forwarded verbatim; the server's `SanitizeASPathRegex` enforces the digit/underscore allow-list.
 
 ### `bgp peer-routes <instance> <router> <peer_ip>` (alias `peer-routes`)
 
@@ -159,7 +160,7 @@ lg-cli bgp peer-routes as203038 1 192.0.2.1 --type=accepted --name=peer_member_1
 lg-cli bgp peer-routes as203038 1 'fe80::1%et-0/0/1:0.0'
 ```
 
-Calls `BGPPeerRoutes` to query routing details on a per-peer session basis (automatically paging through `next_page_token` when paginated by BMP mode). Useful for route-server debugging at IXPs.
+Calls `BGPPeerRoutesStream` (with automatic `BGPPeerRoutes` unary fallback) to query routing details on a per-peer session basis (automatically paging through `next_page_token` when paginated by BMP mode). Useful for route-server debugging at IXPs.
 A link-local IPv6 peer can have its interface after `%`, as the router shows it in the BGP summary.
 
 Supported flags:
@@ -187,11 +188,12 @@ Cobra-generated shell completion for bash, zsh, fish, and powershell.
 
 ## Output modes
 
-The output mode is set via `-o`/`--output` or `LG_OUTPUT`. All three modes are supported by every command that produces a result.
+The output mode is set via `-o`/`--output` or `LG_OUTPUT`. When talking to `1.1` servers, `lg-cli` uniformly requests `STREAM_MODE_PREFER_STRUCTURED` across all commands (`pretty`, `json`, `ndjson`), switching to `STREAM_MODE_RAW_ONLY` when `-o raw` is selected.
 
 ### `pretty` (default)
 
 * ANSI colour on a TTY, plain text otherwise.
+* Streams traceroute hops line-by-line as each TTL completes, updates live ping / large BGP row counters on TTY stderr, and caps fallback raw buffering at 4 MiB once structured rows begin arriving so full BGP tables stay memory-bounded.
 * For operation results: when the server returned a structured payload (the router template declared a parser and it produced output), emit a **typed table** rendered with `text/tabwriter` — a ping stat block, a traceroute hop table, a BGP-paths table, or a peer-table for `bgp summary`. When no structured payload is available (parser disabled, missing template, or output drift), fall through to the raw router text exactly as before.
 * The dim footer goes to **stderr** so redirecting stdout to a file produces a clean result file. The footer also names the parser pipe that produced the structured view, e.g. `ts: 2026-05-14T16:21:00Z · parser: textfsm`.
 * `--quiet` suppresses the footer entirely.
@@ -226,7 +228,7 @@ Machine-readable JSON shape — exact fields depend on the command. For operatio
 }
 ```
 
-`parsed`, `parser_kind` and `parse_status` are only emitted when the server populated them (i.e. a parser was configured for the operation; see [router-templates.md § Parsers](./router-templates.md#parsers-structured-output)). When `parse_status != "ok"` the `parsed` field is omitted and clients should fall back to `result`.
+`parsed`, `parser_kind` and `parse_status` are only emitted when the server populated them (i.e. a parser was configured for the operation; see [router-templates.md § Parsers](./router-templates.md#parsers-structured-output)). On `1.1` streams using `STREAM_MODE_PREFER_STRUCTURED`, `result` is `""` when `parse_status == "ok"` to avoid transmitting raw text alongside `parsed`, and is populated with the raw output (up to 4 MiB) whenever `parse_status != "ok"` (or on `1.0` unary fallback). When `parse_status != "ok"` the `parsed` field is omitted and clients should fall back to `result`.
 
 `result` is decoded from `bytes` to a string for ergonomics; if you need the raw bytes, use `--output raw`.
 
@@ -240,6 +242,10 @@ For `routers`:
   "next_page": 0
 }
 ```
+
+### `ndjson`
+
+Emits one compact JSON object per streamed record (`PingStats`, merged `TracerouteHop`, `BGPPeer`, or `BGPPath`) immediately to stdout as frames arrive, enabling constant-memory pipeline streaming (`lg-cli -o ndjson bgp route ... | jq ...`). Falls back to a single `opResult` JSON line when parsing is disabled or fails.
 
 ### `raw`
 
@@ -315,6 +321,7 @@ The default 60s timeout is comfortable for ping/traceroute and small lookups; fu
 LG_INDEX_URL      override --index
 LG_OUTPUT         override --output (pretty|json|raw)
 LG_TIMEOUT        override --timeout (Go duration)
+LG_API_VERSION    override --api-version
 LG_NO_COLOR       any non-empty value disables ANSI
 NO_COLOR          standard https://no-color.org/ — same effect
 ```
@@ -328,7 +335,7 @@ mylg ping 1 1.1.1.1
 
 ## Limitations
 
-* **No streaming output** — every command waits for the full RPC response before printing. There is no per-line progress for long traceroutes; the router buffers locally and the response is delivered in one go.
+* **Legacy servers buffer output** — against servers without microversion `1.1` streaming (or when `--api-version 1.0` is set), `lg-cli` falls back automatically to the `1.0` unary RPCs (`Unimplemented` fallback) and prints the response once complete. On `1.1` servers, `-o raw` streams stdout chunks incrementally as they arrive.
 * **No TLS verification opt-out** — the underlying ConnectRPC client uses Go's default TLS config. Self-signed or expired certificates will fail. If you need to talk to such an endpoint, use the JSON-over-POST protocol with `curl -k` (see [api.md](./api.md)).
 
 ## Internals (for contributors)

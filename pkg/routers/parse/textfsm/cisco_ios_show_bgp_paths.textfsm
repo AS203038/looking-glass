@@ -1,22 +1,41 @@
 Value Filldown prefix ([0-9a-fA-F:.]+/\d+)
-Value as_path (\d+(?:\s+\d+)*)
+Value as_path ((?:[\d{}()]+\s*)+)
 Value nexthop ([0-9a-fA-F:.]+)
 Value peer_ip ([0-9a-fA-F:.]+)
 Value origin (\w+)
 Value med (\d+)
 Value local_pref (\d+)
-Value communities (\d+:\d+(?:\s+\d+:\d+)*)
-Value large_communities (\d+:\d+:\d+(?:\s+\d+:\d+:\d+)*)
+Value communities (\S+(?:\s+\S+)*)
+Value large_communities (\S+(?:\s+\S+)*)
 Value best (best)
 Value age (\S+\s+\S+\s+\d+\s+\d+(?:\s+\d{2}:\d{2}:\d{2})?)
 
 Start
   ^\s*BGP routing table entry for\s+${prefix}(?:,\s+version\s+\d+)?
+  ^\s+Advertised\s+to\s+ -> Adv
   ^\s+Refresh\s+Epoch\s+\d+
-  ^\s+(?P<_as>${as_path})\s*$$
-  ^\s+${nexthop}\s+from\s+${peer_ip}\s+\(\S+\)
-  ^\s+Origin\s+${origin}(?:,\s+metric\s+${med})?(?:,\s+localpref\s+${local_pref})?(?:,.*?${best})?\s*$$
+  ^\s+Local(?:\s+\([^\n]*\))?\s*$$
+  ^\s+(?P<_as>${as_path})(?:\s+\([^\n]*\))?\s*$$
+  ^\s+${nexthop}\s+(?:\(metric\s+\d+\)\s+)?from\s+${peer_ip}\s+\(\S+\) -> InPath
+
+Adv
+  ^\s+Refresh\s+Epoch\s+\d+ -> Start
+  ^\s*BGP routing table entry for\s+${prefix}(?:,\s+version\s+\d+)? -> Start
+
+InPath
+  ^\s*BGP routing table entry for\s+ -> Continue.Record
+  ^\s+Refresh\s+Epoch\s+\d+ -> Continue.Record
+  ^\s+Local(?:\s+\([^\n]*\))?\s*$$ -> Continue.Record
+  ^\s+(?:[\d{}()]+(?:\s+[\d{}()]+)*)(?:\s+\([^\n]*\))?\s*$$ -> Continue.Record
+  ^\s*BGP routing table entry for\s+${prefix}(?:,\s+version\s+\d+)?
+  ^\s+Advertised\s+to\s+ -> Adv
+  ^\s+Refresh\s+Epoch\s+\d+ -> Start
+  ^\s+Local(?:\s+\([^\n]*\))?\s*$$
+  ^\s+(?P<_as>${as_path})(?:\s+\([^\n]*\))?\s*$$
+  ^\s+${nexthop}\s+(?:\(metric\s+\d+\)\s+)?from\s+${peer_ip}\s+\(\S+\)
+  ^\s+Origin\s+${origin}(?:,\s+metric\s+${med})?(?:,\s+localpref\s+${local_pref})?(?:,[^\n]*?\b${best}\b[^\n]*|,[^\n]*)?\s*$$
   ^\s+Community:\s+${communities}\s*$$
+  ^\s+Extended Community:.*$$
   ^\s+Large-Community:\s+${large_communities}\s*$$
-  ^\s+Updated\s+on\s+${age} -> Record
+  ^\s+Updated\s+on\s+${age} -> Record Start
   ^\s*$$

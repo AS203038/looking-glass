@@ -1,6 +1,9 @@
 <script lang="ts">
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+
 	interface Props {
 		split?: boolean;
+		streaming?: boolean;
 		visibleLines: string[];
 		filteredCount: number;
 		visibleCompareLines?: string[];
@@ -13,6 +16,7 @@
 
 	let {
 		split = false,
+		streaming = false,
 		visibleLines,
 		filteredCount,
 		visibleCompareLines = [],
@@ -22,6 +26,28 @@
 		windowStep,
 		onShowMore
 	}: Props = $props();
+
+	let preEl: HTMLPreElement | undefined = $state();
+	let followTail = $state(true);
+
+	function handleScroll() {
+		if (!preEl) return;
+		followTail = preEl.scrollHeight - preEl.scrollTop - preEl.clientHeight <= 24;
+	}
+
+	function jumpToBottom() {
+		followTail = true;
+		if (preEl) {
+			preEl.scrollTop = preEl.scrollHeight;
+		}
+	}
+
+	$effect(() => {
+		void visibleLines.length;
+		if (streaming && followTail && preEl) {
+			preEl.scrollTop = preEl.scrollHeight;
+		}
+	});
 </script>
 
 {#if split}
@@ -64,11 +90,26 @@
 		</div>
 	{/if}
 {:else}
-	<pre
-		class="flex-1 overflow-auto px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre"
-		style="background-color: var(--color-bg-inset); color: var(--color-fg);"><code
-			>{visibleLines.join('\n')}</code
-		></pre>
+	<div class="relative flex flex-1 flex-col overflow-hidden">
+		<pre
+			bind:this={preEl}
+			onscroll={handleScroll}
+			class="flex-1 overflow-auto px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre"
+			style="background-color: var(--color-bg-inset); color: var(--color-fg);"><code
+				>{visibleLines.join('\n')}</code
+			></pre>
+		{#if streaming && !followTail}
+			<button
+				type="button"
+				class="lg-btn lg-btn-outline absolute right-3 bottom-3 h-7 gap-1 !px-2 text-xs shadow-sm"
+				style="background-color: var(--color-surface);"
+				onclick={jumpToBottom}
+			>
+				<ArrowDown size={12} />
+				Jump to bottom
+			</button>
+		{/if}
+	</div>
 
 	{#if hasMore}
 		<div
