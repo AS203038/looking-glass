@@ -1,6 +1,6 @@
 # Looking Glass
 
-A modern, stateless network-diagnostic platform — a single self-contained Go binary that fronts a fleet of routers over SSH and exposes ping / traceroute / BGP lookups through a gRPC (ConnectRPC) API, an embedded SvelteKit web UI, and a `lg-cli` client.
+A modern, stateless network-diagnostic platform — a single self-contained Go binary that fronts a fleet of routers over SSH / NETCONF (plus optional BMP telemetry) and exposes ping / traceroute / BGP lookups through a gRPC (ConnectRPC) streaming API, an embedded SvelteKit web UI, and a `lg-cli` client.
 
 Built to replace the abandoned/ancient looking glass projects most of us are still running.
 
@@ -11,7 +11,7 @@ Built to replace the abandoned/ancient looking glass projects most of us are sti
 - **Modern stack** — Go + ConnectRPC + SvelteKit. Single binary, embedded UI, HTTP/2 + gRPC-Web out of the box.
 - **Extensible** — vendor support is YAML data, not Go code. Add a new router type without recompiling. See [Router Templates](./docs/router-templates.md).
 - **Production-ready** — stateless, horizontally scalable, optional Redis cache, optional Sentry integration, health checking.
-- **Multiple vendors out of the box** — FRRouting, Cisco IOS/IOS-XE, Arista EOS, Juniper JunOS, Nokia SR OS, MikroTik RouterOS.
+- **Multiple vendors out of the box** — FRRouting, BIRD 2, Cisco IOS/IOS-XE, Arista EOS, Juniper JunOS, Nokia SR OS, MikroTik RouterOS.
 - **CLI + WebUI + native gRPC** — pick whichever surface fits.
 
 ## Quick start
@@ -77,7 +77,7 @@ For details on the API contract every indexed instance is expected to honour, se
 
 Production-ready and actively maintained. The AS203038 demo instance is a daily-driver deployment.
 
-Currently bundled router templates: FRRouting, Cisco IOS/IOS-XE, Arista EOS, Juniper JunOS, Nokia SR OS, MikroTik RouterOS.
+Currently bundled router templates: FRRouting, BIRD 2, Cisco IOS/IOS-XE, Arista EOS, Juniper JunOS, Nokia SR OS, MikroTik RouterOS.
 
 ## Contributing
 

@@ -14,6 +14,8 @@
 		comparing: boolean;
 		canStructured: boolean;
 		compareHasParsed: boolean;
+		hasRaw?: boolean;
+		isRunning?: boolean;
 		viewMode: ViewMode;
 		diffViewMode: DiffViewMode;
 		parserLabel: string;
@@ -33,6 +35,8 @@
 		comparing,
 		canStructured,
 		compareHasParsed,
+		hasRaw = true,
+		isRunning = false,
 		viewMode,
 		diffViewMode,
 		parserLabel,
@@ -136,10 +140,10 @@
 					class:font-semibold={viewMode === 'raw'}
 					style:background-color={viewMode === 'raw' ? 'var(--color-bg-inset)' : 'transparent'}
 					onclick={() => onViewModeChange('raw')}
-					title="Raw output"
+					title={hasRaw ? 'Raw output' : 'Plain text view'}
 				>
 					<FileText size={12} />
-					Raw
+					{hasRaw ? 'Raw' : 'Text'}
 				</button>
 			</div>
 			{#if parserLabel}
@@ -186,6 +190,7 @@
 		<button
 			type="button"
 			class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
+			disabled={isRunning}
 			onclick={onCopy}
 			title="Copy full output to clipboard"
 		>
@@ -195,6 +200,7 @@
 		<button
 			type="button"
 			class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
+			disabled={isRunning}
 			onclick={onDownload}
 			title="Download full output as .txt"
 		>
@@ -205,6 +211,7 @@
 			<button
 				type="button"
 				class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
+				disabled={isRunning}
 				onclick={onDownloadJson}
 				title="Export structured payload as .json"
 			>

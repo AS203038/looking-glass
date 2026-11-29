@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -13,12 +14,36 @@ import (
 	"testing/fstest"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/AS203038/looking-glass/pkg/http/grpc"
 	"github.com/AS203038/looking-glass/pkg/utils"
+	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
+	"github.com/AS203038/looking-glass/protobuf/lookingglass/v0/lookingglassconnect"
 	"github.com/redis/go-redis/v9"
 )
 
-// TestHttpWriter verifies that httpwriter correctly wraps ResponseWriter and intercepts status codes.
+type nonFlushableResponseWriter struct {
+	header http.Header
+	code   int
+}
+
+func (w *nonFlushableResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *nonFlushableResponseWriter) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (w *nonFlushableResponseWriter) WriteHeader(statusCode int) {
+	w.code = statusCode
+}
+
+// TestHttpWriter verifies that httpwriter correctly wraps ResponseWriter, intercepts status codes, and delegates Flusher.
 func TestHttpWriter(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writer := &httpwriter{ResponseWriter: rec, Status: 200}
@@ -34,6 +59,22 @@ func TestHttpWriter(t *testing.T) {
 
 	if writer.Unwrap() != rec {
 		t.Errorf("Unwrap did not return the original ResponseWriter")
+	}
+
+	flusher, ok := http.ResponseWriter(writer).(http.Flusher)
+	if !ok {
+		t.Fatalf("*httpwriter does not implement http.Flusher")
+	}
+	flusher.Flush()
+	if !rec.Flushed {
+		t.Errorf("rec.Flushed = false after Flush(), want true")
+	}
+
+	plain := &nonFlushableResponseWriter{}
+	plainWriter := &httpwriter{ResponseWriter: plain}
+	plainWriter.Flush()
+	if err := http.NewResponseController(plainWriter).Flush(); !errors.Is(err, http.ErrNotSupported) {
+		t.Errorf("ResponseController.Flush() error = %v, want %v", err, http.ErrNotSupported)
 	}
 }
 
@@ -113,6 +154,62 @@ func TestLoggingHandler(t *testing.T) {
 	logged.ServeHTTP(recEnv, reqEnv)
 	if recEnv.Code != http.StatusTeapot {
 		t.Errorf("expected /_app/env.js to reach inner handler (418), got %d", recEnv.Code)
+	}
+}
+
+type apiVersionHeaderTransport struct {
+	base  http.RoundTripper
+	value string
+}
+
+func (t apiVersionHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.value != "" {
+		r2 := req.Clone(req.Context())
+		r2.Header.Set("Api-Version", t.value)
+		req = r2
+	}
+	return t.base.RoundTrip(req)
+}
+
+// TestLoggingHandlerStreamingFlusher verifies that loggingHandler preserves http.Flusher for direct handlers and Connect streaming RPCs.
+func TestLoggingHandlerStreamingFlusher(t *testing.T) {
+	direct := loggingHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			t.Fatalf("inner ResponseWriter (%T) does not implement http.Flusher", w)
+		}
+		w.WriteHeader(http.StatusOK)
+		flusher.Flush()
+	}))
+	rec := httptest.NewRecorder()
+	direct.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+	if !rec.Flushed {
+		t.Errorf("expected underlying ResponseRecorder to be flushed through loggingHandler")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	mux := http.NewServeMux()
+	done := grpc.Mux(ctx, mux, utils.RouterMap{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	srv := httptest.NewServer(loggingHandler(securityHeadersHandler(mux)))
+	t.Cleanup(srv.Close)
+
+	http11 := &http.Client{Transport: apiVersionHeaderTransport{base: srv.Client().Transport, value: "lookingglass 1.1"}}
+	cli := lookingglassconnect.NewLookingGlassServiceClient(connect.NewClient(
+		connecthttp.NewTransport(http11, srv.URL),
+	))
+
+	st, err := cli.PingStream(context.Background(), &pb.PingStreamRequest{RouterId: 1, Target: "192.0.2.1"})
+	if err == nil {
+		_, err = st.Receive()
+		_ = st.Close()
+	}
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("PingStream through loggingHandler error = %v (code %v), want CodeNotFound", err, connect.CodeOf(err))
 	}
 }
 

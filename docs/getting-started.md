@@ -6,7 +6,7 @@ This guide walks you from a fresh checkout to a running Looking Glass server in 
 
 | Tool       | Why                                       | Minimum version    |
 | ---------- | ----------------------------------------- | ------------------ |
-| Go         | Server + CLI build                        | 1.26+              |
+| Go         | Server + CLI build                        | 1.26.4+            |
 | Node.js    | WebUI build (SvelteKit)                   | 22.17+             |
 | pnpm       | WebUI package manager (workspace-linked)  | 11.x               |
 | `buf`      | Protobuf codegen (only if you regenerate) | latest             |
@@ -73,6 +73,7 @@ A multi-stage Dockerfile is included that builds the protobuf, WebUI, and Go bin
 ```bash
 make docker-build              # builds looking-glass:<git-describe> + :latest
 make docker-run                # runs it with ./config.yaml mounted read-only
+make docker-run DOCKER_ARGS="-v /path/to/ssh-key:/ssh-key:ro"  # pass extra docker run flags
 
 # Or run by hand:
 docker run --rm -it \
@@ -118,6 +119,7 @@ That's it. Every other section in `example.config.yaml` (`redis`, `security.txt`
 
 | Template name        | File                              | Vendor / platform                        |
 | -------------------- | --------------------------------- | ---------------------------------------- |
+| `bird`               | `pkg/routers/bird.yml`            | BIRD 2 daemon / route server (`birdc`)   |
 | `frrouting`          | `pkg/routers/frrouting.yml`       | FRRouting on Linux (vtysh + iputils)     |
 | `cisco_ios`          | `pkg/routers/cisco_ios.yml`       | Cisco IOS / IOS-XE                       |
 | `arista_eos`         | `pkg/routers/arista_eos.yml`      | Arista EOS                               |

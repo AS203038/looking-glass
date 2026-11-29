@@ -9,13 +9,22 @@
 		maxHeight,
 		HEADER_RESERVED_PX
 	} from '$lib/stores/sheet';
-	import { results, lastRun, hasRun, isRunning, rerunLast, COMMANDS } from '$lib/stores/query';
+	import {
+		results,
+		lastRun,
+		hasRun,
+		isRunning,
+		rerunLast,
+		cancelRun,
+		COMMANDS
+	} from '$lib/stores/query';
 	import type { ExecResult } from '$lib/stores/query';
 	import { transitionDuration } from '$lib/motion';
 	import ResultCard from './ResultCard.svelte';
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import Square from '@lucide/svelte/icons/square';
 	import X from '@lucide/svelte/icons/x';
 
 	let innerHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 992);
@@ -217,6 +226,24 @@
 					<span class="lg-badge lg-badge-danger">{counts.error} failed</span>
 				{/if}
 			</span>
+
+			{#if $isRunning}
+				<button
+					type="button"
+					class="lg-btn lg-btn-ghost h-8 shrink-0 !px-2 text-xs sm:h-7"
+					style="color: var(--color-danger);"
+					aria-label="Stop running queries"
+					title="Stop all running queries"
+					onpointerdown={(e) => e.stopPropagation()}
+					onclick={(e) => {
+						e.stopPropagation();
+						cancelRun();
+					}}
+				>
+					<Square size={12} />
+					<span class="hidden sm:inline">Stop</span>
+				</button>
+			{/if}
 
 			{#if $lastRun}
 				<button

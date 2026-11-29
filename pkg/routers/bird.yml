@@ -27,11 +27,11 @@ bgp:
         received:
             - birdc "show route protocol {{.PeerName}} all"
         accepted:
-            - birdc "show route protocol {{.PeerName}}"
+            - birdc "show route protocol {{.PeerName}} all"
         rejected:
-            - birdc "show route filtered protocol {{.PeerName}}"
+            - birdc "show route filtered protocol {{.PeerName}} all"
         advertised:
-            - birdc "show route export {{.PeerName}}"
+            - birdc "show route export {{.PeerName}} all"
 
 parsers:
     ping:

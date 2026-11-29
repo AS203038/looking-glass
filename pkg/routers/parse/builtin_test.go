@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"slices"
 	"testing"
 
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
@@ -170,9 +171,9 @@ func TestParseLinuxTracerouteFRRDecorations(t *testing.T) {
 	if got := len(tp.Hops); got != 3 {
 		t.Fatalf("len(Hops) = %d, want 3", got)
 	}
-	// Hop 1: "* F=1500" → one synthetic timeout probe, no IP.
+	// Hop 1: "* F=1500" → one synthetic timeout probe, no IP, MTU=1500.
 	if tp.Hops[0].Ttl != 1 || len(tp.Hops[0].Probes) != 1 ||
-		tp.Hops[0].Probes[0].Ip != "" {
+		tp.Hops[0].Probes[0].Ip != "" || tp.Hops[0].Probes[0].Mtu != 1500 {
 		t.Errorf("hop 1 (timeout+F): %+v", tp.Hops[0])
 	}
 	// Hop 2: back-path "'-5'" between (IP) and "0.885 ms" must
@@ -246,5 +247,67 @@ func TestBuiltinParserDispatch(t *testing.T) {
 	r = p.Parse(OpBGPRoute, []byte("anything"), Config{})
 	if r.Status != pb.ParseStatus_PARSE_STATUS_PARSE_FAILED {
 		t.Errorf("builtin should not handle bgp.route: %+v", r)
+	}
+}
+
+func TestParseLinuxTracerouteMPLS(t *testing.T) {
+	const out = `traceroute to 20.112.250.133 (20.112.250.133) from 192.0.2.1, 30 hops max, 60 byte packets
+ 10  104.44.23.31 (104.44.23.31) <MPLS:L=24399,E=1,S=0,T=1/L=19237,E=1,S=1,T=1>  5.489 ms
+ 11  * 51.10.36.60 (51.10.36.60) <MPLS:L=79413,E=1,S=0,T=1>  4.657 ms
+ 12  2001:db8::1 (2001:db8::1)  1.200 ms
+`
+	tp := parseLinuxTraceroute([]byte(out))
+	if tp == nil || len(tp.Hops) != 3 {
+		t.Fatalf("tp = %+v, want 3 hops", tp)
+	}
+	if tp.Hops[0].Probes[0].Ip != "104.44.23.31" || tp.Hops[0].Probes[0].RttMs < 5.4 {
+		t.Errorf("hop 10 = %+v", tp.Hops[0])
+	}
+	if got := tp.Hops[0].Probes[0].MplsLabels; len(got) != 2 ||
+		got[0].Label != 24399 || got[0].Exp != 1 || got[0].BottomOfStack || got[0].Ttl != 1 ||
+		got[1].Label != 19237 || got[1].Exp != 1 || !got[1].BottomOfStack || got[1].Ttl != 1 {
+		t.Errorf("hop 10 mpls = %+v", got)
+	}
+	if len(tp.Hops[1].Probes) != 2 || tp.Hops[1].Probes[0].Ip != "" ||
+		tp.Hops[1].Probes[1].Ip != "51.10.36.60" || tp.Hops[1].Probes[1].RttMs < 4.6 {
+		t.Errorf("hop 11 = %+v", tp.Hops[1])
+	}
+	if got := tp.Hops[1].Probes[1].MplsLabels; len(got) != 1 || got[0].Label != 79413 || got[0].BottomOfStack {
+		t.Errorf("hop 11 mpls = %+v", got)
+	}
+	if tp.Hops[2].Probes[0].Ip != "2001:db8::1" || tp.Hops[2].Probes[0].Hostname != "2001:db8::1" {
+		t.Errorf("hop 12 = %+v", tp.Hops[2])
+	}
+}
+
+func TestParseLinuxTracerouteMultiProbeAndECMP(t *testing.T) {
+	const out = `traceroute to 20.112.250.133 (20.112.250.133) from 192.0.2.1, 30 hops max, 60 byte packets
+ 7  195.128.254.12 (195.128.254.12)  1.445 ms  1.434 ms  1.443 ms
+ 8  * * *
+ 9  51.10.41.29 (51.10.41.29)  5.231 ms 51.10.40.235 (51.10.40.235)  5.471 ms  4.760 ms
+10  * 51.10.36.60 (51.10.36.60)  4.657 ms 51.10.36.42 (51.10.36.42) [AS 65010]  4.633 ms !H
+11  * 51.10.13.2 (51.10.13.2)  6.386 ms *
+`
+	tp := parseLinuxTraceroute([]byte(out))
+	if tp == nil || len(tp.Hops) != 5 {
+		t.Fatalf("tp = %+v, want 5 hops", tp)
+	}
+	hops := tp.Hops
+	if len(hops[0].Probes) != 3 || hops[0].Probes[0].Ip != "195.128.254.12" || hops[0].Probes[2].RttMs != 1.443 {
+		t.Errorf("hop 7 = %+v", hops[0])
+	}
+	if len(hops[1].Probes) != 3 || hops[1].Probes[0].Ip != "" || hops[1].Probes[2].Ip != "" {
+		t.Errorf("hop 8 (* * *) = %+v", hops[1])
+	}
+	if len(hops[2].Probes) != 3 || hops[2].Probes[0].Ip != "51.10.41.29" || hops[2].Probes[1].Ip != "51.10.40.235" || hops[2].Probes[2].Ip != "51.10.40.235" {
+		t.Errorf("hop 9 ECMP = %+v", hops[2])
+	}
+	if len(hops[3].Probes) != 3 || hops[3].Probes[0].Ip != "" || hops[3].Probes[1].Ip != "51.10.36.60" ||
+		hops[3].Probes[2].Ip != "51.10.36.42" || hops[3].Probes[2].Asn != 65010 ||
+		!slices.Equal(hops[3].Probes[2].Annotations, []string{"!H"}) {
+		t.Errorf("hop 10 (* + ECMP) = %+v", hops[3])
+	}
+	if len(hops[4].Probes) != 3 || hops[4].Probes[0].Ip != "" || hops[4].Probes[1].Ip != "51.10.13.2" || hops[4].Probes[2].Ip != "" {
+		t.Errorf("hop 11 (* host *) = %+v", hops[4])
 	}
 }

@@ -295,11 +295,20 @@ func (r *Resolver) decodeMany(ctx context.Context, raws []string, waitExternal b
 // EnrichPaths populates bp.CommunityMetadata for all unique standard and large
 // communities present on bp.Paths without blocking on external HTTP discovery.
 func (r *Resolver) EnrichPaths(ctx context.Context, bp *pb.BGPPaths) {
+	r.EnrichPathsExcluding(ctx, bp, nil)
+}
+
+// EnrichPathsExcluding populates bp.CommunityMetadata for unique standard and
+// large communities on bp.Paths that are not already in seen, recording newly
+// visited keys in seen.
+func (r *Resolver) EnrichPathsExcluding(ctx context.Context, bp *pb.BGPPaths, seen map[string]struct{}) {
 	if r == nil || !r.opts.Enabled || bp == nil || len(bp.Paths) == 0 {
 		return
 	}
+	if seen == nil {
+		seen = make(map[string]struct{})
+	}
 	unique := make([]string, 0, 16)
-	seen := make(map[string]struct{})
 	for _, p := range bp.Paths {
 		if p == nil {
 			continue

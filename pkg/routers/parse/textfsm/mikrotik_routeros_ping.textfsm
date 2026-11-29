@@ -1,11 +1,22 @@
 Value Filldown target ([0-9a-fA-F:.]+)
+Value seq (\d+)
+Value rtt_ms (\d+)
+Value rtt_us (\d+)
 Value packets_sent (\d+)
 Value packets_received (\d+)
 Value loss_pct (\d+(?:\.\d+)?)
 Value rtt_min_ms (\d+(?:\.\d+)?)
+Value rtt_min_us (\d+)
 Value rtt_avg_ms (\d+(?:\.\d+)?)
+Value rtt_avg_us (\d+)
 Value rtt_max_ms (\d+(?:\.\d+)?)
+Value rtt_max_us (\d+)
 
 Start
-  ^\s+sent=${packets_sent}\s+received=${packets_received}\s+packet-loss=${loss_pct}%\s+min-rtt=${rtt_min_ms}ms\d+us\s+avg-rtt=${rtt_avg_ms}ms\d+us
-  ^\s*max-rtt=${rtt_max_ms}ms\d+us\s+$$ -> Record
+  ^\s+${seq}\s+${target}\s+\d+\s+\d+\s+${rtt_ms}ms(?:${rtt_us}us)?(?:\s+echo reply)?\s*$$ -> Record
+  ^\s+${seq}\s+${target}\s+\d+\s+\d+\s+${rtt_us}us(?:\s+echo reply)?\s*$$ -> Record
+  ^\s*sent=${packets_sent}\s+received=${packets_received}\s+packet-loss=${loss_pct}%\s+min-rtt=${rtt_min_ms}ms(?:${rtt_min_us}us)?\s+avg-rtt=${rtt_avg_ms}ms(?:${rtt_avg_us}us)?\s+max-rtt=${rtt_max_ms}ms(?:${rtt_max_us}us)?\s*$$ -> Record
+  ^\s*sent=${packets_sent}\s+received=${packets_received}\s+packet-loss=${loss_pct}%(?:\s+min-rtt=${rtt_min_ms}ms(?:${rtt_min_us}us)?\s+avg-rtt=${rtt_avg_ms}ms(?:${rtt_avg_us}us)?)?\s*$$ -> Summary
+
+Summary
+  ^\s*max-rtt=${rtt_max_ms}ms(?:${rtt_max_us}us)?\s*$$ -> Record Start

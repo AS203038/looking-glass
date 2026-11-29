@@ -26,7 +26,7 @@ For example, against a local server:
 http://localhost:8080/lookingglass.v0.LookingGlassService/Ping
 ```
 
-Every method is unary (one request, one response) and uses POST. There are no streaming RPCs in v0.
+Every method uses `POST`. In microversion `1.0` all methods are unary; microversion `1.1` adds server-streaming variants (`*Stream`) for the 8 operational methods while retaining the unary methods with `Deprecation: true` for backward compatibility. See [Versioning policy](#versioning-policy).
 
 ## Authentication
 
@@ -111,12 +111,11 @@ Each of these:
 
 1. Looks up the router by `router_id`. Returns `errs.UnknownRouter` ("router unknown") on miss.
 2. Parses or sanitises the operand. Returns the appropriate sentinel on failure.
-3. Renders the vendor template (`pkg/routers/Yaml.Foo`).
-4. Executes the rendered commands over SSH (`utils.SSHExec`).
-5. Returns the joined stdout in `result` plus a server `timestamp`.
-6. Runs the vendor-template-declared parser (if any) and projects its outcome onto the response's `parsed` / `parser_kind` / `parse_status` fields. See [Structured output](#structured-output) below.
+3. For BGP lookups when active BMP telemetry exists in Redis, serves directly from Redis BMP indices.
+4. Otherwise renders the vendor template (`pkg/routers/Yaml.Foo`) and executes the rendered commands over SSH (`utils.SSHExec` / `utils.SSHExecStream`) or NETCONF (`utils.NetconfExec` / `utils.NetconfExecStream`).
+5. Streams output chunks (`chunk`) and incremental structured records (`stats`, `hop`, `paths`, `peers`) via the microversion `1.1` `*Stream` RPCs by default, or returns the buffered `result`, server `timestamp`, and `parsed` / `parser_kind` / `parse_status` fields on the `1.0` unary RPCs (which emit `Deprecation: true` on `1.1`). See [Structured output](#structured-output) and [Streaming methods (microversion `1.1`)](#streaming-methods-microversion-11) below.
 
-The `result` bytes are **always** populated, even when a parser ran successfully — they remain the authoritative source for copy-paste, search, and any client that does not yet understand the structured `parsed` payload.
+The `result` bytes are populated whenever raw output was requested or a parser did not run/succeed; under microversion `1.1`, streaming clients may pass `StreamMode` (`STREAM_MODE_PREFER_STRUCTURED` or `STREAM_MODE_RAW_ONLY`) to avoid redundant wire transmission.
 
 ### `Ping`
 
@@ -210,33 +209,56 @@ Lists every route whose AS-path matches the supplied regex.
 
 The sanitiser also prepends a leading `_` (unless `^` is present at the start) and appends a trailing `_`/`$` if absent, so `203038` becomes `_203038$` and `^203038` becomes `^203038$` before hitting the router. Patterns failing the allow-list return `ASPathMalformed`; empty patterns return `ASPathEmpty`; >30 chars returns `ASPathTooLong`.
 
+### `BGPPeerRoutes`
+
+```
+BGPPeerRoutes(BGPPeerRoutesRequest) → BGPPeerRoutesResponse
+```
+
+Lists per-peer BGP paths (received, accepted, rejected, or advertised) for routers or BMP feeds.
+
+| Request field | Type                 | Description                                                                                             |
+| ------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `router_id`   | int64                | 1-based router ID.                                                                                      |
+| `peer_ip`     | string               | BGP neighbour IP address (optional when the vendor template accepts `peer_name`).                       |
+| `query_type`  | `PeerRouteQueryType` | `RECEIVED`, `ACCEPTED`, `REJECTED`, or `ADVERTISED`.                                                    |
+| `peer_name`   | string               | Protocol / session name (used by name-based templates such as BIRD).                                    |
+| `limit`       | uint32               | Page size for BMP Redis `HScan` pagination (defaults to server page size when `0`).                     |
+| `page_token`  | string               | Opaque cursor returned by the previous page when BMP pagination is active.                              |
+
+The response carries `result`, `timestamp`, `parsed` (`BGPPaths`), `parser_kind`, `parse_status`, and `next_page_token` (empty when complete).
+
 ## Error mapping
 
-Every server-side error path returns one of the sentinels in `pkg/errs`. They map to ConnectRPC's underlying codes through `connect.Error` wrapping in the standard way; in JSON they appear as:
+Every server-side error path returns one of the sentinels in `pkg/errs`. `publicErrorInterceptor` (`pkg/http/grpc/errors.go`) maps each sentinel to its ConnectRPC error code and public message; in JSON they appear as:
 
 ```json
-{"code":"internal","message":"router unknown"}
+{"code":"not_found","message":"router unknown"}
 ```
 
 The complete list:
 
-| Sentinel               | Source                              | Cause                                                              |
-| ---------------------- | ----------------------------------- | ------------------------------------------------------------------ |
-| `UnknownRouter`        | RouterMap lookup                    | `router_id` not in `[1, len(devices)]`.                            |
-| `RouterUnavailable`    | (reserved; not currently returned)  | Future use for explicit "router unhealthy" responses.              |
-| `OperationUnknown`     | Template render                     | Template doesn't define the operation, or a parse/execute error.   |
-| `IPInvalid`            | IP parsing                          | Target is empty or not a valid IP/CIDR; DNS lookup returned nothing.|
-| `NetInvalid`           | CIDR parsing                        | Target is not a valid CIDR.                                        |
-| `FamilyInvalid`        | (reserved)                          | Reserved for explicit family mismatches.                           |
-| `ASPathMalformed`      | `SanitizeASPathRegex`               | Pattern contains characters outside the allow-list.                |
-| `ASPathEmpty`          | `SanitizeASPathRegex`               | Pattern is empty.                                                  |
-| `ASPathTooLong`        | `SanitizeASPathRegex`               | Pattern is longer than 30 characters.                              |
-| `ConnectionFailed`     | `ssh.Dial`                          | TCP or SSH handshake failed before authentication (`unavailable`). |
-| `AuthFailed`           | SSH auth                            | SSH credentials rejected, or `ssh_key` unreadable / unparseable (`unavailable`). |
-| `ExecFailed`           | SSH session execution               | Session creation, command exit, or stderr capture failed (`unavailable`). |
-| `ExecTimeout`          | SSH / NETCONF command timeout       | Command execution exceeded `command_timeout` (default `60s` SSH / `10m` NETCONF) or caller deadline (`deadline_exceeded`). |
-| `ExecCanceled`         | Request context cancellation        | Caller aborted or disconnected before the router finished (`canceled`). |
-| `PoolExhausted`        | SSH connection pool                 | All `ssh_pool_size` slots for this device are in use (`resource_exhausted`). |
+| Sentinel               | Connect code         | Source                              | Cause                                                              |
+| ---------------------- | -------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `UnknownRouter`        | `not_found`          | RouterMap lookup                    | `router_id` not in `[1, len(devices)]`.                            |
+| `RouterUnavailable`    | `unavailable`        | (reserved; not currently returned)  | Future use for explicit "router unhealthy" responses.              |
+| `OperationUnknown`     | `unimplemented`      | Template render                     | Template doesn't define the operation, or a parse/execute error.   |
+| `IPInvalid`            | `invalid_argument`   | IP parsing                          | Target is empty or not a valid IP/CIDR; DNS lookup returned nothing.|
+| `NetInvalid`           | `invalid_argument`   | CIDR parsing                        | Target is not a valid CIDR.                                        |
+| `FamilyInvalid`        | `invalid_argument`   | IP-family selection                 | Supplied IP-family selector is neither `ipv4` nor `ipv6`.          |
+| `ASPathMalformed`      | `invalid_argument`   | `SanitizeASPathRegex`               | Pattern contains characters outside the allow-list.                |
+| `ASPathEmpty`          | `invalid_argument`   | `SanitizeASPathRegex`               | Pattern is empty.                                                  |
+| `ASPathTooLong`        | `invalid_argument`   | `SanitizeASPathRegex`               | Pattern is longer than 30 characters.                              |
+| `CommunityMalformed`   | `invalid_argument`   | Standard community validation       | Community ASN or value exceeds the 16-bit unsigned range.          |
+| `PeerNameMalformed`    | `invalid_argument`   | Peer-name sanitisation              | BGP peer/protocol name contains disallowed characters.             |
+| `PeerIPRequired`       | `invalid_argument`   | Template command selection          | Selected `peer_routes` template requires `peer_ip`.                |
+| `PeerNameRequired`     | `invalid_argument`   | Template command selection          | Selected `peer_routes` template requires `peer_name`.              |
+| `ConnectionFailed`     | `unavailable`        | `ssh.Dial`                          | TCP or SSH handshake failed before authentication.                 |
+| `AuthFailed`           | `unavailable`        | SSH auth                            | SSH credentials rejected, or `ssh_key` unreadable / unparseable.   |
+| `ExecFailed`           | `unavailable`        | SSH / NETCONF execution             | Session creation, command exit, reply bounds, or stderr capture failed. |
+| `ExecTimeout`          | `deadline_exceeded`  | SSH / NETCONF command timeout       | Unary command execution exceeded `command_timeout`, a streaming RPC stayed idle longer than `command_timeout` or exceeded the 30-minute hard stream ceiling, or caller deadline expired. |
+| `ExecCanceled`         | `canceled`           | Request context cancellation        | Caller aborted or disconnected before the router finished.         |
+| `PoolExhausted`        | `resource_exhausted` | SSH connection pool                 | All `ssh_pool_size` slots for this device are in use.              |
 
 The intentional choice is **coarse client errors, detailed server logs**. RPC consumers never see hostnames, command text, stderr, or auth-error messages — those go only to the server's log stream, tagged with `op=` / `router=` / `stage=` for greppability.
 
@@ -288,7 +310,7 @@ The only routinely-recommended `NATIVE_JSON` source today is **FRRouting**: FRR 
 | `source` | string                | Bound source address, when exposed.              |
 | `hops`   | `repeated TracerouteHop` | One row per TTL.                              |
 
-`TracerouteHop` is `{ttl, probes[]}`; `TracerouteProbe` is `{ip, hostname, rtt_ms, asn}`. A timed-out hop carries one synthetic empty probe (all fields zero).
+`TracerouteHop` is `{ttl, probes[]}`; `TracerouteProbe` is `{ip, hostname, rtt_ms, asn, mpls_labels[], annotations[], mtu}`, where `MPLSLabel` is `{label, exp, bottom_of_stack, ttl}`. A timed-out hop carries synthetic empty probes (carrying `mtu` when reported, e.g. Linux `F=1500`).
 
 `BGPSummaryParsed`:
 
@@ -307,6 +329,26 @@ The only routinely-recommended `NATIVE_JSON` source today is **FRRouting**: FRR 
 | `paths` | `repeated BGPPath` | One row per matched path, vendor-supplied order. |
 
 `BGPPath` carries `prefix`, `nexthop`, `as_path` (`repeated uint32`), `origin` (`igp`/`egp`/`incomplete`), `med`, `local_pref`, `communities` (`repeated string` in `ASN:VALUE` form), `large_communities` (`repeated string` in `GLOBAL:L1:L2`), `best` (bool), `peer_asn`, `peer_ip`, `age_seconds`.
+
+## Streaming methods (microversion `1.1`)
+
+Microversion `1.1` introduces server-streaming counterparts for every operational RPC (`PingStream`, `TracerouteStream`, `BGPSummaryStream`, `BGPRouteStream`, `BGPCommunityStream`, `BGPLargeCommunityStream`, `BGPASPathStream`, `BGPPeerRoutesStream`). Each returns a stream of `*StreamResponse` frames containing `oneof event`:
+
+1. **`chunk` (`bytes`)** — raw stdout chunks streamed live as commands execute (or the `"Served from stateless BMP Redis store\n"` banner for BMP-backed queries).
+2. **`stats` (`PingStats`) / `hop` (`TracerouteHop`) / `paths` (`BGPPaths`) / `peers` (`BGPPeers`)** — structured records emitted incrementally as router output arrives. TextFSM (`gotextfsm` line-by-line incremental mode, automatically falling back to end-of-command only for templates using `Fillup`), FRR `native_json` (`encoding/json.Decoder` token streaming), and `builtin` Linux ping/traceroute parsers all emit structured frames mid-command (`PingStream` emits live `PingStats` snapshots as replies arrive, `TracerouteStream` emits `TracerouteHop` frames per hop, and BGP streams emit `paths`/`peers` in batches of up to 500 items); BMP Redis queries stream directly from `HScan` / 500-key `HMGet` pipelines. (Note that some NETCONF devices buffer an entire command reply before flushing XML elements, and RouterOS `as-value` traceroutes still emit once complete due to vendor formatting.)
+3. **`complete` (`StreamComplete` / `PingStreamComplete` / `TracerouteStreamComplete` / `BGPSummaryStreamComplete`)** — terminal frame carrying `timestamp`, `parser_kind`, `parse_status`, plus `parsed` (`PingStats` / `TracerouteParsed` on ping/traceroute, router `local_asn` / `router_id` on `BGPSummaryStream`) and `next_page_token` (on paginated BMP `BGPPeerRoutesStream`).
+
+Stream responses set `X-Accel-Buffering: no` so reverse proxies do not buffer chunks before forwarding. Redis cache hits share the same keys as their unary equivalents and replay cached `chunk` frames, batched structured rows, and `complete` with `X-Cache: HIT`.
+
+### Stream wire modes (`StreamMode`)
+
+Every `*StreamRequest` carries an optional `StreamMode mode` field so clients can skip unused wire payloads without restricting router collection:
+
+| Value | Behaviour |
+| --- | --- |
+| `STREAM_MODE_UNSPECIFIED` (`0`) | Streams both raw `chunk` frames and parsed structured events (default; backward-compatible). |
+| `STREAM_MODE_RAW_ONLY` (`1`) | Streams raw `chunk` frames only and skips server-side parsing; cache hits return raw chunks only, and cache misses do not overwrite the parsed cache. |
+| `STREAM_MODE_PREFER_STRUCTURED` (`2`) | Streams structured events only when an active parser succeeds; automatically falls back to buffered raw `chunk` frames (up to 4 MiB on live parse failure or error, or full cached output when unparsed) if parsing is disabled or fails. |
 
 ### Status decoding
 
@@ -350,7 +392,7 @@ The catalogue methods (`GetInfo`, `GetRouters`) are also cached; that's usually 
 
 ## ETag (browser cache)
 
-The `loggingHandler` middleware sets the response `ETag` header to the value of `utils.Version()` whenever a release is configured (i.e. not `"untracked"`). Browsers that re-validate with `If-None-Match: <version>` get a 304 without the handler being invoked. This dramatically reduces the cost of repeat page loads for the WebUI static assets.
+The `loggingHandler` middleware sets the response `ETag` header to the value of `utils.Version()` on cacheable `GET` and `HEAD` requests whenever a release is configured (i.e. not `"untracked"`), excluding the dynamic runtime config endpoint `/_app/env.js`. Browsers that re-validate with `If-None-Match: <version>` get a `304 Not Modified` without invoking the downstream handler, while `POST` ConnectRPC and streaming requests bypass `ETag`/`304` handling.
 
 The `version` includes a nanosecond timestamp suffix, so every server restart invalidates the cache — the goal is correctness on upgrade, not maximum cacheability.
 
@@ -377,36 +419,49 @@ The standard `grpc_health_probe` CLI also works against the same endpoint.
 For browser clients via `@connectrpc/connect-web`:
 
 * The server is reachable directly without a gRPC-Web envoy proxy — ConnectRPC speaks gRPC-Web natively.
-* All necessary CORS headers are in the allow-list (see `pkg/http/http.go` `corsHandler`): `Connect-Protocol-Version`, `Connect-Timeout-Ms`, `Grpc-Timeout`, `X-Grpc-Web`, `X-User-Agent`, …
+* All necessary CORS headers are in the allow-list (see `pkg/http/http.go` `corsHandler`): `Api-Version`, `Connect-Protocol-Version`, `Connect-Timeout-Ms`, `Grpc-Timeout`, `X-Grpc-Web`, `X-User-Agent`, … and `Api-Version`, `Api-Min-Version`, `Api-Max-Version`, `Deprecation`, `X-Cache` are exposed to browser clients.
 * `sentry-trace` and `baggage` are also allow-listed, so distributed traces propagate end-to-end when both server and WebUI have Sentry enabled.
 
 ## Examples
 
-### Go (Connect-Go, native gRPC)
+### Go (Connect-Go v2, native gRPC)
 
 ```go
 import (
     "context"
+    "io"
     "net/http"
 
-    "connectrpc.com/connect"
+    "connectrpc.com/connect/v2"
+    "connectrpc.com/connect/v2/connecthttp"
     pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
     lgcon "github.com/AS203038/looking-glass/protobuf/lookingglass/v0/lookingglassconnect"
 )
 
 func main() {
-    cli := lgcon.NewLookingGlassServiceClient(
-        http.DefaultClient,
-        "http://lg.example.net",
-    )
-    resp, err := cli.Ping(context.Background(), connect.NewRequest(&pb.PingRequest{
+    cli := lgcon.NewLookingGlassServiceClient(connect.NewClient(
+        connecthttp.NewTransport(http.DefaultClient, "https://lg.example.net"),
+    ))
+    st, err := cli.PingStream(context.Background(), &pb.PingStreamRequest{
         RouterId: 1,
         Target:   "1.1.1.1",
-    }))
+    })
     if err != nil {
         panic(err)
     }
-    println(string(resp.Msg.GetResult()))
+    defer st.Close()
+    for {
+        msg, err := st.Receive()
+        if err == io.EOF {
+            break
+        }
+        if err != nil {
+            panic(err)
+        }
+        if c := msg.GetChunk(); len(c) > 0 {
+            print(string(c))
+        }
+    }
 }
 ```
 
@@ -448,16 +503,19 @@ Decode `result` with `base64 -d` to get the original router output.
 
 ## Versioning policy
 
-* The service stays at `lookingglass.v0` until a breaking change is genuinely required.
+* The service stays at `lookingglass.v0` (`min: 1.0`, `max: 1.1`) using [`version-intercept`](https://github.com/f0o/version-intercept) microversion routing.
+* Clients may send `Api-Version: lookingglass <major.minor>` (e.g. `lookingglass 1.0` or `lookingglass 1.1`); responses return `Api-Version`, `Api-Min-Version: 1.0`, and `Api-Max-Version: 1.1`.
+* Clients that omit `Api-Version` default to the latest supported microversion (`1.1`) and continue to work without changes.
+* At `1.1`, the unary operational RPCs (`Ping`, `Traceroute`, `BGPSummary`, `BGPRoute`, `BGPCommunity`, `BGPLargeCommunity`, `BGPASPath`, `BGPPeerRoutes`) remain fully supported and return `Deprecation: true` (RFC 9745); pinning `Api-Version: lookingglass 1.0` suppresses deprecation headers and restricts the surface to `1.0` unary RPCs (`*Stream` returns `Unimplemented`).
+* `grpc.health.v1.Health` is mounted separately and is not subject to `Api-Version` negotiation.
 * New fields are added with new tag numbers; removals never happen on `v0`.
-* New methods can appear at any time and are advertised in the `.proto`. Clients should not crash on unknown methods (they simply won't be called).
-* Anything reading the response should treat `result` as opaque bytes — vendor output is *not* a stable contract.
+* Anything reading the response should treat `result` / `chunk` as opaque bytes — vendor output is *not* a stable contract.
 
 When the project moves to `v1`, the `v0` service will be retained for at least one release cycle and the migration documented.
 
 ## Where to read further
 
 * `protobuf/lookingglass/v0/lookingglass.proto` — the spec.
-* `pkg/http/grpc/service.go` — the handlers (~330 LoC, very readable).
+* `pkg/http/grpc/service.go` — the unary and server-streaming handlers.
 * `pkg/errs/*.go` — the error sentinels (one-line definitions).
 * [architecture.md](./architecture.md) — request lifecycle.

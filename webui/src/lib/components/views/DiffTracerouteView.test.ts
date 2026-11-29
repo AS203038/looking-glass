@@ -43,4 +43,37 @@ describe('DiffTracerouteView', () => {
 		);
 		expect(rtts).toEqual(['0 ms *', '0 ms 0 ms']);
 	});
+
+	it('marks a hop changed when MPLS labels differ and renders MPLS badges', () => {
+		const { container } = render(DiffTracerouteView, {
+			oldTp: traceroute([
+				{
+					ttl: 1,
+					probes: [
+						{
+							ip: '198.51.100.1',
+							rttMs: 5.1,
+							mplsLabels: [{ label: 1000, exp: 0, bottomOfStack: true, ttl: 1 }]
+						}
+					]
+				}
+			]),
+			newTp: traceroute([
+				{
+					ttl: 1,
+					probes: [
+						{
+							ip: '198.51.100.1',
+							rttMs: 5.1,
+							mplsLabels: [{ label: 2000, exp: 0, bottomOfStack: true, ttl: 1 }]
+						}
+					]
+				}
+			])
+		});
+		const row = container.querySelector('tbody tr')!;
+		expect(row.textContent).toContain('~');
+		expect(row.textContent).toContain('MPLS 1000');
+		expect(row.textContent).toContain('MPLS 2000');
+	});
 });

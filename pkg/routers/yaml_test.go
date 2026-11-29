@@ -156,9 +156,43 @@ func TestYamlRendering(t *testing.T) {
 			t.Errorf("Unexpected BGPPeerRoutes commands: %v", cmds)
 		}
 
-		_, _ = birdRouter.BGPPeerRoutes(cfg, "192.0.2.10", "peer_member", "rejected")
-		_, _ = birdRouter.BGPPeerRoutes(cfg, "192.0.2.10", "peer_member", "accepted")
-		_, _ = birdRouter.BGPPeerRoutes(cfg, "192.0.2.10", "peer_member", "advertised")
+		for _, mode := range []string{"received", "rejected", "accepted", "advertised"} {
+			cmds, err := birdRouter.BGPPeerRoutes(cfg, "192.0.2.10", "peer_member", mode)
+			if err != nil {
+				t.Fatalf("BGPPeerRoutes %s rendering failed: %v", mode, err)
+			}
+			if len(cmds) != 1 || !strings.Contains(cmds[0], " all") {
+				t.Errorf("expected BIRD BGPPeerRoutes(%s) to include 'all', got: %v", mode, cmds)
+			}
+		}
+
+		junosRouter := Get("juniper_junos")
+		if junosRouter == nil {
+			t.Fatal("juniper_junos template not found in registry")
+		}
+		for _, mode := range []string{"received", "rejected", "advertised"} {
+			cmds, err := junosRouter.BGPPeerRoutes(cfg, "192.0.2.10", "peer_member", mode)
+			if err != nil {
+				t.Fatalf("juniper_junos BGPPeerRoutes %s rendering failed: %v", mode, err)
+			}
+			if len(cmds) != 1 || !strings.HasSuffix(cmds[0], " detail") {
+				t.Errorf("expected JunOS BGPPeerRoutes(%s) to include 'detail', got: %v", mode, cmds)
+			}
+		}
+
+		aristaRouter := Get("arista_eos")
+		if aristaRouter == nil {
+			t.Fatal("arista_eos template not found in registry")
+		}
+		for _, peerIP := range []string{"192.0.2.10", "2001:db8::1"} {
+			cmds, err := aristaRouter.BGPPeerRoutes(cfg, peerIP, "", "rejected")
+			if err != nil {
+				t.Fatalf("arista_eos BGPPeerRoutes rejected (%s) failed: %v", peerIP, err)
+			}
+			if len(cmds) != 1 || !strings.Contains(cmds[0], "received-routes filtered detail") {
+				t.Errorf("expected Arista EOS BGPPeerRoutes(rejected, %s) to include 'received-routes filtered detail', got: %v", peerIP, cmds)
+			}
+		}
 	})
 
 	t.Run("Custom Yaml and fallbacks", func(t *testing.T) {
