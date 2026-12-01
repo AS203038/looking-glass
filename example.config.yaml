@@ -3,6 +3,7 @@ devices:                                                                  # List
       type: "Example Device Type"                                         #   device model to use (frrouting, cisco, juniper, ...)
       location: "Stockholm, Sweden"                                       #   freetext location for grouping/display in UI
       hostname: "rt.example.com:22"                                       #   hostname or IP as well as SSH Port
+      bmp_address: "192.168.1.1"                                          #   optional BMP source IP/CIDR/hostname (if different from hostname)
       username: "rouser"                                                  #   username
       password: "password123"                                             #   password (optional) or
       ssh_key: "/path/to/ssh_key"                                         #   SSH private key path (optional)
@@ -71,6 +72,17 @@ redis:                                                                    #   Re
     enabled: true                                                         #     Enable or disable cache
     ttl: 5m                                                               #     Cache TTL in seconds
     uri: "redis://redis-svc:6379/0?protocol=3"                            #     Redis host URI
+
+bmp:                                                                      # Optional BMP Collector Settings (requires redis.enabled: true)
+    enabled: false                                                        #   Enable or disable BMP TCP listener
+    listen: ":11019"                                                      #   BMP TCP listen address
+    max_connections: 256                                                  #   Max concurrent BMP TCP connections
+    read_timeout: "0s"                                                    #   Optional idle read timeout (0 relies on TCP keepalive)
+    stale_ttl: "90s"                                                      #   Session heartbeat & disconnect grace TTL
+    flush_interval: "100ms"                                               #   Write-coalescing flush interval
+    flush_batch_size: 256                                                 #   Max route updates buffered per flush
+    allowed_cidrs: []                                                     #   Optional IP/CIDR allowlist for incoming BMP feeds
+    strict_router_match: false                                            #   Reject unmatched BMP feeds when true
 
 web:                                                                      # WebUI Settings, Most if not all of these are entirely optional
     enabled: true                                                         #   Enable or disable web interface

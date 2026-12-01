@@ -134,17 +134,48 @@ func joinSSH(parts []string) []byte {
 
 // bmpRoutesToProto converts BMP route records into preallocated protobuf BGPPath messages.
 func bmpRoutesToProto(routes []bmp.RouteInfo) []*pb.BGPPath {
+	now := time.Now().Unix()
 	pbPaths := make([]*pb.BGPPath, 0, len(routes))
 	for _, r := range routes {
+		var age uint64
+		if r.Timestamp > 0 && now > r.Timestamp {
+			age = uint64(now - r.Timestamp)
+		}
 		pbPaths = append(pbPaths, &pb.BGPPath{
 			Prefix:           r.Prefix,
 			AsPath:           r.ASPath,
 			Nexthop:          r.NextHop,
+			Origin:           r.Origin,
+			Med:              r.MED,
+			LocalPref:        r.LocalPref,
 			Communities:      r.Communities,
 			LargeCommunities: r.LargeCommunities,
+			Best:             r.Bestpath,
+			PeerAsn:          r.PeerASN,
+			PeerIp:           r.PeerIP,
+			AgeSeconds:       age,
 		})
 	}
 	return pbPaths
+}
+
+func bmpPeersToProto(peers []bmp.PeerInfo) []*pb.BGPPeer {
+	pbPeers := make([]*pb.BGPPeer, 0, len(peers))
+	for _, p := range peers {
+		pbPeers = append(pbPeers, &pb.BGPPeer{
+			PeerIp:           p.IP,
+			PeerAsn:          p.ASN,
+			Description:      p.Description,
+			State:            p.State,
+			StateDetail:      p.StateDetail,
+			UptimeSeconds:    p.UptimeSeconds,
+			PrefixesReceived: p.PrefixesReceived,
+			PrefixesAccepted: p.PrefixesAccepted,
+			PrefixesSent:     p.PrefixesSent,
+			AddressFamily:    p.AddressFamily,
+		})
+	}
+	return pbPeers
 }
 
 // nowPB returns the current server time as a *timestamppb.Timestamp.
@@ -378,22 +409,20 @@ func (s *LookingGlassService) BGPSummary(ctx context.Context, req *pb.BGPSummary
 			logRPCError(tag, "bgp_summary_bmp_get", err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
-		pbPeers := make([]*pb.BGPPeer, 0, len(peers))
-		for _, p := range peers {
-			pbPeers = append(pbPeers, &pb.BGPPeer{
-				PeerIp:           p.IP,
-				PeerAsn:          p.ASN,
-				State:            p.State,
-				UptimeSeconds:    p.UptimeSeconds,
-				PrefixesReceived: p.PrefixesReceived,
-				PrefixesAccepted: p.PrefixesAccepted,
-			})
+		var localASN uint32
+		var routerID string
+		if sess, serr := bmp.GetBMPRouterSession(ctx, rpcCacheClient, ri.Config.Name); serr == nil && sess != nil {
+			localASN = sess.LocalASN
+			routerID = sess.RouterID
 		}
+		pbPeers := bmpPeersToProto(peers)
 		resp := &pb.BGPSummaryResponse{
 			Result:    []byte("Served from stateless BMP Redis store\n"),
 			Timestamp: nowPB(),
 			Parsed: &pb.BGPSummaryParsed{
-				Peers: pbPeers,
+				LocalAsn: localASN,
+				RouterId: routerID,
+				Peers:    pbPeers,
 			},
 			ParserKind:  pb.ParserKind_PARSER_KIND_BUILTIN,
 			ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
@@ -566,18 +595,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 
 	// Try BMP first. BMP keys a peer by its address only, so it cannot select the interface of a scoped peer.
 	if !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
-		resolvedIP := peerIP
-		if resolvedIP == "" && peerName != "" {
-			peers, err := bmp.GetBMPPeers(ctx, rpcCacheClient, ri.Config.Name)
-			if err == nil {
-				for _, p := range peers {
-					if p.IP == peerName || p.BGPID == peerName {
-						resolvedIP = p.IP
-						break
-					}
-				}
-			}
-		}
+		resolvedIP := bmp.ResolveBMPPeerKey(ctx, rpcCacheClient, ri.Config.Name, peerIP, peerName)
 
 		if resolvedIP == "" {
 			logRPCError(tag, "peer_routes_bmp_no_ip", errors.New("unresolved peer IP under BMP mode"))
@@ -1428,21 +1446,17 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 			allPeers      []*pb.BGPPeer
 			cacheOverflow bool
 		)
+		var localASN uint32
+		var routerID string
+		if sess, serr := bmp.GetBMPRouterSession(ctx, rpcCacheClient, ri.Config.Name); serr == nil && sess != nil {
+			localASN = sess.LocalASN
+			routerID = sess.RouterID
+		}
 		if err := bmp.StreamBMPPeers(ctx, rpcCacheClient, ri.Config.Name, func(batch []bmp.PeerInfo) error {
 			if mode == pb.StreamMode_STREAM_MODE_RAW_ONLY {
 				return nil
 			}
-			pbPeers := make([]*pb.BGPPeer, 0, len(batch))
-			for _, p := range batch {
-				pbPeers = append(pbPeers, &pb.BGPPeer{
-					PeerIp:           p.IP,
-					PeerAsn:          p.ASN,
-					State:            p.State,
-					UptimeSeconds:    p.UptimeSeconds,
-					PrefixesReceived: p.PrefixesReceived,
-					PrefixesAccepted: p.PrefixesAccepted,
-				})
-			}
+			pbPeers := bmpPeersToProto(batch)
 			if rpcCacheClient != nil && !cacheOverflow {
 				allPeers = append(allPeers, pbPeers...)
 				if rpcCacheMaxBytes > 0 && len(allPeers)*256 > rpcCacheMaxBytes {
@@ -1465,11 +1479,15 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 		if mode == pb.StreamMode_STREAM_MODE_RAW_ONLY {
 			kind = pb.ParserKind_PARSER_KIND_UNSPECIFIED
 			parseStats = pb.ParseStatus_PARSE_STATUS_DISABLED
+			localASN = 0
+			routerID = ""
 		}
 		if err := stream.Send(&pb.BGPSummaryStreamResponse{
 			Event: &pb.BGPSummaryStreamResponse_Complete{
 				Complete: &pb.BGPSummaryStreamComplete{
 					Timestamp:   ts,
+					LocalAsn:    localASN,
+					RouterId:    routerID,
 					ParserKind:  kind,
 					ParseStatus: parseStats,
 				},
@@ -1479,9 +1497,13 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 		}
 		if !cacheOverflow && mode != pb.StreamMode_STREAM_MODE_RAW_ONLY {
 			rpcCacheSet(ctx, key, &pb.BGPSummaryResponse{
-				Result:      []byte(bmpStoreBanner),
-				Timestamp:   ts,
-				Parsed:      &pb.BGPSummaryParsed{Peers: allPeers},
+				Result:    []byte(bmpStoreBanner),
+				Timestamp: ts,
+				Parsed: &pb.BGPSummaryParsed{
+					LocalAsn: localASN,
+					RouterId: routerID,
+					Peers:    allPeers,
+				},
 				ParserKind:  pb.ParserKind_PARSER_KIND_BUILTIN,
 				ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 			})
@@ -2042,18 +2064,7 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 	}
 
 	if !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
-		resolvedIP := peerIP
-		if resolvedIP == "" && peerName != "" {
-			peers, err := bmp.GetBMPPeers(ctx, rpcCacheClient, ri.Config.Name)
-			if err == nil {
-				for _, p := range peers {
-					if p.IP == peerName || p.BGPID == peerName {
-						resolvedIP = p.IP
-						break
-					}
-				}
-			}
-		}
+		resolvedIP := bmp.ResolveBMPPeerKey(ctx, rpcCacheClient, ri.Config.Name, peerIP, peerName)
 		if resolvedIP == "" {
 			logRPCError(tag, "peer_routes_bmp_no_ip", errors.New("unresolved peer IP under BMP mode"))
 			return connect.NewError(connect.CodeInvalidArgument, "peer IP must be provided or resolvable under BMP mode")

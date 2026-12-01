@@ -206,13 +206,13 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 			grpc.SetRPCCache(redisClient, ttl)
 
 			if cfg.Bmp.Enabled {
-				listen := cfg.Bmp.Listen
-				if listen == "" {
-					listen = ":11019"
+				if _, berr := bmp.StartBMPListenerWithConfig(ctx, cfg.Bmp, redisClient, rts); berr != nil {
+					log.Error("failed to start BMP listener", slog.Any("err", berr))
 				}
-				_ = bmp.StartBMPListener(ctx, listen, redisClient, rts)
 			}
 		}
+	} else if cfg.Bmp.Enabled {
+		log.Error("BMP collector enabled but Redis is disabled; BMP requires Redis")
 	}
 
 	commResolver := communities.NewResolver(communities.Options{

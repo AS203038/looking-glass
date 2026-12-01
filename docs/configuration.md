@@ -53,6 +53,7 @@ devices:
 | `type`      | string | —           | Must equal the `name:` field of a loaded router template. Unknown types log an error and the device is skipped (server still starts).          |
 | `location`  | string | `""`        | Free-form site label. Routers sharing a `location` are grouped in the WebUI picker; missing/empty becomes "Other".                             |
 | `hostname`  | string | —           | SSH endpoint in `host:port` form. The port is required: use `:22` for SSH exec, or the NETCONF port (usually `:830`) for a template with `transport: netconf`. Devices without this are dropped at validation. |
+| `bmp_address` | string | `""`      | Optional IP address, CIDR prefix, or hostname identifying the source address used by this device's BMP feed.                                    |
 | `username`  | string | —           | SSH login. For a template with `transport: netconf`, the user needs NETCONF access on the device.                                             |
 | `password`  | string | `""`        | Always added as an SSH auth method. Ignored at handshake time when the router prefers public-key auth.                                         |
 | `ssh_key`   | string | `""`        | Filesystem path to a PEM-encoded private key. Read at every connection. When set, it's appended to the auth methods.                          |
@@ -192,7 +193,7 @@ There is no manual invalidation API. Wait for the TTL or flush the Redis databas
 
 ## `bmp` (optional BGP Monitoring Protocol collector)
 
-The server integrates a vendor-agnostic BGP Monitoring Protocol (BMP, RFC 7854) collector that ingests real-time routing tables (RIB-In) and peer notifications, caching them in Redis to serve queries in `< 1ms` with zero router CPU overhead.
+The server integrates a vendor-agnostic BGP Monitoring Protocol (BMP, RFC 7854 / RFC 8671 / RFC 9069) collector that ingests real-time routing tables (Adj-RIB-In, Adj-RIB-Out, and Loc-RIB) and peer notifications, caching them in Redis to serve queries in `< 1ms` with zero router CPU overhead.
 
 For full architectural details, benefits, drawbacks, and mutual exclusivity considerations with SSH execution, please see the dedicated [BMP Support Guide](./bmp.md).
 
@@ -200,12 +201,26 @@ For full architectural details, benefits, drawbacks, and mutual exclusivity cons
 bmp:
   enabled: true
   listen: ":11019"             # standard or custom TCP listen port
+  max_connections: 256         # max concurrent BMP feeds
+  read_timeout: "0s"           # optional idle read deadline (0 = TCP keepalives)
+  stale_ttl: "90s"             # session heartbeat & disconnect grace TTL
+  flush_interval: "100ms"      # write-coalescing flush interval
+  flush_batch_size: 256        # max updates buffered per flush
+  allowed_cidrs: []            # optional IP/CIDR allowlist
+  strict_router_match: false   # reject unmatched BMP feeds when true
 ```
 
-| Key       | Type   | Default | Notes                                                                                                                                          |
-| --------- | ------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled` | bool   | `false` | When true, starts the background TCP listener and enables real-time RIB caching. Requires `redis` response cache configuration.                 |
-| `listen`  | string | `":11019"`| Bind address. BMP-capable routers/route-servers must be configured to dial this endpoint as a BMP Collector.                                   |
+| Key                   | Type     | Default   | Notes                                                                                                                                      |
+| --------------------- | -------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`             | bool     | `false`   | When true, starts the background TCP listener and enables real-time RIB caching. Requires `redis.enabled: true`.                           |
+| `listen`              | string   | `":11019"`| Bind address. BMP-capable routers/route-servers must be configured to dial this endpoint as a BMP Collector.                               |
+| `max_connections`     | int      | `256`     | Maximum concurrent BMP TCP connections (`<= 0` uses default `256`; negative values fail startup validation).                               |
+| `read_timeout`        | duration | `0s`      | Optional idle read timeout per BMP frame (`0` relies on 30s OS TCP keepalives; negative values fail startup validation).                   |
+| `stale_ttl`           | duration | `90s`     | Session heartbeat TTL and disconnect grace window before stale peer/RIB state expires (`<= 0` uses `90s`; negative fails validation).      |
+| `flush_interval`      | duration | `100ms`   | Coalescing interval for batching `RouteMonitoring` writes into Redis (`<= 0` uses `100ms`; negative fails validation).                     |
+| `flush_batch_size`    | int      | `256`     | Maximum route mutations buffered before flushing to Redis (`<= 0` uses `256`; negative fails validation).                                  |
+| `allowed_cidrs`       | []string | `[]`      | Optional IP/CIDR allowlist for incoming BMP TCP connections; invalid entries fail startup validation.                                      |
+| `strict_router_match` | bool     | `false`   | When true, closes BMP connections that do not match a configured device by IP/CIDR or `Initiation` `sysName`.                              |
 
 ## `logging` (optional)
 

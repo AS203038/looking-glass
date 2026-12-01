@@ -78,6 +78,7 @@ make docker-run DOCKER_ARGS="-v /path/to/ssh-key:/ssh-key:ro"  # pass extra dock
 # Or run by hand:
 docker run --rm -it \
   -p 8080:8080 \
+  -p 11019:11019 \
   -v "$PWD/config.yaml:/config.yaml:ro" \
   ghcr.io/as203038/looking-glass:latest
 ```
