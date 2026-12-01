@@ -297,6 +297,7 @@ docker-run: ## Run the Docker image (requires CONFIG_FILE, default ./config.yaml
 		--cap-drop=ALL \
 		--security-opt=no-new-privileges:true \
 		-p "$(PORT):8080" \
+		-p 11019:11019 \
 		-v "$(CONFIG_FILE):/config.yaml:ro" \
 		$(DOCKER_ARGS) $(ARGS) \
 		"$(IMAGE_NAME):$(IMAGE_TAG)"

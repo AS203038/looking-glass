@@ -2,6 +2,7 @@ package utils
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -128,6 +129,20 @@ type BMPConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// Listen is the bind address in "host:port" form (e.g. ":11019").
 	Listen string `yaml:"listen"`
+	// MaxConnections caps concurrent BMP TCP feeds (<= 0 defaults to 256).
+	MaxConnections int `yaml:"max_connections"`
+	// ReadTimeout bounds idle reads on an open BMP feed (0 relies on TCP keepalives).
+	ReadTimeout time.Duration `yaml:"read_timeout"`
+	// StaleTTL sets the session heartbeat expiry and disconnect grace period (<= 0 defaults to 90s).
+	StaleTTL time.Duration `yaml:"stale_ttl"`
+	// FlushInterval sets the write-coalescing flush interval (<= 0 defaults to 100ms).
+	FlushInterval time.Duration `yaml:"flush_interval"`
+	// FlushBatchSize caps updates buffered per flush (<= 0 defaults to 256).
+	FlushBatchSize int `yaml:"flush_batch_size"`
+	// AllowedCIDRs restricts incoming BMP connections to matching IP addresses or CIDR prefixes.
+	AllowedCIDRs []string `yaml:"allowed_cidrs"`
+	// StrictRouterMatch closes connections that do not match any configured device.
+	StrictRouterMatch bool `yaml:"strict_router_match"`
 }
 
 // RouterConfig describes a single managed device.
@@ -136,6 +151,8 @@ type RouterConfig struct {
 	Name string `yaml:"name"`
 	// Hostname is the SSH target ("host:port"). The port is required.
 	Hostname string `yaml:"hostname"`
+	// BMPAddress optionally specifies the IP, CIDR, or hostname from which this device sends BMP telemetry.
+	BMPAddress string `yaml:"bmp_address"`
 	// Username is the SSH login.
 	Username string `yaml:"username"`
 	// Password is the SSH password. Ignored when SSHKey is set.
@@ -348,6 +365,28 @@ func ValidateConfig(c *Config) error {
 	case "", "none", "peeringdb", "rdap":
 	default:
 		return fmt.Errorf("communities.well_known_http.resolver must be one of none, peeringdb, or rdap")
+	}
+	if c.Bmp.MaxConnections < 0 {
+		return fmt.Errorf("bmp.max_connections must not be negative")
+	}
+	if c.Bmp.ReadTimeout < 0 {
+		return fmt.Errorf("bmp.read_timeout must not be negative")
+	}
+	if c.Bmp.StaleTTL < 0 {
+		return fmt.Errorf("bmp.stale_ttl must not be negative")
+	}
+	if c.Bmp.FlushInterval < 0 {
+		return fmt.Errorf("bmp.flush_interval must not be negative")
+	}
+	if c.Bmp.FlushBatchSize < 0 {
+		return fmt.Errorf("bmp.flush_batch_size must not be negative")
+	}
+	for _, entry := range c.Bmp.AllowedCIDRs {
+		if _, err := netip.ParsePrefix(entry); err != nil {
+			if _, aerr := netip.ParseAddr(entry); aerr != nil {
+				return fmt.Errorf("bmp.allowed_cidrs entry %q: invalid IP or CIDR", entry)
+			}
+		}
 	}
 	var valid []RouterConfig
 	for _, v := range c.Devices {

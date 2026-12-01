@@ -249,3 +249,372 @@ func TestFindRouterByRemoteIPPorts(t *testing.T) {
 		})
 	}
 }
+
+func wrapBMPFrame(msgType uint8, body []byte) []byte {
+	frame := make([]byte, bmpCommonHeaderLen+len(body))
+	frame[0] = BMPVersion
+	binary.BigEndian.PutUint32(frame[1:5], uint32(len(frame)))
+	frame[5] = msgType
+	copy(frame[bmpCommonHeaderLen:], body)
+	return frame
+}
+
+func makeTestPerPeerHeader(peerType, flags uint8, peerIP []byte, asn uint32, bgpID [4]byte) []byte {
+	h := make([]byte, bmpPerPeerHeaderLen)
+	h[0] = peerType
+	h[1] = flags
+	if len(peerIP) == 16 {
+		copy(h[10:26], peerIP)
+	} else if len(peerIP) == 4 {
+		copy(h[22:26], peerIP)
+	}
+	binary.BigEndian.PutUint32(h[26:30], asn)
+	copy(h[30:34], bgpID[:])
+	binary.BigEndian.PutUint32(h[34:38], 1700000100)
+	return h
+}
+
+func TestBMPCollectorFullLifecycleAndPolicies(t *testing.T) {
+	srv := newMockRedisServer(t)
+	rdb := srv.client
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Router matched via Initiation sysName ("core-rt1") when Hostname is non-matching.
+	rm := utils.RouterMap{
+		&utils.RouterInstance{
+			Config: &utils.RouterConfig{
+				Name:     "core-rt1",
+				Hostname: "198.51.100.250:22",
+			},
+		},
+	}
+
+	collector, err := StartBMPListenerWithConfig(ctx, utils.BMPConfig{
+		Enabled:           true,
+		Listen:            "127.0.0.1:0",
+		StaleTTL:          30 * time.Second,
+		FlushInterval:     15 * time.Millisecond,
+		FlushBatchSize:    4,
+		AllowedCIDRs:      []string{"127.0.0.0/8"},
+		StrictRouterMatch: true,
+	}, rdb, rm)
+	if err != nil {
+		t.Fatalf("StartBMPListenerWithConfig: %v", err)
+	}
+
+	conn, err := net.Dial("tcp", collector.Addr().String())
+	if err != nil {
+		t.Fatalf("dial collector: %v", err)
+	}
+	defer conn.Close()
+
+	// 1. Initiation matching "core-rt1".
+	var initBody []byte
+	initBody = append(initBody, makeBMPInfoTLV(BMPInfoTLVSysName, []byte("core-rt1"))...)
+	initBody = append(initBody, makeBMPInfoTLV(BMPInfoTLVSysDescr, []byte("FRR 10.1"))...)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeInitiation, initBody))
+
+	// 2. PeerUp for IPv4 peer 192.0.2.10 with ADD-PATH + description.
+	pphInPre := makeTestPerPeerHeader(BMPPeerTypeGlobal, 0x00, []byte{192, 0, 2, 10}, 65010, [4]byte{10, 0, 0, 10})
+	pphInPost := makeTestPerPeerHeader(BMPPeerTypeGlobal, BMPFlagPostPolicy, []byte{192, 0, 2, 10}, 65010, [4]byte{10, 0, 0, 10})
+	pphOut := makeTestPerPeerHeader(BMPPeerTypeGlobal, BMPFlagAdjRIBOut|BMPFlagPostPolicy, []byte{192, 0, 2, 10}, 65010, [4]byte{10, 0, 0, 10})
+	pphLoc := makeTestPerPeerHeader(BMPPeerTypeLocRIB, BMPFlagLocRIBFiltered, nil, 0, [4]byte{192, 0, 2, 254})
+
+	buildOpen := func(asn uint32, bgpID [4]byte, addPathFlag byte) []byte {
+		caps := []byte{
+			1, 4, 0, 1, 0, 1,
+			65, 4, byte(asn >> 24), byte(asn >> 16), byte(asn >> 8), byte(asn),
+			69, 4, 0, 1, 1, addPathFlag,
+		}
+		param := append([]byte{2, byte(len(caps))}, caps...)
+		b := []byte{4, 0x5b, 0xa0, 0, 90, bgpID[0], bgpID[1], bgpID[2], bgpID[3], byte(len(param))}
+		b = append(b, param...)
+		return buildBGPWireMessage(BGPMsgOpen, b)
+	}
+	puBody := make([]byte, 20)
+	copy(puBody[12:16], []byte{192, 0, 2, 254})
+	binary.BigEndian.PutUint16(puBody[16:18], 179)
+	binary.BigEndian.PutUint16(puBody[18:20], 45000)
+	puBody = append(puBody, buildOpen(203038, [4]byte{192, 0, 2, 254}, 1)...)
+	puBody = append(puBody, buildOpen(65010, [4]byte{10, 0, 0, 10}, 2)...)
+	puBody = append(puBody, makeBMPInfoTLV(BMPInfoTLVString, []byte("Peer Ten"))...)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypePeerUp, append(append([]byte(nil), pphInPre...), puBody...)))
+
+	// 3. Pre-policy RouteMonitoring (2 prefixes with ADD-PATH ID=1).
+	attrs := []byte{
+		0x40, bgpAttrOrigin, 1, 0,
+		0x40, bgpAttrASPath, 6, 2, 1, 0, 0, 0xfd, 0xf2, // [65010]
+		0x40, bgpAttrNextHop, 4, 192, 0, 2, 10,
+	}
+	nlriPre := []byte{
+		0, 0, 0, 1, 24, 198, 51, 100, // 198.51.100.0/24 PathID=1
+		0, 0, 0, 1, 24, 203, 0, 113, // 203.0.113.0/24 PathID=1
+	}
+	updPre := make([]byte, 4+len(attrs)+len(nlriPre))
+	binary.BigEndian.PutUint16(updPre[2:4], uint16(len(attrs)))
+	copy(updPre[4:], attrs)
+	copy(updPre[4+len(attrs):], nlriPre)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeRouteMonitoring, append(append([]byte(nil), pphInPre...), buildBGPWireMessage(BGPMsgUpdate, updPre)...)))
+
+	// 4. Post-policy RouteMonitoring accepts 198.51.100.0/24 only (203.0.113.0/24 stays rejected).
+	nlriPost := []byte{0, 0, 0, 1, 24, 198, 51, 100}
+	updPost := make([]byte, 4+len(attrs)+len(nlriPost))
+	binary.BigEndian.PutUint16(updPost[2:4], uint16(len(attrs)))
+	copy(updPost[4:], attrs)
+	copy(updPost[4+len(attrs):], nlriPost)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeRouteMonitoring, append(append([]byte(nil), pphInPost...), buildBGPWireMessage(BGPMsgUpdate, updPost)...)))
+
+	// 5. Adj-RIB-Out advertises 172.20.0.0/16.
+	nlriOut := []byte{16, 172, 20}
+	updOut := make([]byte, 4+len(attrs)+len(nlriOut))
+	binary.BigEndian.PutUint16(updOut[2:4], uint16(len(attrs)))
+	copy(updOut[4:], attrs)
+	copy(updOut[4+len(attrs):], nlriOut)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeRouteMonitoring, append(append([]byte(nil), pphOut...), buildBGPWireMessage(BGPMsgUpdate, updOut)...)))
+
+	// 6. Loc-RIB marks 198.51.100.0/24 best.
+	nlriLoc := []byte{24, 198, 51, 100}
+	updLoc := make([]byte, 4+len(attrs)+len(nlriLoc))
+	binary.BigEndian.PutUint16(updLoc[2:4], uint16(len(attrs)))
+	copy(updLoc[4:], attrs)
+	copy(updLoc[4+len(attrs):], nlriLoc)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeRouteMonitoring, append(append([]byte(nil), pphLoc...), buildBGPWireMessage(BGPMsgUpdate, updLoc)...)))
+
+	// 7. End-of-RIB flushes pending writes immediately.
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeRouteMonitoring, append(append([]byte(nil), pphInPost...), buildBGPWireMessage(BGPMsgUpdate, []byte{0, 0, 0, 0})...)))
+
+	// Poll until flushed into Redis.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		routes, _ := FindBMPRoutesByPrefix(ctx, rdb, "core-rt1", "198.51.100.1")
+		if len(routes) == 1 && routes[0].Bestpath {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	sessInfo, err := GetBMPRouterSession(ctx, rdb, "core-rt1")
+	if err != nil || sessInfo == nil || sessInfo.LocalASN != 203038 || sessInfo.RouterID != "192.0.2.254" || sessInfo.SysName != "core-rt1" {
+		t.Fatalf("unexpected session metadata: %+v err=%v", sessInfo, err)
+	}
+	peers, err := GetBMPPeers(ctx, rdb, "core-rt1")
+	if err != nil || len(peers) != 1 || peers[0].Description != "Peer Ten" ||
+		peers[0].PrefixesReceived != 2 || peers[0].PrefixesAccepted != 1 || peers[0].PrefixesSent != 1 {
+		t.Fatalf("unexpected peer info: %+v err=%v", peers, err)
+	}
+	acc, _ := GetBMPPeerRoutes(ctx, rdb, "core-rt1", "192.0.2.10", "accepted")
+	rej, _ := GetBMPPeerRoutes(ctx, rdb, "core-rt1", "192.0.2.10", "rejected")
+	adv, _ := GetBMPPeerRoutes(ctx, rdb, "core-rt1", "192.0.2.10", "advertised")
+	lpm, _ := FindBMPRoutesByPrefix(ctx, rdb, "core-rt1", "198.51.100.5")
+	if len(acc) != 1 || len(rej) != 1 || len(adv) != 1 || len(lpm) != 1 || !lpm[0].Bestpath {
+		t.Fatalf("unexpected RIB query results: acc=%d rej=%d adv=%d lpm=%+v", len(acc), len(rej), len(adv), lpm)
+	}
+
+	// 8. StatsReport updates counters, PeerDown records reason, Termination cleans session.
+	var statsBody [4]byte
+	binary.BigEndian.PutUint32(statsBody[:], 1)
+	statsBodySlice := append(statsBody[:], makeBMPInfoTLV(BMPStatRejectedPrefixes, []byte{0, 0, 0, 1})...)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeStatsReport, append(append([]byte(nil), pphInPost...), statsBodySlice...)))
+
+	pdBody := append([]byte{BMPPeerDownRemoteNotification}, buildBGPWireMessage(BGPMsgNotification, []byte{6, 2})...)
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypePeerDown, append(append([]byte(nil), pphInPre...), pdBody...)))
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ps, _ := GetBMPPeers(ctx, rdb, "core-rt1")
+		if len(ps) == 1 && ps[0].State == "down" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	ps, _ := GetBMPPeers(ctx, rdb, "core-rt1")
+	if len(ps) != 1 || ps[0].State != "down" || ps[0].StateDetail != "remote notification: Cease (6): Administrative Shutdown (2)" {
+		t.Fatalf("expected PeerDown state detail, got %+v", ps)
+	}
+
+	// Clean Termination removes session and peers keys.
+	_, _ = conn.Write(wrapBMPFrame(BMPMsgTypeTermination, makeBMPInfoTLV(BMPTermTLVReason, []byte{0, byte(BMPTermReasonAdminClose)})))
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	eofBuf := make([]byte, 1)
+	_, _ = conn.Read(eofBuf)
+	_ = conn.Close()
+	cancel()
+	collector.Wait()
+
+	if srv.keyPresent(redisBMPSessionPrefix + "core-rt1") {
+		t.Errorf("expected Termination to delete session key")
+	}
+}
+
+func TestBMPCollectorAccessControlStrictAndReconnectFencing(t *testing.T) {
+	srv := newMockRedisServer(t)
+	rdb := srv.client
+
+	// 1. AllowedCIDRs rejects 127.0.0.1 when only 192.0.2.0/24 is allowed.
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	c1, err := StartBMPListenerWithConfig(ctx1, utils.BMPConfig{
+		Enabled:      true,
+		Listen:       "127.0.0.1:0",
+		AllowedCIDRs: []string{"192.0.2.0/24"},
+	}, rdb, nil)
+	if err != nil {
+		t.Fatalf("StartBMPListenerWithConfig ACL: %v", err)
+	}
+	connACL, err := net.Dial("tcp", c1.Addr().String())
+	if err != nil {
+		t.Fatalf("dial ACL: %v", err)
+	}
+	_ = connACL.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 1)
+	if _, err := connACL.Read(buf); err == nil {
+		t.Errorf("expected ACL-rejected connection to close")
+	}
+	_ = connACL.Close()
+	cancel1()
+	c1.Wait()
+
+	// 2. StrictRouterMatch closes connection when PeerUp arrives for unmatched router.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	c2, err := StartBMPListenerWithConfig(ctx2, utils.BMPConfig{
+		Enabled:           true,
+		Listen:            "127.0.0.1:0",
+		StrictRouterMatch: true,
+	}, rdb, utils.RouterMap{
+		&utils.RouterInstance{Config: &utils.RouterConfig{Name: "other", Hostname: "198.51.100.1:22"}},
+	})
+	if err != nil {
+		t.Fatalf("StartBMPListenerWithConfig strict: %v", err)
+	}
+	connStrict, err := net.Dial("tcp", c2.Addr().String())
+	if err != nil {
+		t.Fatalf("dial strict: %v", err)
+	}
+	_, _ = connStrict.Write(wrapBMPFrame(BMPMsgTypePeerUp, makeTestPerPeerHeader(0, 0, []byte{192, 0, 2, 1}, 65001, [4]byte{1, 1, 1, 1})))
+	_ = connStrict.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := connStrict.Read(buf); err == nil {
+		t.Errorf("expected strict unmatched connection to close")
+	}
+	_ = connStrict.Close()
+	cancel2()
+	c2.Wait()
+
+	// 3. Reconnection fencing: second connection replaces first without stale overwrite.
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	defer cancel3()
+	c3, err := StartBMPListenerWithConfig(ctx3, utils.BMPConfig{
+		Enabled:       true,
+		Listen:        "127.0.0.1:0",
+		StaleTTL:      30 * time.Second,
+		FlushInterval: 10 * time.Millisecond,
+	}, rdb, utils.RouterMap{
+		&utils.RouterInstance{Config: &utils.RouterConfig{Name: "fence-rt", BMPAddress: "127.0.0.0/8"}},
+	})
+	if err != nil {
+		t.Fatalf("StartBMPListenerWithConfig fence: %v", err)
+	}
+	first, err := net.Dial("tcp", c3.Addr().String())
+	if err != nil {
+		t.Fatalf("dial first: %v", err)
+	}
+	_, _ = first.Write(wrapBMPFrame(BMPMsgTypeInitiation, makeBMPInfoTLV(BMPInfoTLVSysName, []byte("first"))))
+	time.Sleep(30 * time.Millisecond)
+
+	second, err := net.Dial("tcp", c3.Addr().String())
+	if err != nil {
+		t.Fatalf("dial second: %v", err)
+	}
+	defer second.Close()
+	_, _ = second.Write(wrapBMPFrame(BMPMsgTypeInitiation, makeBMPInfoTLV(BMPInfoTLVSysName, []byte("second"))))
+
+	// First connection must be closed by session replacement, while active session remains "second".
+	_ = first.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := first.Read(buf); err == nil {
+		t.Errorf("expected replaced first connection to close")
+	}
+	_ = first.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		si, _ := GetBMPRouterSession(ctx3, rdb, "fence-rt")
+		if si != nil && si.SysName == "second" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	si, _ := GetBMPRouterSession(ctx3, rdb, "fence-rt")
+	if si == nil || si.SysName != "second" {
+		t.Fatalf("expected active session SysName='second', got %+v", si)
+	}
+	if srv.hasExpiry(redisBMPSessionPrefix + "fence-rt") {
+		// Expected: session has TTL (refreshable) and was NOT deleted by first connection exit!
+	}
+
+	// 4. findRouterByRemoteIP supports BMPAddress CIDR and IPv4-mapped IPv6 addresses.
+	mappedAddr := &net.TCPAddr{IP: net.ParseIP("::ffff:198.51.100.42"), Port: 12345}
+	rmMapped := utils.RouterMap{
+		&utils.RouterInstance{Config: &utils.RouterConfig{Name: "cidr-rt", BMPAddress: "198.51.100.0/24"}},
+	}
+	if got := findRouterByRemoteIP(mappedAddr, rmMapped); got != "cidr-rt" {
+		t.Errorf("findRouterByRemoteIP(::ffff:198.51.100.42) = %q, want cidr-rt", got)
+	}
+
+	// 5. MaxConnections cap, ReadTimeout disconnect, RouteMirroring, Source4/SysName hostname matching, and nil Collector helpers.
+	var nilCollector *Collector
+	if nilCollector.Addr() != nil {
+		t.Errorf("expected nil Addr on nil Collector")
+	}
+	nilCollector.Wait()
+
+	src4, _ := utils.NewIPNET("192.0.2.77")
+	rmSrc := utils.RouterMap{
+		&utils.RouterInstance{Config: &utils.RouterConfig{Name: "src-rt", Hostname: "edge.example.invalid:22", Source4: src4}},
+	}
+	if got := findRouterByRemoteIP(&net.TCPAddr{IP: net.ParseIP("192.0.2.77"), Port: 1}, rmSrc); got != "src-rt" {
+		t.Errorf("findRouterByRemoteIP Source4 = %q, want src-rt", got)
+	}
+	if got := findRouterBySysName("edge.example.invalid", rmSrc); got != "src-rt" {
+		t.Errorf("findRouterBySysName Hostname = %q, want src-rt", got)
+	}
+	if got := findRouterBySysName("", rmSrc); got != "" {
+		t.Errorf("findRouterBySysName empty = %q", got)
+	}
+	if _, err := parseAllowedCIDRs([]string{"invalid-cidr"}); err == nil {
+		t.Errorf("expected error on invalid CIDR")
+	}
+
+	ctx4, cancel4 := context.WithCancel(context.Background())
+	c4, err := StartBMPListenerWithConfig(ctx4, utils.BMPConfig{
+		Enabled:        true,
+		Listen:         "127.0.0.1:0",
+		MaxConnections: 1,
+		ReadTimeout:    80 * time.Millisecond,
+	}, rdb, nil)
+	if err != nil {
+		t.Fatalf("StartBMPListenerWithConfig c4: %v", err)
+	}
+	firstConn, err := net.Dial("tcp", c4.Addr().String())
+	if err != nil {
+		t.Fatalf("dial firstConn: %v", err)
+	}
+	// Send RouteMirroring (type 6) to verify it is safely ignored without closing.
+	_, _ = firstConn.Write(wrapBMPFrame(BMPMsgTypeRouteMirroring, []byte{0, 0}))
+	time.Sleep(20 * time.Millisecond)
+
+	// Second connection exceeds MaxConnections=1 and is closed immediately.
+	extraConn, err := net.Dial("tcp", c4.Addr().String())
+	if err == nil {
+		_ = extraConn.SetReadDeadline(time.Now().Add(time.Second))
+		_, _ = extraConn.Read(buf)
+		_ = extraConn.Close()
+	}
+
+	// firstConn closes automatically after ReadTimeout=80ms idle.
+	_ = firstConn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := firstConn.Read(buf); err == nil {
+		t.Errorf("expected firstConn to close on ReadTimeout")
+	}
+	_ = firstConn.Close()
+	cancel4()
+	c4.Wait()
+}

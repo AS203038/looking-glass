@@ -187,22 +187,24 @@ func TestLookingGlassService(t *testing.T) {
 						} else {
 							c.Write([]byte(":0\r\n"))
 						}
+					} else if strings.Contains(lowerReq, "sscan") {
+						c.Write([]byte("*2\r\n$1\r\n0\r\n*1\r\n$19\r\n10.0.0.2:1.1.1.0/24\r\n"))
 					} else if strings.Contains(lowerReq, "smembers") || strings.Contains(lowerReq, "sinter") {
 						c.Write([]byte("*1\r\n$19\r\n10.0.0.2:1.1.1.0/24\r\n"))
 					} else if strings.Contains(lowerReq, "zcard") {
 						c.Write([]byte(":1\r\n"))
 					} else if strings.Contains(lowerReq, "zrange") {
-						routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","communities":["65000:100"],"large_communities":[],"timestamp":1700000000}`
+						routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","origin":"igp","med":10,"local_pref":200,"communities":["65000:100"],"large_communities":[],"peer_ip":"10.0.0.2","peer_asn":65001,"timestamp":1700000000,"bestpath":true}`
 						c.Write([]byte("*1\r\n$" + strconv.Itoa(len(routeJSON)) + "\r\n" + routeJSON + "\r\n"))
 					} else if strings.Contains(lowerReq, "hscan") {
-						routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","communities":["65000:100"],"large_communities":[],"timestamp":1700000000}`
+						routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","origin":"igp","med":10,"local_pref":200,"communities":["65000:100"],"large_communities":[],"peer_ip":"10.0.0.2","peer_asn":65001,"timestamp":1700000000,"bestpath":true}`
 						c.Write([]byte("*2\r\n$1\r\n0\r\n*2\r\n$10\r\n1.1.1.0/24\r\n$" + strconv.Itoa(len(routeJSON)) + "\r\n" + routeJSON + "\r\n"))
 					} else if strings.Contains(lowerReq, "hgetall") {
 						if strings.Contains(lowerReq, "lg:bmp:peers:") {
-							peerJSON := `{"peer_ip":"10.0.0.2","peer_asn":65001,"state":"established","uptime_seconds":123456,"bgp_id":"10.0.0.2","timestamp":1700000000,"prefixes_received":100,"prefixes_accepted":90}`
+							peerJSON := `{"peer_ip":"10.0.0.2","peer_asn":65001,"description":"transit-a","state":"established","state_detail":"up","address_family":"ipv4-unicast","uptime_seconds":123456,"bgp_id":"10.0.0.2","timestamp":1700000000,"prefixes_received":100,"prefixes_accepted":90,"prefixes_sent":50}`
 							c.Write([]byte("*2\r\n$8\r\n10.0.0.2\r\n$" + strconv.Itoa(len(peerJSON)) + "\r\n" + peerJSON + "\r\n"))
 						} else {
-							routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","communities":["65000:100"],"large_communities":[],"timestamp":1700000000}`
+							routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","origin":"igp","med":10,"local_pref":200,"communities":["65000:100"],"large_communities":[],"peer_ip":"10.0.0.2","peer_asn":65001,"timestamp":1700000000,"bestpath":true}`
 							c.Write([]byte("*2\r\n$10\r\n1.1.1.0/24\r\n$" + strconv.Itoa(len(routeJSON)) + "\r\n" + routeJSON + "\r\n"))
 						}
 					} else if strings.Contains(lowerReq, "hmget") {
@@ -219,7 +221,7 @@ func TestLookingGlassService(t *testing.T) {
 						}
 						var sb strings.Builder
 						sb.WriteString("*" + strconv.Itoa(count) + "\r\n")
-						routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","communities":["65000:100"],"large_communities":[],"timestamp":1700000000}`
+						routeJSON := `{"prefix":"1.1.1.0/24","as_path":[65001,65002,203038],"next_hop":"10.0.0.2","origin":"igp","med":10,"local_pref":200,"communities":["65000:100"],"large_communities":[],"peer_ip":"10.0.0.2","peer_asn":65001,"timestamp":1700000000,"bestpath":true}`
 						sb.WriteString("$" + strconv.Itoa(len(routeJSON)) + "\r\n" + routeJSON + "\r\n")
 						for i := 1; i < count; i++ {
 							sb.WriteString("$-1\r\n")
@@ -234,13 +236,18 @@ func TestLookingGlassService(t *testing.T) {
 								break
 							}
 						}
-						cacheMu.Lock()
-						val, ok := cacheMap[key]
-						cacheMu.Unlock()
-						if ok {
-							c.Write([]byte("$" + strconv.Itoa(len(val)) + "\r\n" + val + "\r\n"))
+						if strings.HasPrefix(key, "lg:bmp:session:") {
+							sessJSON := `{"session_id":"s1","local_asn":203038,"router_id":"192.0.2.254"}`
+							c.Write([]byte("$" + strconv.Itoa(len(sessJSON)) + "\r\n" + sessJSON + "\r\n"))
 						} else {
-							c.Write([]byte("$-1\r\n"))
+							cacheMu.Lock()
+							val, ok := cacheMap[key]
+							cacheMu.Unlock()
+							if ok {
+								c.Write([]byte("$" + strconv.Itoa(len(val)) + "\r\n" + val + "\r\n"))
+							} else {
+								c.Write([]byte("$-1\r\n"))
+							}
 						}
 					} else if strings.Contains(lowerReq, "set") {
 						parts := strings.Split(req, "\r\n")
@@ -389,6 +396,17 @@ func TestLookingGlassService(t *testing.T) {
 		if err != nil {
 			return "", "", err
 		}
+		if resp.GetParsed().GetLocalAsn() != 203038 || resp.GetParsed().GetRouterId() != "192.0.2.254" {
+			t.Errorf("BGPSummary BMP session metadata = (%d, %q), want (203038, 192.0.2.254)",
+				resp.GetParsed().GetLocalAsn(), resp.GetParsed().GetRouterId())
+		}
+		if peers := resp.GetParsed().GetPeers(); len(peers) != 1 ||
+			peers[0].GetDescription() != "transit-a" ||
+			peers[0].GetStateDetail() != "up" ||
+			peers[0].GetPrefixesSent() != 50 ||
+			peers[0].GetAddressFamily() != "ipv4-unicast" {
+			t.Errorf("BGPSummary BMP peer fields mismatch: %+v", peers)
+		}
 		return string(resp.Result), info.ResponseHeader().Get("X-Cache"), nil
 	})
 
@@ -397,6 +415,16 @@ func TestLookingGlassService(t *testing.T) {
 		resp, err := cli.BGPRoute(callCtx, &pb.BGPRouteRequest{RouterId: 1, Target: "1.1.1.1"})
 		if err != nil {
 			return "", "", err
+		}
+		if paths := resp.GetParsed().GetPaths(); len(paths) != 1 ||
+			paths[0].GetOrigin() != "igp" ||
+			paths[0].GetMed() != 10 ||
+			paths[0].GetLocalPref() != 200 ||
+			!paths[0].GetBest() ||
+			paths[0].GetPeerAsn() != 65001 ||
+			paths[0].GetPeerIp() != "10.0.0.2" ||
+			paths[0].GetAgeSeconds() == 0 {
+			t.Errorf("BGPRoute BMP path fields mismatch: %+v", paths)
 		}
 		return string(resp.Result), info.ResponseHeader().Get("X-Cache"), nil
 	})
@@ -2651,7 +2679,8 @@ large:
 					if err != nil {
 						return
 					}
-					lower := strings.ToLower(string(buf[:n]))
+					req := string(buf[:n])
+					lower := strings.ToLower(req)
 					switch {
 					case strings.Contains(lower, "hello"):
 						conn.Write([]byte("-ERR unknown command\r\n"))
@@ -2659,6 +2688,32 @@ large:
 						conn.Write([]byte("+OK\r\n+OK\r\n"))
 					case strings.Contains(lower, "hlen"):
 						conn.Write([]byte(":1\r\n"))
+					case strings.Contains(lower, "hgetall"):
+						conn.Write([]byte("*2\r\n$8\r\n10.0.0.2\r\n$" + strconv.Itoa(len(peerJSON)) + "\r\n" + peerJSON + "\r\n"))
+					case strings.Contains(lower, "hmget"):
+						parts := strings.Split(req, "\r\n")
+						count := 0
+						if len(parts) > 0 && strings.HasPrefix(parts[0], "*") {
+							if arrN, aerr := strconv.Atoi(parts[0][1:]); aerr == nil {
+								count = arrN - 2
+							}
+						}
+						if count <= 0 {
+							count = 1
+						}
+						var sb strings.Builder
+						sb.WriteString("*" + strconv.Itoa(count) + "\r\n")
+						if strings.Contains(lower, "lg:bmp:locrib:") {
+							for i := 0; i < count; i++ {
+								sb.WriteString("$-1\r\n")
+							}
+						} else {
+							sb.WriteString("$" + strconv.Itoa(len(routeJSON)) + "\r\n" + routeJSON + "\r\n")
+							for i := 1; i < count; i++ {
+								sb.WriteString("$-1\r\n")
+							}
+						}
+						conn.Write([]byte(sb.String()))
 					case strings.Contains(lower, "hscan"):
 						conn.Write([]byte("*2\r\n$1\r\n0\r\n*2\r\n$8\r\n10.0.0.2\r\n$" + strconv.Itoa(len(peerJSON)) + "\r\n" + peerJSON + "\r\n"))
 					case strings.Contains(lower, "hget"):

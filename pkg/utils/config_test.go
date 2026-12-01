@@ -346,3 +346,95 @@ communities:
 		t.Fatal("expected invalid well_known_http.resolver error")
 	}
 }
+
+// TestBMPConfigValidation verifies BMPConfig and RouterConfig.BMPAddress parsing and validation.
+func TestBMPConfigValidation(t *testing.T) {
+	writeTmp := func(t *testing.T, body string) string {
+		t.Helper()
+		f, err := os.CreateTemp("", "lg-config-bmp-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(f.Name()) })
+		if _, err := f.WriteString(body); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		return f.Name()
+	}
+
+	cfg, err := ParseConfigYaml(writeTmp(t, `
+devices:
+  - name: "rt1"
+    hostname: "10.0.0.1:22"
+    bmp_address: "198.51.100.0/24"
+bmp:
+  enabled: true
+  listen: ":11019"
+  max_connections: 128
+  read_timeout: 5m
+  stale_ttl: 2m
+  flush_interval: 200ms
+  flush_batch_size: 512
+  allowed_cidrs:
+    - "198.51.100.0/24"
+    - "2001:db8::1"
+  strict_router_match: true
+`))
+	if err != nil {
+		t.Fatalf("ParseConfigYaml valid BMP config: %v", err)
+	}
+	if cfg.Devices[0].BMPAddress != "198.51.100.0/24" {
+		t.Errorf("BMPAddress = %q, want 198.51.100.0/24", cfg.Devices[0].BMPAddress)
+	}
+	if !cfg.Bmp.Enabled || cfg.Bmp.Listen != ":11019" || cfg.Bmp.MaxConnections != 128 ||
+		cfg.Bmp.ReadTimeout != 5*time.Minute || cfg.Bmp.StaleTTL != 2*time.Minute ||
+		cfg.Bmp.FlushInterval != 200*time.Millisecond || cfg.Bmp.FlushBatchSize != 512 ||
+		!cfg.Bmp.StrictRouterMatch || len(cfg.Bmp.AllowedCIDRs) != 2 {
+		t.Errorf("unexpected BMP config: %+v", cfg.Bmp)
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "negative max_connections",
+			yaml: "bmp:\n  max_connections: -1\ndevices: []\n",
+			want: "bmp.max_connections must not be negative",
+		},
+		{
+			name: "negative read_timeout",
+			yaml: "bmp:\n  read_timeout: -1s\ndevices: []\n",
+			want: "bmp.read_timeout must not be negative",
+		},
+		{
+			name: "negative stale_ttl",
+			yaml: "bmp:\n  stale_ttl: -1s\ndevices: []\n",
+			want: "bmp.stale_ttl must not be negative",
+		},
+		{
+			name: "negative flush_interval",
+			yaml: "bmp:\n  flush_interval: -1ms\ndevices: []\n",
+			want: "bmp.flush_interval must not be negative",
+		},
+		{
+			name: "negative flush_batch_size",
+			yaml: "bmp:\n  flush_batch_size: -10\ndevices: []\n",
+			want: "bmp.flush_batch_size must not be negative",
+		},
+		{
+			name: "invalid allowed_cidrs entry",
+			yaml: "bmp:\n  allowed_cidrs:\n    - \"not-an-ip\"\ndevices: []\n",
+			want: "bmp.allowed_cidrs entry \"not-an-ip\": invalid IP or CIDR",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseConfigYaml(writeTmp(t, tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ParseConfigYaml err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
