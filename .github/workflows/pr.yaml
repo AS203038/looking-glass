@@ -45,6 +45,11 @@ jobs:
       - name: Run Go Vet
         run: make lint-go
 
+      - name: Lint CLI Installer Script
+        run: |
+          sh -n docs/install-cli.sh
+          shellcheck -s sh docs/install-cli.sh
+
       - name: Validate GoReleaser Config
         uses: goreleaser/goreleaser-action@v7
         with:

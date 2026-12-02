@@ -150,6 +150,14 @@ Production deployments should *always* use a bespoke role; never point the LG at
 
 ### From the CLI
 
+Install `lg-cli` on Linux / macOS (verifies SHA-256 against `checksums.txt`, installs to `~/.local/bin` by default):
+
+```bash
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sh
+```
+
+Then probe the server:
+
 ```bash
 # Probe the server itself
 ./lg-cli --help
