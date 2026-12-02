@@ -16,6 +16,8 @@
 	}
 	let { paths, routerId, nextPageToken = '', loadingMore = false, onLoadMore }: Props = $props();
 
+	const SPACE = ' ';
+
 	type SortKey = 'prefix' | 'med' | 'localPref' | 'ageSeconds';
 	let searchQuery = $state('');
 	let bestOnly = $state(false);
@@ -359,7 +361,7 @@
 					<td class="px-3 py-1 whitespace-nowrap" style="color: var(--color-fg-muted);">
 						{#if (p.asPath ?? []).length > 0}
 							{#each p.asPath ?? [] as asn, ai (ai)}
-								{#if ai > 0}<span> </span>{/if}<button
+								{#if ai > 0}{SPACE}{/if}<button
 									type="button"
 									class="lg-pivot"
 									title={`Pivot: bgp_aspath_regex _${asn}_ (Shift+Click to run)`}
@@ -410,13 +412,11 @@
 							<span style="color: var(--color-fg-subtle);">—</span>
 						{:else if win.virtualized}
 							<span class="inline-block max-w-full truncate align-bottom">
-								{#each p.communities ?? [] as c, ci (ci)}{#if ci > 0}<span>
-										</span>{/if}<CommunityChip
+								{#each p.communities ?? [] as c, ci (ci)}{#if ci > 0}{SPACE}{/if}<CommunityChip
 										raw={c}
 										meta={commMeta[c]}
 										mode={$communityDisplayMode}
-									/>{/each}{#each p.largeCommunities ?? [] as c, ci (ci)}{#if ci > 0 || (p.communities ?? []).length > 0}<span>
-										</span>{/if}<CommunityChip
+									/>{/each}{#each p.largeCommunities ?? [] as c, ci (ci)}{#if ci > 0 || (p.communities ?? []).length > 0}{SPACE}{/if}<CommunityChip
 										raw={c}
 										isLarge={true}
 										meta={commMeta[c]}

@@ -163,6 +163,10 @@ describe('BGPPathsView', () => {
 		expect(container.textContent).toContain('203.0.113.0/24');
 		expect(container.textContent).not.toContain('198.51.100.0/24');
 
+		const asPathTd = getByRole('button', { name: '64496' }).closest('td')!;
+		expect(asPathTd.textContent?.replace(/\s+/g, ' ').trim()).toBe('64496 203038');
+		expect(asPathTd.textContent).not.toContain('64496203038');
+
 		await fireEvent.click(getByRole('button', { name: '64496' }));
 		expect(get(command)).toBe('bgp_aspath_regex');
 		expect(get(parameter)).toBe('_64496_');
