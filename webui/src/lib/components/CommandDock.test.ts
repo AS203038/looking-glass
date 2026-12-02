@@ -3,7 +3,9 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { fromJson } from '@bufbuild/protobuf';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import { _reset as resetRouters, routers, selectMany } from '$lib/stores/routers';
-import { _resetQuery, command, parameter } from '$lib/stores/query';
+import { _resetQuery, command, hasRun, parameter } from '$lib/stores/query';
+import { hideSheet, sheetState } from '$lib/stores/sheet';
+import { get } from 'svelte/store';
 import { _resetCommunitiesStore, communityCatalog } from '$lib/stores/communities';
 import * as grpc from '$lib/grpc';
 import CommandDock from './CommandDock.svelte';
@@ -113,5 +115,47 @@ describe('CommandDock', () => {
 		const status = container.querySelector('p[aria-live="polite"]')!;
 		expect(status.textContent).toContain('BLACKHOLE');
 		expect(status.textContent).toContain('Drop traffic to prefix');
+	});
+
+	it('supports quick-action pills, inline clear button, and Copy CLI command button', async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText },
+			configurable: true
+		});
+
+		const { getByLabelText, getByRole } = render(CommandDock);
+		await fireEvent.click(getByRole('button', { name: 'Traceroute' }));
+		expect((getByLabelText('Action') as HTMLSelectElement).value).toBe('traceroute');
+
+		const paramInput = getByLabelText('Parameter') as HTMLInputElement;
+		await fireEvent.input(paramInput, { target: { value: '8.8.8.8' } });
+
+		await fireEvent.click(getByRole('button', { name: 'Copy CLI command' }));
+		expect(writeText).toHaveBeenCalledTimes(1);
+		expect(writeText.mock.calls[0][0]).toContain('lg-cli traceroute');
+		expect(writeText.mock.calls[0][0]).toContain('ams-01 8.8.8.8');
+
+		await fireEvent.click(getByRole('button', { name: 'Clear parameter' }));
+		expect(paramInput.value).toBe('');
+	});
+
+	it('defaults to bgp_route, offers smart mismatch switches, and shows Last results reopen pill', async () => {
+		expect(get(command)).toBe('bgp_route');
+		hasRun.set(true);
+		hideSheet();
+
+		const { getByLabelText, getByRole } = render(CommandDock);
+		await fireEvent.click(getByRole('button', { name: 'Ping' }));
+		const paramInput = getByLabelText('Parameter') as HTMLInputElement;
+
+		await fireEvent.input(paramInput, { target: { value: '65535:666' } });
+		await fireEvent.click(getByRole('button', { name: 'Switch to BGP Community' }));
+		expect(get(command)).toBe('bgp_community');
+		expect(paramInput.getAttribute('role')).toBe('combobox');
+		expect(paramInput.getAttribute('aria-controls')).toBe('lg-comm-listbox');
+
+		await fireEvent.click(getByRole('button', { name: 'Last results' }));
+		expect(get(sheetState)).toBe('half');
 	});
 });

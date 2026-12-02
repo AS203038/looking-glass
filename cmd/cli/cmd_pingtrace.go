@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -18,19 +19,33 @@ import (
 // newPingCmd builds the `ping` subcommand.
 func newPingCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "ping <instance> <router> <target>",
-		Short: "Run a ping from a router to a target",
-		Long:  "Issue an ICMP echo from the chosen router to <target>. <target> may be an IPv4 or IPv6 address (or hostname, depending on the router template).",
-		Args:  cobra.ExactArgs(3),
+		Use:   "ping [<instance>] <router> <target>",
+		Short: "Run a ping from one or more routers to a target",
+		Long: "Issue an ICMP echo from the chosen router(s) to <target>. <target> may be " +
+			"an IPv4 or IPv6 address (or hostname, depending on the router template). " +
+			"<router> may be a single router, comma-separated list, or \"all\".",
+		Example: strings.Trim(`
+  lg-cli ping as203038 rt1.sto1 1.1.1.1
+  lg-cli ping as203038 ams-01,fra-01 8.8.8.8
+  lg-cli -i as203038 ping all 1.1.1.1
+`, "\n"),
+		Args:              cobra.RangeArgs(2, 3),
+		ValidArgsFunction: completeInstanceAndRouter(true),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			instanceArg, rest, err := resolveInstanceArg(args, 2)
+			if err != nil {
+				return err
+			}
+			routerArg, target := rest[0], rest[1]
+
 			resolveCtx, resolveCancel := cmdContext()
-			lg, err := resolveInstance(resolveCtx, args[0])
+			lg, err := resolveInstance(resolveCtx, instanceArg)
 			if err != nil {
 				resolveCancel()
 				return err
 			}
 			client := newClient(lg)
-			routerID, err := resolveRouter(resolveCtx, client, lg.URL, args[1], false)
+			targets, err := resolveRouters(resolveCtx, client, lg.URL, routerArg)
 			resolveCancel()
 			if err != nil {
 				return err
@@ -38,8 +53,108 @@ func newPingCmd() *cobra.Command {
 
 			streamCtx, streamCancel := streamBaseContext()
 			defer streamCancel()
-			return execPing(streamCtx, client, routerID, args[2])
+			if len(targets) == 1 {
+				return execPing(streamCtx, client, targets[0].GetId(), target)
+			}
+			return execMultiRouter(streamCtx, targets, func(c context.Context, rt *pb.Router) collectedOpResult {
+				return fetchPingResult(c, client, rt.GetId(), target)
+			})
 		},
+	}
+}
+
+func fetchPingResult(
+	ctx context.Context,
+	client lookingglassconnect.LookingGlassServiceClient,
+	routerID int64,
+	target string,
+) collectedOpResult {
+	rawBuf := newBoundedRawBuffer(opts.Output == "json")
+	var (
+		liveStats *pb.PingStats
+		complete  *pb.PingStreamComplete
+	)
+	err := streamWithRetry(
+		ctx,
+		func(c context.Context) (lookingglassconnect.LookingGlassServicePingStreamClientStream, error) {
+			return client.PingStream(c, &pb.PingStreamRequest{
+				RouterId: routerID,
+				Target:   target,
+				Mode:     cliStreamMode(),
+			})
+		},
+		func(st lookingglassconnect.LookingGlassServicePingStreamClientStream, touch func()) (bool, error) {
+			gotAny := false
+			for {
+				msg, rerr := st.Receive()
+				if rerr != nil {
+					return gotAny, rerr
+				}
+				touch()
+				gotAny = true
+				if c := msg.GetChunk(); len(c) > 0 {
+					rawBuf.write(c)
+				}
+				if s := msg.GetStats(); s != nil {
+					liveStats = s
+					if opts.Output != "json" {
+						rawBuf.discard()
+					}
+				}
+				if comp := msg.GetComplete(); comp != nil {
+					complete = comp
+				}
+			}
+		},
+	)
+	if err != nil {
+		if connect.CodeOf(err) == connect.CodeUnimplemented {
+			resp, uerr := callWithRetry(ctx, &pb.PingRequest{
+				RouterId: routerID,
+				Target:   target,
+			}, client.Ping)
+			if uerr != nil {
+				return collectedOpResult{Err: uerr}
+			}
+			var parsed any
+			if resp.GetParsed() != nil {
+				parsed = resp.GetParsed()
+			}
+			return collectedOpResult{
+				Raw:         string(resp.GetResult()),
+				Timestamp:   resp.GetTimestamp().AsTime(),
+				Parsed:      parsed,
+				ParserKind:  resp.GetParserKind(),
+				ParseStatus: resp.GetParseStatus(),
+			}
+		}
+		return collectedOpResult{Err: err}
+	}
+	var (
+		ts     time.Time
+		parsed any
+		kind   pb.ParserKind
+		status pb.ParseStatus
+	)
+	if complete != nil {
+		if complete.GetTimestamp() != nil {
+			ts = complete.GetTimestamp().AsTime()
+		}
+		if complete.GetParsed() != nil {
+			parsed = complete.GetParsed()
+		}
+		kind = complete.GetParserKind()
+		status = complete.GetParseStatus()
+	}
+	if parsed == nil && liveStats != nil && status == pb.ParseStatus_PARSE_STATUS_OK {
+		parsed = liveStats
+	}
+	return collectedOpResult{
+		Raw:         rawBuf.string(),
+		Timestamp:   ts,
+		Parsed:      parsed,
+		ParserKind:  kind,
+		ParseStatus: status,
 	}
 }
 
@@ -50,15 +165,11 @@ func execPing(ctx context.Context, client lookingglassconnect.LookingGlassServic
 		liveStats     *pb.PingStats
 		complete      *pb.PingStreamComplete
 		emittedNDJSON bool
-		ttyProgress   bool
 	)
 	ndjsonEnc := json.NewEncoder(os.Stdout)
 
-	defer func() {
-		if ttyProgress {
-			clearTTYLine(os.Stderr)
-		}
-	}()
+	spin := newSpinner(fmt.Sprintf("Pinging %s…", target))
+	defer spin.Stop()
 
 	err := streamWithRetry(
 		ctx,
@@ -97,11 +208,8 @@ func execPing(ctx context.Context, client lookingglassconnect.LookingGlassServic
 						emittedNDJSON = true
 						rawBuf.discard()
 					case "pretty":
-						if isTTY(os.Stderr) && !opts.Quiet {
-							fmt.Fprintf(os.Stderr, "\rping: %d sent, %d received (%.0f%% loss, avg %.2f ms)\x1b[K",
-								s.GetPacketsSent(), s.GetPacketsReceived(), s.GetLossPct(), s.GetRttAvgMs())
-							ttyProgress = true
-						}
+						spin.Update(fmt.Sprintf("ping %s: %d sent, %d received (%.0f%% loss, avg %.2f ms)",
+							target, s.GetPacketsSent(), s.GetPacketsReceived(), s.GetLossPct(), s.GetRttAvgMs()))
 					}
 				}
 				if comp := msg.GetComplete(); comp != nil {
@@ -110,10 +218,7 @@ func execPing(ctx context.Context, client lookingglassconnect.LookingGlassServic
 			}
 		},
 	)
-	if ttyProgress {
-		clearTTYLine(os.Stderr)
-		ttyProgress = false
-	}
+	spin.Stop()
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeUnimplemented {
 			resp, uerr := callWithRetry(ctx, &pb.PingRequest{
@@ -155,11 +260,8 @@ func execPing(ctx context.Context, client lookingglassconnect.LookingGlassServic
 	if parsed == nil && liveStats != nil && status == pb.ParseStatus_PARSE_STATUS_OK {
 		parsed = liveStats
 	}
-	if opts.Output == "ndjson" {
-		if emittedNDJSON {
-			return nil
-		}
-		return printParsedResult(rawBuf.string(), ts, parsed, kind, status)
+	if opts.Output == "ndjson" && emittedNDJSON {
+		return nil
 	}
 	return printParsedResult(rawBuf.string(), ts, parsed, kind, status)
 }
@@ -167,19 +269,33 @@ func execPing(ctx context.Context, client lookingglassconnect.LookingGlassServic
 // newTracerouteCmd builds the `traceroute` subcommand (alias `trace`).
 func newTracerouteCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "traceroute <instance> <router> <target>",
+		Use:     "traceroute [<instance>] <router> <target>",
 		Aliases: []string{"trace"},
-		Short:   "Run a traceroute from a router to a target",
-		Args:    cobra.ExactArgs(3),
+		Short:   "Run a traceroute from one or more routers to a target",
+		Long: "Run a traceroute from the chosen router(s) to <target>. " +
+			"<router> may be a single router, comma-separated list, or \"all\".",
+		Example: strings.Trim(`
+  lg-cli traceroute as203038 rt1.sto1 1.1.1.1
+  lg-cli trace as203038 ams-01,fra-01 2001:4860:4860::8888
+  lg-cli -i as203038 traceroute all 8.8.8.8
+`, "\n"),
+		Args:              cobra.RangeArgs(2, 3),
+		ValidArgsFunction: completeInstanceAndRouter(true),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			instanceArg, rest, err := resolveInstanceArg(args, 2)
+			if err != nil {
+				return err
+			}
+			routerArg, target := rest[0], rest[1]
+
 			resolveCtx, resolveCancel := cmdContext()
-			lg, err := resolveInstance(resolveCtx, args[0])
+			lg, err := resolveInstance(resolveCtx, instanceArg)
 			if err != nil {
 				resolveCancel()
 				return err
 			}
 			client := newClient(lg)
-			routerID, err := resolveRouter(resolveCtx, client, lg.URL, args[1], false)
+			targets, err := resolveRouters(resolveCtx, client, lg.URL, routerArg)
 			resolveCancel()
 			if err != nil {
 				return err
@@ -187,13 +303,135 @@ func newTracerouteCmd() *cobra.Command {
 
 			streamCtx, streamCancel := streamBaseContext()
 			defer streamCancel()
-			return execTraceroute(streamCtx, client, routerID, args[2])
+			if len(targets) == 1 {
+				return execTraceroute(streamCtx, client, targets[0].GetId(), target)
+			}
+			return execMultiRouter(streamCtx, targets, func(c context.Context, rt *pb.Router) collectedOpResult {
+				return fetchTracerouteResult(c, client, rt.GetId(), target)
+			})
 		},
+	}
+}
+
+func fetchTracerouteResult(
+	ctx context.Context,
+	client lookingglassconnect.LookingGlassServiceClient,
+	routerID int64,
+	target string,
+) collectedOpResult {
+	rawBuf := newBoundedRawBuffer(opts.Output == "json")
+	var (
+		hops       []*pb.TracerouteHop
+		pendingHop *pb.TracerouteHop
+		complete   *pb.TracerouteStreamComplete
+	)
+	flushHop := func() {
+		if pendingHop == nil {
+			return
+		}
+		hops = append(hops, pendingHop)
+		pendingHop = nil
+		if opts.Output != "json" {
+			rawBuf.discard()
+		}
+	}
+	err := streamWithRetry(
+		ctx,
+		func(c context.Context) (lookingglassconnect.LookingGlassServiceTracerouteStreamClientStream, error) {
+			return client.TracerouteStream(c, &pb.TracerouteStreamRequest{
+				RouterId: routerID,
+				Target:   target,
+				Mode:     cliStreamMode(),
+			})
+		},
+		func(st lookingglassconnect.LookingGlassServiceTracerouteStreamClientStream, touch func()) (bool, error) {
+			gotAny := false
+			for {
+				msg, rerr := st.Receive()
+				if rerr != nil {
+					if errors.Is(rerr, io.EOF) {
+						flushHop()
+						return gotAny, io.EOF
+					}
+					return gotAny, rerr
+				}
+				touch()
+				gotAny = true
+				if c := msg.GetChunk(); len(c) > 0 {
+					rawBuf.write(c)
+				}
+				if h := msg.GetHop(); h != nil {
+					if pendingHop != nil && h.GetTtl() != 0 && pendingHop.GetTtl() == h.GetTtl() {
+						pendingHop.Probes = append(pendingHop.Probes, h.GetProbes()...)
+					} else {
+						flushHop()
+						pendingHop = &pb.TracerouteHop{
+							Ttl:    h.GetTtl(),
+							Probes: append([]*pb.TracerouteProbe(nil), h.GetProbes()...),
+						}
+					}
+				}
+				if comp := msg.GetComplete(); comp != nil {
+					flushHop()
+					complete = comp
+				}
+			}
+		},
+	)
+	if err != nil {
+		if connect.CodeOf(err) == connect.CodeUnimplemented {
+			resp, uerr := callWithRetry(ctx, &pb.TracerouteRequest{
+				RouterId: routerID,
+				Target:   target,
+			}, client.Traceroute)
+			if uerr != nil {
+				return collectedOpResult{Err: uerr}
+			}
+			var parsed any
+			if resp.GetParsed() != nil {
+				parsed = resp.GetParsed()
+			}
+			return collectedOpResult{
+				Raw:         string(resp.GetResult()),
+				Timestamp:   resp.GetTimestamp().AsTime(),
+				Parsed:      parsed,
+				ParserKind:  resp.GetParserKind(),
+				ParseStatus: resp.GetParseStatus(),
+			}
+		}
+		return collectedOpResult{Err: err}
+	}
+	var (
+		ts     time.Time
+		parsed any
+		kind   pb.ParserKind
+		status pb.ParseStatus
+	)
+	if complete != nil {
+		if complete.GetTimestamp() != nil {
+			ts = complete.GetTimestamp().AsTime()
+		}
+		if complete.GetParsed() != nil {
+			parsed = complete.GetParsed()
+		}
+		kind = complete.GetParserKind()
+		status = complete.GetParseStatus()
+	}
+	if parsed == nil && len(hops) > 0 && status == pb.ParseStatus_PARSE_STATUS_OK {
+		parsed = &pb.TracerouteParsed{Target: target, Hops: hops}
+	}
+	return collectedOpResult{
+		Raw:         rawBuf.string(),
+		Timestamp:   ts,
+		Parsed:      parsed,
+		ParserKind:  kind,
+		ParseStatus: status,
 	}
 }
 
 // execTraceroute streams live TracerouteStream output (falling back to unary Traceroute on legacy servers).
 func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlassServiceClient, routerID int64, target string) error {
+	started := time.Now()
 	rawBuf := newBoundedRawBuffer(opts.Output == "json")
 	var (
 		hops          []*pb.TracerouteHop
@@ -204,6 +442,9 @@ func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlass
 		emittedNDJSON bool
 	)
 	ndjsonEnc := json.NewEncoder(os.Stdout)
+
+	spin := newSpinner(fmt.Sprintf("Tracing route to %s…", target))
+	defer spin.Stop()
 
 	flushHop := func() error {
 		if pendingHop == nil {
@@ -220,6 +461,7 @@ func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlass
 			emittedNDJSON = true
 			rawBuf.discard()
 		case "pretty":
+			spin.Stop()
 			if !printedHeader {
 				printTracerouteLiveHeader(os.Stdout)
 				printedHeader = true
@@ -259,6 +501,7 @@ func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlass
 				gotAny = true
 				if c := msg.GetChunk(); len(c) > 0 {
 					if opts.Output == "raw" {
+						spin.Stop()
 						if _, werr := os.Stdout.Write(c); werr != nil {
 							return gotAny, werr
 						}
@@ -288,6 +531,7 @@ func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlass
 			}
 		},
 	)
+	spin.Stop()
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeUnimplemented {
 			resp, uerr := callWithRetry(ctx, &pb.TracerouteRequest{
@@ -327,7 +571,7 @@ func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlass
 		status = complete.GetParseStatus()
 	}
 	if opts.Output == "pretty" && emittedLive > 0 {
-		printPrettyFooter(ts, kind)
+		printPrettyFooter(ts, kind, time.Since(started))
 		return nil
 	}
 	if opts.Output == "ndjson" && emittedNDJSON {

@@ -89,7 +89,55 @@
 		}
 		return arr;
 	});
+
+	let changesOnly = $state(false);
+
+	const diffCounts = $derived.by(() => {
+		let added = 0;
+		let removed = 0;
+		let changed = 0;
+		for (const r of rows) {
+			if (r.status === 'added') added++;
+			else if (r.status === 'removed') removed++;
+			else if (r.status === 'changed') changed++;
+		}
+		return { added, removed, changed };
+	});
+
+	const visibleRows = $derived(changesOnly ? rows.filter((r) => r.status !== 'unchanged') : rows);
 </script>
+
+<div
+	class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
+	style="border-color: var(--color-border); color: var(--color-fg-muted);"
+>
+	<div class="flex flex-wrap items-center gap-2">
+		<span>{visibleRows.length} hop{visibleRows.length === 1 ? '' : 's'}</span>
+		{#if diffCounts.added > 0}
+			<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">+{diffCounts.added}</span>
+		{/if}
+		{#if diffCounts.removed > 0}
+			<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">-{diffCounts.removed}</span>
+		{/if}
+		{#if diffCounts.changed > 0}
+			<span class="lg-badge lg-badge-warning !px-1.5 !py-0 text-[10px]">~{diffCounts.changed}</span>
+		{/if}
+	</div>
+	<button
+		type="button"
+		class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
+		class:font-semibold={changesOnly}
+		style="border-color: {changesOnly
+			? 'var(--color-accent)'
+			: 'var(--color-border)'}; background-color: {changesOnly
+			? 'color-mix(in oklab, var(--color-accent) 16%, transparent)'
+			: 'transparent'}; color: {changesOnly ? 'var(--color-accent)' : 'var(--color-fg-muted)'};"
+		aria-pressed={changesOnly}
+		onclick={() => (changesOnly = !changesOnly)}
+	>
+		Changes only
+	</button>
+</div>
 
 <div class="flex-1 overflow-auto bg-(--color-bg)">
 	<table class="w-full font-mono text-xs tabular-nums">
@@ -106,7 +154,14 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each rows as r (r.ttl)}
+			{#if visibleRows.length === 0}
+				<tr class="border-t" style="border-color: var(--color-border);">
+					<td colspan="5" class="px-4 py-6 text-center" style="color: var(--color-fg-muted);">
+						No differences found.
+					</td>
+				</tr>
+			{/if}
+			{#each visibleRows as r (r.ttl)}
 				<tr
 					class="border-t"
 					style="border-color: var(--color-border); background-color: {r.status === 'added'

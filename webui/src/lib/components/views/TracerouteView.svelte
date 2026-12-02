@@ -34,6 +34,12 @@
 		return 'var(--color-accent)';
 	}
 
+	function rttTextColor(ms: number): string {
+		if (ms >= 150) return 'var(--color-danger)';
+		if (ms >= 50) return 'var(--color-warning)';
+		return 'var(--color-fg)';
+	}
+
 	function rttBarPct(ms: number): number {
 		if (ms <= 0) return 0;
 		return Math.min(100, Math.max(4, Math.round((ms / maxRtt) * 100)));
@@ -83,7 +89,7 @@
 				{:else}
 					{#each grouped.branches as branch, bi (bi)}
 						<tr
-							class={bi === 0 ? 'border-t' : 'border-t border-dashed'}
+							class="lg-table-row {bi === 0 ? 'border-t' : 'border-t border-dashed'}"
 							style="border-color: {bi === 0
 								? 'var(--color-border)'
 								: 'color-mix(in oklab, var(--color-border) 55%, transparent)'};"
@@ -109,20 +115,22 @@
 										</span>
 										<button
 											type="button"
-											class="hover:underline"
+											class="lg-pivot"
 											style="color: var(--color-fg-muted);"
-											title={`Pivot: ping ${branch.ip}`}
-											onclick={() => pivotQuery({ command: 'ping', parameter: branch.ip })}
+											title={`Pivot: ping ${branch.ip} (Shift+Click to run)`}
+											onclick={(e) =>
+												pivotQuery({ command: 'ping', parameter: branch.ip, execute: e.shiftKey })}
 										>
 											{branch.ip}
 										</button>
 									{:else if branch.ip}
 										<button
 											type="button"
-											class="hover:underline"
+											class="lg-pivot"
 											style="color: var(--color-fg);"
-											title={`Pivot: ping ${branch.ip}`}
-											onclick={() => pivotQuery({ command: 'ping', parameter: branch.ip })}
+											title={`Pivot: ping ${branch.ip} (Shift+Click to run)`}
+											onclick={(e) =>
+												pivotQuery({ command: 'ping', parameter: branch.ip, execute: e.shiftKey })}
 										>
 											{branch.ip}
 										</button>
@@ -133,7 +141,19 @@
 									{/if}
 
 									{#if branch.asn > 0}
-										<span class="lg-badge !px-1.5 !py-0 text-[10px]">AS{branch.asn}</span>
+										<button
+											type="button"
+											class="lg-badge !px-1.5 !py-0 text-[10px] hover:underline"
+											title={`Pivot: bgp_aspath_regex _${branch.asn}_ (Shift+Click to run)`}
+											onclick={(e) =>
+												pivotQuery({
+													command: 'bgp_aspath_regex',
+													parameter: `_${branch.asn}_`,
+													execute: e.shiftKey
+												})}
+										>
+											AS{branch.asn}
+										</button>
 									{/if}
 
 									{#if branch.mplsLabels.length > 0}
@@ -171,7 +191,7 @@
 								<div class="inline-flex items-center justify-end gap-2">
 									<span style="color: var(--color-fg-muted);">
 										{#each branch.rtts as r, ri (ri)}
-											<span class:ml-2={ri > 0} style="color: var(--color-fg);">
+											<span class:ml-2={ri > 0} style="color: {rttTextColor(r.rttMs)};">
 												{ri > 0 ? ' ' : ''}{float32(r.rttMs)} ms{r.annotations.length > 0
 													? ' '
 													: ''}{#each r.annotations as flag, fi (fi)}<span

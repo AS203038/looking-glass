@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
-	import { cancelRouter, loadMorePeerRoutes, type ExecResult } from '$lib/stores/query';
+	import {
+		cancelRouter,
+		loadMorePeerRoutes,
+		rerunRouter,
+		type ExecResult
+	} from '$lib/stores/query';
 	import {
 		formatParsedAsAscii,
 		formatParsedAsAsciiBlob,
@@ -20,12 +25,16 @@
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Clock from '@lucide/svelte/icons/clock';
 	import MapPin from '@lucide/svelte/icons/map-pin';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Square from '@lucide/svelte/icons/square';
+	import X from '@lucide/svelte/icons/x';
 
 	interface Props {
 		result: ExecResult;
+		singleRouter?: boolean;
+		fillHeight?: boolean;
 	}
-	let { result }: Props = $props();
+	let { result, singleRouter = false, fillHeight = false }: Props = $props();
 
 	const WINDOW_STEP = 500;
 	const decoder = new TextDecoder('utf-8', { fatal: false });
@@ -229,6 +238,11 @@
 		triggerDownload(formatParsedAsAsciiBlob(result.parsed), 'txt');
 	}
 
+	function formatDuration(ms: number): string {
+		if (ms < 1000) return `${Math.round(ms)}ms`;
+		return `${(ms / 1000).toFixed(1)}s`;
+	}
+
 	function downloadJson() {
 		if (!result.parsed) return;
 		triggerDownload(formatParsedAsJsonBlob(result.parsed), 'json');
@@ -236,8 +250,9 @@
 </script>
 
 <article
-	class="lg-card flex flex-col overflow-hidden"
-	style="max-height: calc(var(--sheet-body-height) - 2rem);"
+	id={`lg-result-${result.routerId}`}
+	class="lg-card flex scroll-mt-3 flex-col overflow-hidden {fillHeight ? 'min-h-0 flex-1' : ''}"
+	style={fillHeight ? undefined : 'max-height: calc(var(--sheet-body-height) - 2rem);'}
 	in:fade={{ duration: transitionDuration(150) }}
 >
 	<header
@@ -272,17 +287,19 @@
 					{/if}
 				{/if}
 			</span>
-			<button
-				type="button"
-				class="lg-btn lg-btn-ghost h-6 !px-1.5 text-[11px]"
-				style="color: var(--color-danger);"
-				aria-label="Stop {result.routerName}"
-				title="Stop streaming from {result.routerName}"
-				onclick={() => cancelRouter(result.routerId)}
-			>
-				<Square size={10} />
-				Stop
-			</button>
+			{#if !singleRouter}
+				<button
+					type="button"
+					class="lg-btn lg-btn-ghost h-6 !px-1.5 text-[11px]"
+					style="color: var(--color-danger);"
+					aria-label="Stop {result.routerName}"
+					title="Stop streaming from {result.routerName}"
+					onclick={() => cancelRouter(result.routerId)}
+				>
+					<Square size={10} />
+					Stop
+				</button>
+			{/if}
 		{:else if result.status === 'done'}
 			<span class="lg-badge lg-badge-success">
 				<CircleCheck size={12} />
@@ -306,18 +323,31 @@
 
 		<div class="ml-auto flex items-center gap-2">
 			{#if pastRuns.length > 0}
-				<select
-					class="lg-input h-7 min-w-[100px] px-2 py-1 text-xs"
-					style="background-color: var(--color-bg-inset);"
-					aria-label="Compare with previous run"
-					value={compareEntryId}
-					onchange={(e) => (compareEntryId = e.currentTarget.value)}
-				>
-					<option value="">Compare…</option>
-					{#each pastRuns as past (past.entryId)}
-						<option value={past.entryId}>vs {relativeTime(past.timestamp, $now)}</option>
-					{/each}
-				</select>
+				<div class="flex items-center gap-1">
+					<select
+						class="lg-input h-7 min-w-[100px] px-2 py-1 text-xs"
+						style="background-color: var(--color-bg-inset);"
+						aria-label="Compare with previous run"
+						value={compareEntryId}
+						onchange={(e) => (compareEntryId = e.currentTarget.value)}
+					>
+						<option value="">Compare…</option>
+						{#each pastRuns as past (past.entryId)}
+							<option value={past.entryId}>vs {relativeTime(past.timestamp, $now)}</option>
+						{/each}
+					</select>
+					{#if compareEntryId}
+						<button
+							type="button"
+							class="lg-btn lg-btn-ghost h-7 w-7 shrink-0 !p-0"
+							aria-label="Exit comparison mode"
+							title="Exit comparison mode"
+							onclick={() => (compareEntryId = '')}
+						>
+							<X size={13} />
+						</button>
+					{/if}
+				</div>
 			{/if}
 
 			{#if result.cached}
@@ -339,6 +369,28 @@
 					<Clock size={11} class="opacity-60" />
 					{relativeTime(result.timestamp, $now)}
 				</time>
+			{/if}
+
+			{#if result.durationMs != null}
+				<span
+					class="font-mono text-[11px]"
+					style="color: var(--color-fg-subtle);"
+					title="Query duration"
+				>
+					· {formatDuration(result.durationMs)}
+				</span>
+			{/if}
+
+			{#if !singleRouter && (result.status === 'done' || result.status === 'error')}
+				<button
+					type="button"
+					class="lg-btn lg-btn-ghost h-6 w-6 !p-0"
+					aria-label={`Re-run ${result.routerName}`}
+					title={`Re-run query on ${result.routerName}`}
+					onclick={() => void rerunRouter(result.routerId)}
+				>
+					<RotateCcw size={12} />
+				</button>
 			{/if}
 		</div>
 	</header>

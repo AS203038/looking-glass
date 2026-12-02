@@ -2,6 +2,7 @@
 	import type { Pb } from '$lib/grpc';
 	import { bgpStateBadgeClass, formatBgpAge } from '$lib/bgp';
 	import { formatPeerRoutesParam, pivotQuery } from '$lib/stores/query';
+	import Search from '@lucide/svelte/icons/search';
 
 	interface Props {
 		summary: Pb.BGPSummaryParsed;
@@ -11,21 +12,44 @@
 
 	type SortKey =
 		'peerIp' | 'peerAsn' | 'state' | 'uptimeSeconds' | 'prefixesReceived' | 'prefixesSent';
+	type StateFilter = 'all' | 'established' | 'down';
 	let searchQuery = $state('');
+	let stateFilter = $state<StateFilter>('all');
 	let sortKey = $state<SortKey | null>(null);
 	let sortAsc = $state(true);
 
+	function isPeerEstablished(state: string): boolean {
+		const base = state.split('(')[0].trim().toLowerCase();
+		return base === 'established';
+	}
+
 	function toggleSort(key: SortKey) {
 		if (sortKey === key) {
-			sortAsc = !sortAsc;
+			if (sortAsc) {
+				sortAsc = false;
+			} else {
+				sortKey = null;
+				sortAsc = true;
+			}
 		} else {
 			sortKey = key;
 			sortAsc = true;
 		}
 	}
 
+	function ariaSortFor(key: SortKey): 'ascending' | 'descending' | 'none' {
+		if (sortKey !== key) return 'none';
+		return sortAsc ? 'ascending' : 'descending';
+	}
+
+	const allPeers = $derived(summary.peers ?? []);
+	const establishedCount = $derived(allPeers.filter((p) => isPeerEstablished(p.state)).length);
+	const downCount = $derived(allPeers.length - establishedCount);
+
 	const filteredRows = $derived(
-		(summary.peers ?? []).filter((p) => {
+		allPeers.filter((p) => {
+			if (stateFilter === 'established' && !isPeerEstablished(p.state)) return false;
+			if (stateFilter === 'down' && isPeerEstablished(p.state)) return false;
 			if (!searchQuery) return true;
 			const q = searchQuery.toLowerCase();
 			return (
@@ -61,13 +85,15 @@
 
 	const hasDescriptions = $derived((summary.peers ?? []).some((p) => !!p.description));
 	const hasAccepted = $derived((summary.peers ?? []).some((p) => p.prefixesAccepted > 0n));
+	const colSpan = $derived(7 + (hasDescriptions ? 1 : 0) + (hasAccepted ? 1 : 0));
 
-	function pivotPeer(peerIp: string) {
+	function pivotPeer(peerIp: string, execute = false) {
 		if (!peerIp) return;
 		pivotQuery({
 			command: 'bgp_peer_routes',
 			parameter: formatPeerRoutesParam(peerIp, 'received', ''),
-			selectRouterId: routerId
+			selectRouterId: routerId,
+			execute
 		});
 	}
 </script>
@@ -84,14 +110,58 @@
 			<span>router-id <span style="color: var(--color-fg);">{summary.routerId}</span></span>
 		{/if}
 	</div>
-	<div class="ml-auto flex items-center">
-		<input
-			type="search"
-			placeholder="Search ASN, IP, Desc…"
-			aria-label="Filter BGP peers"
-			bind:value={searchQuery}
-			class="lg-input w-52 !py-1 font-mono text-xs"
-		/>
+	<div class="ml-auto flex flex-wrap items-center gap-2">
+		{#if allPeers.length > 0}
+			<div
+				class="inline-flex overflow-hidden rounded-md border"
+				style="border-color: var(--color-border);"
+				role="group"
+				aria-label="Filter peers by state"
+			>
+				<button
+					type="button"
+					class="px-2 py-0.5 text-[11px]"
+					class:font-semibold={stateFilter === 'all'}
+					style:background-color={stateFilter === 'all' ? 'var(--color-bg-inset)' : 'transparent'}
+					onclick={() => (stateFilter = 'all')}
+				>
+					All ({allPeers.length})
+				</button>
+				<button
+					type="button"
+					class="px-2 py-0.5 text-[11px]"
+					class:font-semibold={stateFilter === 'established'}
+					style:background-color={stateFilter === 'established'
+						? 'var(--color-bg-inset)'
+						: 'transparent'}
+					onclick={() => (stateFilter = 'established')}
+				>
+					Established ({establishedCount})
+				</button>
+				<button
+					type="button"
+					class="px-2 py-0.5 text-[11px]"
+					class:font-semibold={stateFilter === 'down'}
+					style:background-color={stateFilter === 'down' ? 'var(--color-bg-inset)' : 'transparent'}
+					onclick={() => (stateFilter = 'down')}
+				>
+					Down ({downCount})
+				</button>
+			</div>
+		{/if}
+		<div class="relative">
+			<Search
+				size={13}
+				class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 opacity-60"
+			/>
+			<input
+				type="search"
+				placeholder="Search ASN, IP, Desc…"
+				aria-label="Filter BGP peers"
+				bind:value={searchQuery}
+				class="lg-input w-52 !py-1 !pl-8 font-mono text-xs"
+			/>
+		</div>
 	</div>
 </div>
 
@@ -105,28 +175,40 @@
 				{#if hasDescriptions}
 					<th class="px-3 py-2 font-normal tracking-wider uppercase">Description</th>
 				{/if}
-				<th class="px-3 py-2 font-normal tracking-wider uppercase">
+				<th
+					class="px-3 py-2 font-normal tracking-wider uppercase"
+					aria-sort={ariaSortFor('peerIp')}
+				>
 					<button type="button" class="hover:underline" onclick={() => toggleSort('peerIp')}>
 						Peer{sortKey === 'peerIp' ? (sortAsc ? ' ↑' : ' ↓') : ''}
 					</button>
 				</th>
-				<th class="px-3 py-2 font-normal tracking-wider uppercase">
+				<th
+					class="px-3 py-2 font-normal tracking-wider uppercase"
+					aria-sort={ariaSortFor('peerAsn')}
+				>
 					<button type="button" class="hover:underline" onclick={() => toggleSort('peerAsn')}>
 						AS{sortKey === 'peerAsn' ? (sortAsc ? ' ↑' : ' ↓') : ''}
 					</button>
 				</th>
 				<th class="px-3 py-2 font-normal tracking-wider uppercase">AF</th>
-				<th class="px-3 py-2 font-normal tracking-wider uppercase">
+				<th class="px-3 py-2 font-normal tracking-wider uppercase" aria-sort={ariaSortFor('state')}>
 					<button type="button" class="hover:underline" onclick={() => toggleSort('state')}>
 						State{sortKey === 'state' ? (sortAsc ? ' ↑' : ' ↓') : ''}
 					</button>
 				</th>
-				<th class="px-3 py-2 font-normal tracking-wider uppercase">
+				<th
+					class="px-3 py-2 font-normal tracking-wider uppercase"
+					aria-sort={ariaSortFor('uptimeSeconds')}
+				>
 					<button type="button" class="hover:underline" onclick={() => toggleSort('uptimeSeconds')}>
 						Uptime{sortKey === 'uptimeSeconds' ? (sortAsc ? ' ↑' : ' ↓') : ''}
 					</button>
 				</th>
-				<th class="px-3 py-2 text-right font-normal tracking-wider uppercase">
+				<th
+					class="px-3 py-2 text-right font-normal tracking-wider uppercase"
+					aria-sort={ariaSortFor('prefixesReceived')}
+				>
 					<button
 						type="button"
 						class="hover:underline"
@@ -138,7 +220,10 @@
 				{#if hasAccepted}
 					<th class="px-3 py-2 text-right font-normal tracking-wider uppercase">Pfx&nbsp;acc</th>
 				{/if}
-				<th class="px-3 py-2 text-right font-normal tracking-wider uppercase">
+				<th
+					class="px-3 py-2 text-right font-normal tracking-wider uppercase"
+					aria-sort={ariaSortFor('prefixesSent')}
+				>
 					<button type="button" class="hover:underline" onclick={() => toggleSort('prefixesSent')}>
 						Pfx&nbsp;out{sortKey === 'prefixesSent' ? (sortAsc ? ' ↑' : ' ↓') : ''}
 					</button>
@@ -146,8 +231,25 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each rows as p, i (i)}
+			{#if rows.length === 0 && allPeers.length > 0}
 				<tr class="border-t" style="border-color: var(--color-border);">
+					<td colspan={colSpan} class="px-4 py-6 text-center" style="color: var(--color-fg-muted);">
+						<span>No peers match the active filter.</span>
+						<button
+							type="button"
+							class="lg-btn lg-btn-outline ml-2 h-7 !px-2 text-xs"
+							onclick={() => {
+								searchQuery = '';
+								stateFilter = 'all';
+							}}
+						>
+							Clear filters
+						</button>
+					</td>
+				</tr>
+			{/if}
+			{#each rows as p, i (i)}
+				<tr class="lg-table-row border-t" style="border-color: var(--color-border);">
 					{#if hasDescriptions}
 						<td class="px-3 py-1.5 whitespace-nowrap" style="color: var(--color-fg-subtle);">
 							{p.description || '—'}
@@ -156,14 +258,28 @@
 					<td class="px-3 py-1.5 whitespace-nowrap">
 						<button
 							type="button"
-							class="text-left hover:underline"
-							title={`Pivot: inspect routes for ${p.peerIp}`}
-							onclick={() => pivotPeer(p.peerIp)}
+							class="lg-pivot"
+							title={`Pivot: inspect routes for ${p.peerIp} (Shift+Click to run)`}
+							onclick={(e) => pivotPeer(p.peerIp, e.shiftKey)}
 						>
 							{p.peerIp}
 						</button>
 					</td>
-					<td class="px-3 py-1.5">{p.peerAsn}</td>
+					<td class="px-3 py-1.5">
+						<button
+							type="button"
+							class="lg-pivot"
+							title={`Pivot: bgp_aspath_regex _${p.peerAsn}_ (Shift+Click to run)`}
+							onclick={(e) =>
+								pivotQuery({
+									command: 'bgp_aspath_regex',
+									parameter: `_${p.peerAsn}_`,
+									execute: e.shiftKey
+								})}
+						>
+							{p.peerAsn}
+						</button>
+					</td>
 					<td class="px-3 py-1.5" style="color: var(--color-fg-muted);">
 						{p.addressFamily?.replace('-unicast', '') ?? '—'}
 					</td>
@@ -192,8 +308,8 @@
 	class="border-t px-4 py-2 font-mono text-xs"
 	style="border-color: var(--color-border); color: var(--color-fg-muted);"
 >
-	{#if searchQuery}
-		Showing {rows.length} of {(summary.peers ?? []).length} peers (filtered)
+	{#if searchQuery || stateFilter !== 'all'}
+		Showing {rows.length} of {allPeers.length} peers (filtered)
 	{:else}
 		{rows.length} peer{rows.length === 1 ? '' : 's'}
 	{/if}

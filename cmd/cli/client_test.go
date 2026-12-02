@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -465,5 +469,114 @@ func TestTracerouteRowsECMPAndMPLS(t *testing.T) {
 	}
 	if rows[2].ttl != "" || rows[2].ip != "51.10.27.44" || rows[2].meta != "<MPLS:L=23868,E=1,S=1,T=1>" || rows[2].rtts != "106.7 ms" {
 		t.Errorf("row 2 = %+v", rows[2])
+	}
+}
+
+func (m *mockCLIService) GetRouters(ctx context.Context, _ *pb.GetRoutersRequest) (*pb.GetRoutersResponse, error) {
+	m.record(ctx, "GetRouters")
+	return &pb.GetRoutersResponse{
+		Routers: []*pb.Router{
+			{Id: 1, Name: "ams-01", Location: "Amsterdam", Health: &pb.RouterHealth{Healthy: true}},
+			{Id: 2, Name: "fra-01", Location: "Frankfurt", Health: &pb.RouterHealth{Healthy: true}},
+			{Id: 3, Name: "lon-01", Location: "London", Health: &pb.RouterHealth{Healthy: false}},
+		},
+		NextPage: 0,
+	}, nil
+}
+
+func TestResolveInstanceArgAndCLIErrorHints(t *testing.T) {
+	oldInst := opts.Instance
+	t.Cleanup(func() { opts.Instance = oldInst })
+
+	opts.Instance = ""
+	inst, rest, err := resolveInstanceArg([]string{"as203038", "1", "8.8.8.8"}, 2)
+	if err != nil || inst != "as203038" || len(rest) != 2 || rest[0] != "1" {
+		t.Fatalf("positional resolveInstanceArg = (%q, %v, %v)", inst, rest, err)
+	}
+
+	if _, _, err := resolveInstanceArg([]string{"1", "8.8.8.8"}, 2); err == nil {
+		t.Fatalf("expected missing instance error when opts.Instance is empty")
+	}
+
+	opts.Instance = "https://lg.example.net"
+	inst, rest, err = resolveInstanceArg([]string{"1", "8.8.8.8"}, 2)
+	if err != nil || inst != "https://lg.example.net" || len(rest) != 2 || rest[1] != "8.8.8.8" {
+		t.Fatalf("flag resolveInstanceArg = (%q, %v, %v)", inst, rest, err)
+	}
+
+	unavail := connect.NewError(connect.CodeUnavailable, "connection refused")
+	if got := formatCLIError(unavail); !strings.Contains(got, "verify the instance URL") {
+		t.Errorf("CodeUnavailable hint missing: %q", got)
+	}
+	deadline := connect.NewError(connect.CodeDeadlineExceeded, "timed out")
+	if got := formatCLIError(deadline); !strings.Contains(got, "--timeout") {
+		t.Errorf("CodeDeadlineExceeded hint missing: %q", got)
+	}
+}
+
+func TestResolveRoutersSingleCommaAndAll(t *testing.T) {
+	svc := &mockCLIService{}
+	srv := connect.NewServer()
+	lookingglassconnect.RegisterLookingGlassServiceHandler(srv, svc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, srv)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	cli := newClient(&LookingGlass{Name: "test", URL: ts.URL})
+
+	// Numeric ID fast path
+	r1, err := resolveRouters(context.Background(), cli, ts.URL, "1")
+	if err != nil || len(r1) != 1 || r1[0].GetId() != 1 {
+		t.Fatalf("resolveRouters(1) = %v, %v", r1, err)
+	}
+
+	// Comma-separated deduplication preserving order
+	rList, err := resolveRouters(context.Background(), cli, ts.URL, "fra-01, 1, fra-01")
+	if err != nil || len(rList) != 2 || rList[0].GetName() != "fra-01" || rList[1].GetName() != "ams-01" {
+		t.Fatalf("resolveRouters(comma) = %v, %v", rList, err)
+	}
+
+	// "all" returns only healthy routers
+	rAll, err := resolveRouters(context.Background(), cli, ts.URL, "all")
+	if err != nil || len(rAll) != 2 {
+		t.Fatalf("resolveRouters(all) = %v, %v (want 2 healthy)", rAll, err)
+	}
+}
+
+func TestDynamicCompletionFromCache(t *testing.T) {
+	tmpCache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", tmpCache)
+
+	lgCacheDir := filepath.Join(tmpCache, "looking-glass")
+	if err := os.MkdirAll(lgCacheDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	indexYAML := "index:\n  - asn: \"203038\"\n    name: as203038\n    url: https://lg.example.net\n"
+	if err := os.WriteFile(filepath.Join(lgCacheDir, "public_index.yaml"), []byte(indexYAML), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	routersJSON, err := json.Marshal([]*pb.Router{
+		{Id: 1, Name: "ams-01", Location: "Amsterdam", Health: &pb.RouterHealth{Healthy: true}},
+		{Id: 2, Name: "fra-01", Location: "Frankfurt", Health: &pb.RouterHealth{Healthy: false}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte("https://lg.example.net"))
+	if err := os.WriteFile(filepath.Join(lgCacheDir, fmt.Sprintf("routers_%x.json", hash)), routersJSON, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	instComps, _ := completeInstances(nil, nil, "2030")
+	if len(instComps) != 1 || !strings.HasPrefix(instComps[0], "as203038\t") {
+		t.Fatalf("completeInstances = %v", instComps)
+	}
+
+	rtComps, _ := completeRouters("as203038", "")
+	if len(rtComps) != 3 || !strings.HasPrefix(rtComps[0], "all\t") || !strings.Contains(rtComps[1], "ams-01") {
+		t.Fatalf("completeRouters = %v", rtComps)
 	}
 }

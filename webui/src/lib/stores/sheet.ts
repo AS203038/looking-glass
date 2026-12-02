@@ -40,12 +40,12 @@ if (browser) {
 	});
 }
 
-/** Cycles state: hidden → peek → half → full → peek. */
+/** Toggles cleanly between peek and the user's preferred expanded state (half or full). */
 export function toggleSheet() {
 	sheetState.update((s) => {
-		if (s === 'hidden') return get(userPreferredState);
-		if (s === 'peek') return 'half';
-		if (s === 'half') return 'full';
+		const pref = get(userPreferredState);
+		const expanded = pref === 'full' ? 'full' : 'half';
+		if (s === 'hidden' || s === 'peek') return expanded;
 		return 'peek';
 	});
 }

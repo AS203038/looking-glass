@@ -2,11 +2,17 @@ import { writable } from 'svelte/store';
 
 export type ToastKind = 'error' | 'warning' | 'info' | 'success';
 
+export interface ToastAction {
+	label: string;
+	onClick: () => void;
+}
+
 export interface Toast {
 	id: number;
 	kind: ToastKind;
 	title: string;
 	message?: string;
+	action?: ToastAction;
 	ttl: number;
 }
 

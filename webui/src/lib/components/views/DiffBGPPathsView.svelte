@@ -97,56 +97,103 @@
 		});
 	});
 
+	let changesOnly = $state(false);
+
+	const diffCounts = $derived.by(() => {
+		let added = 0;
+		let removed = 0;
+		let changed = 0;
+		for (const r of rows) {
+			if (r.status === 'added') added++;
+			else if (r.status === 'removed') removed++;
+			else if (r.status === 'changed') changed++;
+		}
+		return { added, removed, changed, totalChanges: added + removed + changed };
+	});
+
+	const filteredRows = $derived(changesOnly ? rows.filter((r) => r.status !== 'unchanged') : rows);
+
 	const ROW_PX = 28;
 	let scrollEl: HTMLDivElement | null = $state(null);
 	let scrollTop = $state(0);
 	let clientHeight = $state(400);
 
 	const win = $derived(
-		computeVirtualWindow(rows.length, scrollTop, clientHeight, { rowPx: ROW_PX })
+		computeVirtualWindow(filteredRows.length, scrollTop, clientHeight, { rowPx: ROW_PX })
 	);
-	const visibleRows = $derived(win.virtualized ? rows.slice(win.startIdx, win.endIdx) : rows);
+	const visibleRows = $derived(
+		win.virtualized ? filteredRows.slice(win.startIdx, win.endIdx) : filteredRows
+	);
 
 	$effect(() => {
-		void rows;
+		void filteredRows;
 		if (scrollEl) scrollEl.scrollTop = 0;
 		scrollTop = 0;
 	});
 </script>
 
 <div
-	class="flex items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
+	class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
 	style="border-color: var(--color-border); color: var(--color-fg-muted);"
 >
-	<span>{rows.length} path{rows.length === 1 ? '' : 's'}</span>
-	<div
-		class="inline-flex overflow-hidden rounded-md border"
-		style="border-color: var(--color-border);"
-		role="group"
-		aria-label="Community display mode"
-	>
+	<div class="flex flex-wrap items-center gap-2">
+		<span>
+			{filteredRows.length} path{filteredRows.length === 1 ? '' : 's'}
+		</span>
+		{#if diffCounts.added > 0}
+			<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">+{diffCounts.added}</span>
+		{/if}
+		{#if diffCounts.removed > 0}
+			<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">-{diffCounts.removed}</span>
+		{/if}
+		{#if diffCounts.changed > 0}
+			<span class="lg-badge lg-badge-warning !px-1.5 !py-0 text-[10px]">~{diffCounts.changed}</span>
+		{/if}
+	</div>
+	<div class="flex items-center gap-2">
 		<button
 			type="button"
-			class="px-2 py-0.5 text-[11px]"
-			class:font-semibold={$communityDisplayMode === 'decoded'}
-			style:background-color={$communityDisplayMode === 'decoded'
-				? 'var(--color-bg-inset)'
-				: 'transparent'}
-			onclick={() => communityDisplayMode.set('decoded')}
+			class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
+			class:font-semibold={changesOnly}
+			style="border-color: {changesOnly
+				? 'var(--color-accent)'
+				: 'var(--color-border)'}; background-color: {changesOnly
+				? 'color-mix(in oklab, var(--color-accent) 16%, transparent)'
+				: 'transparent'}; color: {changesOnly ? 'var(--color-accent)' : 'var(--color-fg-muted)'};"
+			aria-pressed={changesOnly}
+			onclick={() => (changesOnly = !changesOnly)}
 		>
-			Decoded
+			Changes only
 		</button>
-		<button
-			type="button"
-			class="px-2 py-0.5 text-[11px]"
-			class:font-semibold={$communityDisplayMode === 'raw'}
-			style:background-color={$communityDisplayMode === 'raw'
-				? 'var(--color-bg-inset)'
-				: 'transparent'}
-			onclick={() => communityDisplayMode.set('raw')}
+		<div
+			class="inline-flex overflow-hidden rounded-md border"
+			style="border-color: var(--color-border);"
+			role="group"
+			aria-label="Community display mode"
 		>
-			Raw
-		</button>
+			<button
+				type="button"
+				class="px-2 py-0.5 text-[11px]"
+				class:font-semibold={$communityDisplayMode === 'decoded'}
+				style:background-color={$communityDisplayMode === 'decoded'
+					? 'var(--color-bg-inset)'
+					: 'transparent'}
+				onclick={() => communityDisplayMode.set('decoded')}
+			>
+				Labels
+			</button>
+			<button
+				type="button"
+				class="px-2 py-0.5 text-[11px]"
+				class:font-semibold={$communityDisplayMode === 'raw'}
+				style:background-color={$communityDisplayMode === 'raw'
+					? 'var(--color-bg-inset)'
+					: 'transparent'}
+				onclick={() => communityDisplayMode.set('raw')}
+			>
+				Numeric
+			</button>
+		</div>
 	</div>
 </div>
 
@@ -176,6 +223,13 @@
 		<tbody>
 			{#if win.padTopPx > 0}
 				<tr aria-hidden="true" style="height: {win.padTopPx}px;"><td colspan="9"></td></tr>
+			{/if}
+			{#if filteredRows.length === 0}
+				<tr class="border-t" style="border-color: var(--color-border);">
+					<td colspan="9" class="px-4 py-6 text-center" style="color: var(--color-fg-muted);">
+						No differences found.
+					</td>
+				</tr>
 			{/if}
 			{#each visibleRows as r (r.key)}
 				{@const row = r.new || r.old}

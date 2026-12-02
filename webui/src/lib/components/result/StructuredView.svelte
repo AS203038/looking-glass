@@ -69,7 +69,7 @@
 					{:else if compareParsed.kind === 'bgp_summary'}
 						<BGPSummaryView summary={compareParsed.data} {routerId} />
 					{:else if compareParsed.kind === 'bgp_paths'}
-						<BGPPathsView paths={compareParsed.data} />
+						<BGPPathsView paths={compareParsed.data} {routerId} />
 					{/if}
 				{:else}
 					<div
@@ -97,7 +97,13 @@
 					{:else if parsed.kind === 'bgp_summary'}
 						<BGPSummaryView summary={parsed.data} {routerId} />
 					{:else if parsed.kind === 'bgp_paths'}
-						<BGPPathsView paths={parsed.data} {nextPageToken} {loadingMore} {onLoadMore} />
+						<BGPPathsView
+							paths={parsed.data}
+							{routerId}
+							{nextPageToken}
+							{loadingMore}
+							{onLoadMore}
+						/>
 					{/if}
 				{:else}
 					<div
@@ -119,7 +125,7 @@
 		{:else if parsed.kind === 'bgp_summary'}
 			<BGPSummaryView summary={parsed.data} {routerId} />
 		{:else if parsed.kind === 'bgp_paths'}
-			<BGPPathsView paths={parsed.data} {nextPageToken} {loadingMore} {onLoadMore} />
+			<BGPPathsView paths={parsed.data} {routerId} {nextPageToken} {loadingMore} {onLoadMore} />
 		{/if}
 	</div>
 {/if}
