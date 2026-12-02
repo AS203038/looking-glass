@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/AS203038/looking-glass/pkg/utils"
 )
@@ -63,15 +64,109 @@ func ConfigInjector(cfg utils.WebConfig) http.Handler {
 	}
 	envjson, _ := json.Marshal(envobj)
 	envjs := []byte("export const env = " + string(envjson))
-	etag := fmt.Sprintf("\"%x\"", sha256.Sum256(envjs))
+	return etagHandler("application/javascript", envjs)
+}
+
+// ManifestIcon describes a single icon entry in [WebManifest].
+type ManifestIcon struct {
+	// Src is the icon URL path.
+	Src string `json:"src"`
+	// Sizes specifies the pixel dimensions (e.g. "192x192").
+	Sizes string `json:"sizes"`
+	// Type is the icon MIME type.
+	Type string `json:"type"`
+	// Purpose declares intended icon usage (e.g. "any").
+	Purpose string `json:"purpose,omitempty"`
+}
+
+// WebManifest is the JSON shape serialised into `/site.webmanifest`.
+type WebManifest struct {
+	// ID uniquely identifies the web application scope.
+	ID string `json:"id"`
+	// Name is the full application name shown during installation.
+	Name string `json:"name"`
+	// ShortName is the compact label used under home-screen/launcher icons.
+	ShortName string `json:"short_name"`
+	// Description summarizes the application's purpose.
+	Description string `json:"description"`
+	// StartURL is the navigation path loaded when launched from an icon.
+	StartURL string `json:"start_url"`
+	// Scope restricts navigation considered part of the installed app.
+	Scope string `json:"scope"`
+	// Display controls the browser chrome presentation mode.
+	Display string `json:"display"`
+	// ThemeColor sets the default OS toolbar/titlebar color.
+	ThemeColor string `json:"theme_color"`
+	// BackgroundColor sets the splash screen background color.
+	BackgroundColor string `json:"background_color"`
+	// Icons lists the available application icons.
+	Icons []ManifestIcon `json:"icons"`
+}
+
+func manifestNames(cfg utils.WebConfig) (name, shortName string) {
+	title := strings.TrimSpace(cfg.Title)
+	header := strings.TrimSpace(cfg.Header.Text)
+	if title == "" && header == "" {
+		return "Looking Glass", "LG"
+	}
+	if title != "" {
+		name = title
+	} else {
+		name = header
+	}
+	if len([]rune(name)) <= 12 {
+		return name, name
+	}
+	if header != "" && len([]rune(header)) < len([]rune(name)) {
+		return name, header
+	}
+	return name, name
+}
+
+// ManifestInjector builds the `/site.webmanifest` handler using operator branding
+// from cfg. The response body and content-hash ETag are precomputed at
+// construction time and reused per request.
+func ManifestInjector(cfg utils.WebConfig) http.Handler {
+	name, shortName := manifestNames(cfg)
+	manifest := WebManifest{
+		ID:              "/",
+		Name:            name,
+		ShortName:       shortName,
+		Description:     "Network diagnostic looking glass for BGP, ping, and traceroute queries.",
+		StartURL:        "/",
+		Scope:           "/",
+		Display:         "standalone",
+		ThemeColor:      "#1e1e2e",
+		BackgroundColor: "#1e1e2e",
+		Icons: []ManifestIcon{
+			{
+				Src:     "/android-chrome-192x192.png",
+				Sizes:   "192x192",
+				Type:    "image/png",
+				Purpose: "any",
+			},
+			{
+				Src:     "/android-chrome-512x512.png",
+				Sizes:   "512x512",
+				Type:    "image/png",
+				Purpose: "any",
+			},
+		},
+	}
+	body, _ := json.Marshal(manifest)
+	return etagHandler("application/manifest+json", body)
+}
+
+func etagHandler(contentType string, body []byte) http.Handler {
+	etag := fmt.Sprintf("\"%x\"", sha256.Sum256(body))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("ETag", etag)
 		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Write(envjs)
+		w.Write(body)
 	})
 }

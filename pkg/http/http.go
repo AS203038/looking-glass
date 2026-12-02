@@ -76,6 +76,7 @@ func loggingHandler(h http.Handler) http.Handler {
 		v := utils.Version()
 		staticCacheable := (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 			r.URL.Path != "/_app/env.js" &&
+			r.URL.Path != "/site.webmanifest" &&
 			r.URL.Path != "/.well-known/bgp-communities.json"
 		if staticCacheable && v != "untracked" && r.Header.Get("If-None-Match") == v {
 			wr.WriteHeader(http.StatusNotModified)
@@ -257,6 +258,7 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 	}
 	if cfg.Web.Enabled {
 		mux.Handle("/_app/env.js", webui.ConfigInjector(cfg.Web))
+		mux.Handle("/site.webmanifest", webui.ManifestInjector(cfg.Web))
 		mux.Handle("/", http.FileServerFS(webfs))
 	}
 	corsHandler := cors.New(cors.Options{
