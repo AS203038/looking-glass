@@ -147,14 +147,14 @@ Single proto file (`lookingglass/v0/lookingglass.proto`) generates Go *and* Type
 | Goroutine kind            | Lifetime              | Synchronisation                                                                       |
 | ------------------------- | --------------------- | ------------------------------------------------------------------------------------- |
 | HTTP request handlers     | One per request       | Stateless — each request is independent; streaming RPCs attach a per-stream `streamWatchdog`. |
-| Health-check ticker       | One process-wide      | Reads/writes `HealthCheck` fields on each `RouterInstance` (single writer per router). |
+| Health-check loop         | One process-wide (+ bounded sweep workers) | Immediately runs one coordinated startup sweep, then sweeps every 60s; updates `HealthCheck` via `sync.RWMutex`. |
 | Async cache writes        | One per cache miss    | Synchronous/async Redis SET; errors logged.                                           |
 | BMP TCP listener & peers  | Process / peer session | Optional (`bmp.enabled: true`); bounded per-connection reader writing to Redis keys. |
 | Sentry flush on shutdown  | One                   | Internal to `sentry-go`.                                                              |
 
 There is **no shared mutable state** between request handlers. `RouterMap` is populated once at startup and treated as immutable thereafter; `_routers` in `pkg/routers` likewise. This is the property that makes the server horizontally scalable: replicas share nothing except (optionally) the Redis cache.
 
-The HealthCheck struct is technically read concurrently from RPC handlers and written concurrently from the ticker, but it holds only scalar values (`bool`, `time.Time`), so Go's memory model makes the race benign in practice — readers may see a slightly stale snapshot, never a torn struct.
+`HealthCheck` is protected by an internal `sync.RWMutex`, so `GetRouters` RPC handlers can take consistent, race-free snapshots (`Snapshot()`) concurrently with the health-check sweep (`Set()`).
 
 ## Request lifecycle (`PingStream` / `Ping` example)
 

@@ -62,6 +62,7 @@ func TestMuxErrorsHaveCodeAndMessage(t *testing.T) {
 	mux := http.NewServeMux()
 	done := Mux(ctx, mux, rts)
 	t.Cleanup(func() { cancel(); <-done })
+	waitForInitialHealthcheck(t, rts...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -168,6 +169,7 @@ func TestMuxClientDisconnectFreesPoolSlot(t *testing.T) {
 	mux := http.NewServeMux()
 	done := Mux(ctx, mux, rts)
 	t.Cleanup(func() { cancel(); <-done })
+	waitForInitialHealthcheck(t, rts...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -262,6 +264,7 @@ func TestMuxSSHCommandTimeout(t *testing.T) {
 	mux := http.NewServeMux()
 	done := Mux(ctx, mux, rts)
 	t.Cleanup(func() { cancel(); <-done })
+	waitForInitialHealthcheck(t, rts...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
