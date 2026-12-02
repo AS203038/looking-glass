@@ -40,6 +40,30 @@ logging:                                                                  # Logg
         yaml: info                                                        #     yaml: router-template YAML loader
         tpl: info                                                         #     tpl: vendor-template command rendering
         parse: info                                                       #     parse: textfsm/native_json/builtin output parsers
+        communities: info                                                 #     communities: draft-ietf-grow-yang-bgp-communities-10 decoder & discovery
+
+communities:                                                              # BGP Community Decoding & Discovery (draft-ietf-grow-yang-bgp-communities-10)
+    enabled: true                                                         #   Enable community decoding (default: true)
+    local_dir: "/etc/looking-glass/communities"                           #   Directory of *.yaml/*.yml/*.json draft-10 definitions (optional)
+    files: []                                                             #   Explicit list of local draft-10 YAML/JSON files (optional)
+    refresh_interval: "5m"                                                #   Periodic reload interval for local files (optional)
+    well_known_iana: true                                                 #   Enable built-in IANA/RFC well-known communities (default: true)
+    rpki_cdr:                                                             #   RPKI Community Definition Reference (CDR) discovery (optional)
+        enabled: false                                                    #     Enable RPKI CDR ingestion
+        feed_url: ""                                                      #     HTTP(S) Relying Party JSON CDR export URL (optional)
+        feed_file: ""                                                     #     Local Relying Party JSON CDR export file (optional)
+        cdr_dir: ""                                                       #     Directory of signed .cdr DER/CMS files (optional)
+        refresh_interval: "30m"                                           #     Periodic refresh interval for CDR feed/dir
+    well_known_http:                                                      #   HTTP /.well-known/bgp-communities.json discovery (optional)
+        enabled: false                                                    #     Enable HTTPS /.well-known/bgp-communities.json discovery
+        domains: {}                                                       #     Explicit ASN -> hostname/URL map, e.g. { 64497: "example.net" }
+        resolver: "none"                                                  #     Automatic ASN->website resolver: none | peeringdb | rdap
+        cache_ttl: "6h"                                                   #     Positive cache lifetime for discovered definitions
+        negative_ttl: "1h"                                                #     Negative cache lifetime for missing/failed lookups
+    publish:                                                              #   Publish local definitions at /.well-known/bgp-communities.json (optional)
+        enabled: false                                                    #     Enable /.well-known/bgp-communities.json HTTP endpoint
+        source_file: ""                                                   #     Local file path/basename to publish (optional)
+        asn: 0                                                            #     Or select local document matching this ASN (optional)
 
 redis:                                                                    #   Redis Cache Settings
     enabled: true                                                         #     Enable or disable cache

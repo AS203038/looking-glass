@@ -6,6 +6,8 @@ import (
 	"crypto/rsa"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
+	"github.com/AS203038/looking-glass/pkg/communities"
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"github.com/AS203038/looking-glass/pkg/routers"
 	"github.com/AS203038/looking-glass/pkg/utils"
@@ -1059,5 +1062,79 @@ func TestBGPPeerRoutesBMPPagination(t *testing.T) {
 	}
 	if page2.GetNextPageToken() != "" || len(page2.GetParsed().GetPaths()) != 1 {
 		t.Fatalf("page2 NextPageToken=%q paths=%d, want empty and 1", page2.GetNextPageToken(), len(page2.GetParsed().GetPaths()))
+	}
+}
+
+// TestCommunitiesRPCsAndRouteEnrichment verifies ListCommunityDefinitions
+// and automatic BGPPaths.community_metadata enrichment on path-returning RPCs.
+func TestCommunitiesRPCsAndRouteEnrichment(t *testing.T) {
+	dir := t.TempDir()
+	yamlDoc := `
+autonomous-system-id: 203038
+contact:
+  - email-address: "noc@as203038.net"
+    organization: "AS203038"
+large:
+  - name: "IX-LOC"
+    category: "informational"
+    description: "Route learned at IX"
+    global-admin: 203038
+    local-data-part-1:
+      field:
+        - name: "Type"
+          pattern: "1"
+          description: "IX"
+    local-data-part-2:
+      field:
+        - name: "City"
+          pattern: "100"
+          description: "Frankfurt"
+`
+	if err := os.WriteFile(filepath.Join(dir, "as203038.yaml"), []byte(yamlDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := communities.NewResolver(communities.Options{
+		Enabled:       true,
+		LocalDir:      dir,
+		WellKnownIANA: true,
+	}, nil)
+	SetCommunityResolver(res)
+	defer SetCommunityResolver(nil)
+
+	server := newServer(NewLookingGlassService(context.Background(), utils.RouterMap{}))
+	cli := lookingglassconnect.NewLookingGlassServiceClient(connect.NewClient(connectinprocess.New(server)))
+
+	listResp, err := cli.ListCommunityDefinitions(context.Background(), &pb.ListCommunityDefinitionsRequest{
+		Query: "Frankfurt",
+		Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("ListCommunityDefinitions: %v", err)
+	}
+	if len(listResp.GetDefinitions()) != 1 || listResp.GetDefinitions()[0].GetPatternExample() != "203038:1:100" {
+		t.Errorf("unexpected ListCommunityDefinitions: %+v", listResp.GetDefinitions())
+	}
+
+	bp := &pb.BGPPaths{
+		Paths: []*pb.BGPPath{
+			{
+				Prefix:           "203.0.113.0/24",
+				Communities:      []string{"65535:666", "65535:65281", "64499:1"},
+				LargeCommunities: []string{"203038:1:100"},
+			},
+		},
+	}
+	enrichBGPPaths(context.Background(), bp)
+	if bp.GetCommunityMetadata()["65535:666"].GetDisplayLabel() != "BLACKHOLE" {
+		t.Errorf("missing BLACKHOLE metadata: %+v", bp.GetCommunityMetadata())
+	}
+	if bp.GetCommunityMetadata()["65535:65281"].GetDisplayLabel() != "NO_EXPORT" {
+		t.Errorf("missing NO_EXPORT metadata: %+v", bp.GetCommunityMetadata())
+	}
+	if bp.GetCommunityMetadata()["203038:1:100"].GetDisplayLabel() != "IX · Frankfurt" {
+		t.Errorf("missing 203038:1:100 metadata: %+v", bp.GetCommunityMetadata())
+	}
+	if _, ok := bp.GetCommunityMetadata()["64499:1"]; ok {
+		t.Errorf("unknown community should not have metadata entry")
 	}
 }

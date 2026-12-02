@@ -1,11 +1,13 @@
 SHELL          := /usr/bin/env bash
 .SHELLFLAGS    := -eu -o pipefail -c
+.DELETE_ON_ERROR:
 
 GO             ?= go
 PNPM           ?= pnpm
 BUF            ?= buf
 DOCKER         ?= docker
 
+MODULE         := github.com/AS203038/looking-glass
 ROOT_DIR       := $(abspath $(CURDIR))
 WEBUI_DIR      := $(ROOT_DIR)/webui
 PROTO_DIR      := $(ROOT_DIR)/protobuf
@@ -17,40 +19,72 @@ SERVER_BIN     := $(ROOT_DIR)/looking-glass
 CLI_BIN        := $(ROOT_DIR)/lg-cli
 
 VERSION        ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "untracked")
+VERSION        := $(VERSION)
 
-GO_LDFLAGS_SERVER := -X github.com/AS203038/looking-glass/pkg/utils.release=$(VERSION)
-GO_LDFLAGS_CLI    := -X main.Version=$(VERSION)
-GOFLAGS           ?=
-GOTOOLCHAIN       := auto
-FUZZTIME          ?= 250000x
+GOTOOLCHAIN    ?= auto
+export GOTOOLCHAIN
+
+GOFLAGS        ?=
+GO_BUILD_FLAGS ?= -trimpath
+GO_LDFLAGS     ?= -s -w
+GO_LDFLAGS_SERVER := $(GO_LDFLAGS) -X $(MODULE)/pkg/utils.release=$(VERSION)
+GO_LDFLAGS_CLI    := $(GO_LDFLAGS) -X main.Version=$(VERSION)
+
+FUZZTIME       ?= 250000x
+ARGS           ?=
+COVERAGE_FILE  ?= coverage.out
 
 IMAGE_NAME     ?= looking-glass
 IMAGE_TAG      ?= $(VERSION)
+DOCKER_PLATFORM ?=
+CONFIG_FILE    ?= $(ROOT_DIR)/config.yaml
+PORT           ?= 8080
 
+ifeq ($(or $(NO_COLOR),$(filter dumb,$(TERM))),)
 CYAN  := \033[36m
 BOLD  := \033[1m
 RESET := \033[0m
+else
+CYAN  :=
+BOLD  :=
+RESET :=
+endif
+
+define _with_gobin
+gobin="$$($(GO) env GOBIN 2>/dev/null || true)"; \
+gopath="$$($(GO) env GOPATH 2>/dev/null || true)"; \
+[ -n "$$gobin" ] && PATH="$$gobin:$$PATH"; \
+[ -n "$$gopath" ] && PATH="$$gopath/bin:$$PATH"; \
+export PATH
+endef
 
 .DEFAULT_GOAL := help
 .PHONY: help
 help: ## Show this help message
 	@printf "$(BOLD)Looking Glass - Makefile$(RESET)\n\n"
-	@printf "Usage:\n  make $(CYAN)<target>$(RESET)\n\n"
-	@printf "Targets:\n"
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / { \
-		printf "  $(CYAN)%-22s$(RESET) %s\n", $$1, $$2 \
-	}' $(MAKEFILE_LIST) | sort
-	@printf "\nUseful variables:\n"
-	@printf "  $(CYAN)VERSION$(RESET)     Version string baked into binaries (default: $(VERSION))\n"
-	@printf "  $(CYAN)IMAGE_NAME$(RESET)  Docker image name (default: $(IMAGE_NAME))\n"
-	@printf "  $(CYAN)IMAGE_TAG$(RESET)   Docker image tag (default: $(IMAGE_TAG))\n"
+	@printf "Usage:\n  make $(CYAN)<target>$(RESET)\n"
+	@awk 'BEGIN {FS = ":.*## "} \
+		/^##@/ { printf "\n$(BOLD)%s$(RESET)\n", substr($$0, 5); next } \
+		/^[a-zA-Z0-9_.-]+:.*## / { printf "  $(CYAN)%-22s$(RESET) %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+	@printf "\n$(BOLD)Useful variables$(RESET)\n"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "VERSION" "Version string baked into binaries (default: $(VERSION))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "FUZZTIME" "Go fuzz budget per target (default: $(FUZZTIME))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "GOFLAGS" "Extra flags passed to go build (default: '$(GOFLAGS)')"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "GO_LDFLAGS" "Base -ldflags for Go binaries (default: '$(GO_LDFLAGS)')"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "IMAGE_NAME" "Docker image name (default: $(IMAGE_NAME))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "IMAGE_TAG" "Docker image tag (default: $(IMAGE_TAG))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "DOCKER_PLATFORM" "Optional Docker build platform (e.g. linux/arm64)"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "CONFIG_FILE" "Config file mounted by docker-run (default: $(CONFIG_FILE))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "PORT" "Host port mapped by docker-run (default: $(PORT))"
 
 .PHONY: version
 version: ## Print computed version
 	@echo "$(VERSION)"
 
+##@ Dependencies & Codegen
+
 .PHONY: install
-install: install-go install-proto install-webui install-tools ## Install all dependencies
+install: install-go install-webui install-tools ## Install all dependencies
 
 .PHONY: install-go
 install-go: ## Download Go module dependencies
@@ -70,125 +104,95 @@ install-tools: ## Install developer CLI tools (buf)
 	@printf "$(BOLD)>> Installing developer tools$(RESET)\n"
 	$(GO) install github.com/bufbuild/buf/cmd/buf@latest
 
-.PHONY: generate
-generate: proto ## Run all code generation
-
 .PHONY: ensure-buf
 ensure-buf:
-	@command -v $(BUF) >/dev/null 2>&1 || { \
+	@$(_with_gobin); \
+	command -v "$(BUF)" >/dev/null 2>&1 || { \
 		printf "$(BOLD)>> Installing developer tools (buf)$(RESET)\n"; \
 		$(GO) install github.com/bufbuild/buf/cmd/buf@latest; \
 	}
 
+.PHONY: generate
+generate: proto ## Run all code generation
+
 .PHONY: proto
 proto: ensure-buf ## Generate Go and TypeScript code from .proto files
 	@printf "$(BOLD)>> Generating protobuf code$(RESET)\n"
-	cd $(PROTO_DIR) && $(BUF) generate
+	@$(_with_gobin); \
+	cd "$(PROTO_DIR)" && "$(BUF)" generate
 
 .PHONY: proto-lint
 proto-lint: ensure-buf ## Lint .proto files
-	cd $(PROTO_DIR) && $(BUF) lint
+	@$(_with_gobin); \
+	cd "$(PROTO_DIR)" && "$(BUF)" lint
 
 .PHONY: proto-format
 proto-format: ensure-buf ## Format .proto files in place
-	cd $(PROTO_DIR) && $(BUF) format -w
+	@$(_with_gobin); \
+	cd "$(PROTO_DIR)" && "$(BUF)" format -w
 
-.PHONY: dev-webui
-dev-webui: ## Run the SvelteKit dev server (hot reload)
-	@printf "$(BOLD)>> Starting webui dev server$(RESET)\n"
-	cd $(WEBUI_DIR) && $(PNPM) run dev
+.PHONY: tidy
+tidy: ## Run go mod tidy
+	$(GO) mod tidy
+
+##@ Build & Run
+
+.PHONY: ensure-dist
+ensure-dist:
+	@mkdir -p "$(DIST_DIR)"
+	@if [ -z "$$(ls -A "$(DIST_DIR)")" ]; then touch "$(DIST_DIR)/.gitkeep"; fi
 
 .PHONY: build-webui
 build-webui: ## Build the webui (output goes to cmd/server/dist)
 	@printf "$(BOLD)>> Building webui$(RESET)\n"
-	cd $(WEBUI_DIR) && $(PNPM) run build
-
-.PHONY: check-webui
-check-webui: ## Run svelte-check / typescript type checks
-	cd $(WEBUI_DIR) && $(PNPM) run check
-
-.PHONY: lint-webui
-lint-webui: ## Run prettier + eslint checks
-	cd $(WEBUI_DIR) && $(PNPM) run lint
-
-.PHONY: test-webui
-test-webui: ## Run webui component tests with vitest
-	cd $(WEBUI_DIR) && $(PNPM) run test
-
-.PHONY: format-webui
-format-webui: ## Format webui sources with prettier
-	cd $(WEBUI_DIR) && $(PNPM) run format
-
-.PHONY: preview-webui
-preview-webui: ## Preview the production webui build
-	cd $(WEBUI_DIR) && $(PNPM) run preview
+	$(PNPM) --dir "$(WEBUI_DIR)" run build
 
 .PHONY: build-server
-build-server: $(DIST_DIR) ## Build the server binary (requires webui build)
+build-server: ensure-dist ## Build the server binary (requires webui build)
 	@printf "$(BOLD)>> Building server binary$(RESET)\n"
-	CGO_ENABLED=0 GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) build $(GOFLAGS) \
+	CGO_ENABLED=0 $(GO) build $(GO_BUILD_FLAGS) $(GOFLAGS) \
 		-ldflags="$(GO_LDFLAGS_SERVER)" \
-		-o $(SERVER_BIN) ./cmd/server
-
-$(DIST_DIR):
-	@mkdir -p $(DIST_DIR)
-	@touch $(DIST_DIR)/.gitkeep
-
-.PHONY: dev-server
-dev-server: $(DIST_DIR) ## Run the server from sources (without embedded UI)
-	@printf "$(BOLD)>> Running server$(RESET)\n"
-	$(GO) run ./cmd/server
-
-.PHONY: run
-run: build ## Build everything and run the resulting binary
-	$(SERVER_BIN)
+		-o "$(SERVER_BIN)" ./cmd/server
 
 .PHONY: build-cli
 build-cli: ## Build the lg-cli binary
 	@printf "$(BOLD)>> Building lg-cli$(RESET)\n"
-	CGO_ENABLED=0 GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) build $(GOFLAGS) \
+	CGO_ENABLED=0 $(GO) build $(GO_BUILD_FLAGS) $(GOFLAGS) \
 		-ldflags="$(GO_LDFLAGS_CLI)" \
-		-o $(CLI_BIN) ./cmd/cli
+		-o "$(CLI_BIN)" ./cmd/cli
+
+.PHONY: build
+build: build-webui ## Build webui + server + cli (production artifact)
+	@$(MAKE) --no-print-directory build-server build-cli
+
+.PHONY: all
+all: install generate build ## Install deps, generate code, and build everything
+
+.PHONY: run
+run: build ## Build everything and run the resulting binary
+	"$(SERVER_BIN)"
+
+##@ Development
+
+.PHONY: dev-webui
+dev-webui: ## Run the SvelteKit dev server (hot reload)
+	@printf "$(BOLD)>> Starting webui dev server$(RESET)\n"
+	$(PNPM) --dir "$(WEBUI_DIR)" run dev
+
+.PHONY: preview-webui
+preview-webui: ## Preview the production webui build
+	$(PNPM) --dir "$(WEBUI_DIR)" run preview
+
+.PHONY: dev-server
+dev-server: ensure-dist ## Run the server from sources (without embedded UI)
+	@printf "$(BOLD)>> Running server$(RESET)\n"
+	$(GO) run ./cmd/server
 
 .PHONY: dev-cli
 dev-cli: ## Run the CLI from sources (pass args via ARGS="...")
 	$(GO) run ./cmd/cli $(ARGS)
 
-.PHONY: build
-build: build-webui build-server build-cli ## Build webui + server + cli (production artifact)
-
-.PHONY: all
-all: install generate build ## Install deps, generate code, and build everything
-
-.PHONY: test
-test: test-go test-fuzz test-webui ## Run all tests (including fuzz tests and webui tests)
-
-.PHONY: test-go
-test-go: $(DIST_DIR) ## Run Go standard tests with the race detector
-	@printf "$(BOLD)>> Running Go standard tests$(RESET)\n"
-	CGO_ENABLED=1 GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) test -race ./...
-
-.PHONY: test-fuzz
-test-fuzz: $(DIST_DIR) ## Run all Go fuzz tests sequentially
-	@printf "$(BOLD)>> Running Go fuzzers (fuzztime=$(FUZZTIME))$(RESET)\n"
-	@for pkg in $$(GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) list ./...); do \
-		fuzzers=$$(GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) test -list='^Fuzz' "$$pkg" 2>/dev/null | grep '^Fuzz' || true); \
-		for fuzz in $$fuzzers; do \
-			printf "$(CYAN)Fuzzing $$fuzz in $$pkg...$(RESET)\n"; \
-			GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) test -run='^$$' -fuzz="^$$fuzz$$" -fuzztime=$(FUZZTIME) "$$pkg" || exit 1; \
-		done; \
-	done
-
-.PHONY: test-cover
-test-cover: $(DIST_DIR) ## Run Go tests with coverage
-	GOTOOLCHAIN=$(GOTOOLCHAIN) $(GO) test -cover ./...
-
-.PHONY: lint
-lint: lint-go lint-webui proto-lint ## Run all linters
-
-.PHONY: lint-go
-lint-go: $(DIST_DIR) ## Run go vet
-	$(GO) vet ./...
+##@ Quality & Tests
 
 .PHONY: fmt
 fmt: fmt-go format-webui proto-format ## Format all sources
@@ -197,39 +201,115 @@ fmt: fmt-go format-webui proto-format ## Format all sources
 fmt-go: ## Run gofmt on Go sources
 	gofmt -s -w cmd pkg
 
-.PHONY: tidy
-tidy: ## Run go mod tidy
-	$(GO) mod tidy
+.PHONY: format-webui
+format-webui: ## Format webui sources with prettier
+	$(PNPM) --dir "$(WEBUI_DIR)" run format
+
+.PHONY: fmt-check
+fmt-check: fmt-check-go fmt-check-proto ## Check formatting across Go and protobuf sources
+
+.PHONY: fmt-check-go
+fmt-check-go: ## Check Go source formatting without modifying files
+	@unformatted="$$(gofmt -s -l cmd pkg)"; \
+	if [ -n "$$unformatted" ]; then \
+		printf "Unformatted Go files (run 'make fmt'):\n%s\n" "$$unformatted" >&2; \
+		exit 1; \
+	fi
+
+.PHONY: fmt-check-proto
+fmt-check-proto: ensure-buf ## Check .proto formatting without modifying files
+	@$(_with_gobin); \
+	cd "$(PROTO_DIR)" && "$(BUF)" format -d --exit-code
+
+.PHONY: lint
+lint: lint-go lint-webui check-webui proto-lint ## Run all linters and type checks
+
+.PHONY: lint-go
+lint-go: ensure-dist ## Run go vet
+	$(GO) vet ./...
+
+.PHONY: lint-webui
+lint-webui: ## Run prettier + eslint checks
+	$(PNPM) --dir "$(WEBUI_DIR)" run lint
+
+.PHONY: check-webui
+check-webui: ## Run svelte-check / typescript type checks
+	$(PNPM) --dir "$(WEBUI_DIR)" run check
+
+.PHONY: test
+test: test-go test-fuzz test-webui ## Run all tests (including fuzz tests and webui tests)
+
+.PHONY: test-go
+test-go: ensure-dist ## Run Go standard tests with the race detector
+	@printf "$(BOLD)>> Running Go standard tests$(RESET)\n"
+	CGO_ENABLED=1 $(GO) test -race ./...
+
+.PHONY: test-fuzz
+test-fuzz: ensure-dist ## Run all Go fuzz tests sequentially
+	@printf "$(BOLD)>> Running Go fuzzers (fuzztime=$(FUZZTIME))$(RESET)\n"
+	@for pkg in $$($(GO) list ./...); do \
+		out="$$($(GO) test -list='^Fuzz' "$$pkg")"; \
+		fuzzers="$$(printf '%s\n' "$$out" | grep '^Fuzz' || true)"; \
+		for fuzz in $$fuzzers; do \
+			printf "$(CYAN)Fuzzing $$fuzz in $$pkg...$(RESET)\n"; \
+			$(GO) test -run='^$$' -fuzz="^$$fuzz$$" -fuzztime="$(FUZZTIME)" "$$pkg" || exit 1; \
+		done; \
+	done
+
+.PHONY: test-cover
+test-cover: ensure-dist ## Run Go tests with coverage
+	@printf "$(BOLD)>> Running Go tests with coverage$(RESET)\n"
+	$(GO) test -covermode=atomic -coverprofile="$(COVERAGE_FILE)" ./...
+	@$(GO) tool cover -func="$(COVERAGE_FILE)" | tail -n 1
+
+.PHONY: test-webui
+test-webui: ## Run webui component tests with vitest
+	$(PNPM) --dir "$(WEBUI_DIR)" run test
 
 .PHONY: check
-check: lint test ## Run all checks (lint + tests)
+check: fmt-check lint test ## Run all checks (fmt-check + lint + tests)
+
+##@ Docker
 
 .PHONY: docker-build
 docker-build: ## Build the Docker image
 	@printf "$(BOLD)>> Building Docker image $(IMAGE_NAME):$(IMAGE_TAG)$(RESET)\n"
-	$(DOCKER) build \
-		--build-arg VERSION=$(VERSION) \
-		-t $(IMAGE_NAME):$(IMAGE_TAG) \
-		-t $(IMAGE_NAME):latest \
-		.
+	@args=(--build-arg "VERSION=$(VERSION)" -t "$(IMAGE_NAME):$(IMAGE_TAG)"); \
+	if [ "$(IMAGE_TAG)" != "latest" ]; then \
+		args+=(-t "$(IMAGE_NAME):latest"); \
+	fi; \
+	if [ -n "$(DOCKER_PLATFORM)" ]; then \
+		args+=(--platform "$(DOCKER_PLATFORM)"); \
+	fi; \
+	DOCKER_BUILDKIT=1 $(DOCKER) build "$${args[@]}" "$(ROOT_DIR)"
 
 .PHONY: docker-run
-docker-run: ## Run the Docker image (requires ./config.yaml)
+docker-run: ## Run the Docker image (requires CONFIG_FILE, default ./config.yaml)
+	@if [ ! -f "$(CONFIG_FILE)" ]; then \
+		printf "Error: config file not found: %s\n" "$(CONFIG_FILE)" >&2; \
+		printf "Copy example.config.yaml to config.yaml or pass CONFIG_FILE=/path/to/config.yaml\n" >&2; \
+		exit 1; \
+	fi
 	$(DOCKER) run --rm -it \
-		-p 8080:8080 \
-		-v $(ROOT_DIR)/config.yaml:/config.yaml:ro \
-		$(IMAGE_NAME):$(IMAGE_TAG)
+		--read-only \
+		--cap-drop=ALL \
+		--security-opt=no-new-privileges:true \
+		-p "$(PORT):8080" \
+		-v "$(CONFIG_FILE):/config.yaml:ro" \
+		"$(IMAGE_NAME):$(IMAGE_TAG)"
+
+##@ Cleanup
 
 .PHONY: clean
-clean: ## Remove build artifacts (binaries, webui dist, node_modules caches)
+clean: ## Remove build artifacts (binaries, coverage, webui dist)
 	@printf "$(BOLD)>> Cleaning build artifacts$(RESET)\n"
-	rm -f $(SERVER_BIN) $(CLI_BIN)
-	rm -rf $(DIST_DIR)
-	rm -rf $(WEBUI_DIR)/.svelte-kit $(WEBUI_DIR)/build
+	rm -f "$(SERVER_BIN)" "$(CLI_BIN)" "$(COVERAGE_FILE)"
+	rm -rf "$(DIST_DIR)" "$(WEBUI_DIR)/.svelte-kit" "$(WEBUI_DIR)/build" "$(WEBUI_DIR)/package"
 
 .PHONY: distclean
 distclean: clean ## Remove build artifacts AND installed dependencies
 	@printf "$(BOLD)>> Removing installed dependencies$(RESET)\n"
-	rm -rf $(ROOT_DIR)/node_modules
-	rm -rf $(WEBUI_DIR)/node_modules
-	rm -rf $(PROTO_DIR)/node_modules
+	rm -rf "$(ROOT_DIR)/.pnpm-store" \
+		"$(ROOT_DIR)/node_modules" \
+		"$(WEBUI_DIR)/node_modules" \
+		"$(PROTO_DIR)/node_modules"

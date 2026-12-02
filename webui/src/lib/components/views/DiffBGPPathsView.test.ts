@@ -1,10 +1,15 @@
 import { fromJson } from '@bufbuild/protobuf';
-import { render } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it } from 'vitest';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
+import { _resetCommunitiesStore } from '$lib/stores/communities';
 import DiffBGPPathsView from './DiffBGPPathsView.svelte';
 
 describe('DiffBGPPathsView', () => {
+	beforeEach(() => {
+		_resetCommunitiesStore();
+	});
+
 	it('displays Prefix, Peer, and Communities columns and detects community/best-path diffs', () => {
 		const oldPaths = fromJson(Pb.BGPPathsSchema, {
 			paths: [
@@ -45,5 +50,69 @@ describe('DiffBGPPathsView', () => {
 		expect(rowText).toContain('AS64496 192.0.2.1');
 		expect(rowText).toContain('64496:1');
 		expect(rowText).toContain('64496:2');
+	});
+
+	it('renders set-level decoded community diffs and supports Decoded/Raw toggle', async () => {
+		const oldPaths = fromJson(Pb.BGPPathsSchema, {
+			paths: [
+				{
+					prefix: '203.0.113.0/24',
+					nexthop: '192.0.2.1',
+					peerAsn: 64496,
+					peerIp: '192.0.2.1',
+					communities: ['65535:65281', '65535:666']
+				}
+			],
+			communityMetadata: {
+				'65535:65281': {
+					raw: '65535:65281',
+					name: 'NO_EXPORT',
+					displayLabel: 'NO_EXPORT',
+					category: 'COMMUNITY_CATEGORY_ACTION'
+				},
+				'65535:666': {
+					raw: '65535:666',
+					name: 'BLACKHOLE',
+					displayLabel: 'BLACKHOLE',
+					category: 'COMMUNITY_CATEGORY_ACTION'
+				}
+			}
+		});
+		const newPaths = fromJson(Pb.BGPPathsSchema, {
+			paths: [
+				{
+					prefix: '203.0.113.0/24',
+					nexthop: '192.0.2.1',
+					peerAsn: 64496,
+					peerIp: '192.0.2.1',
+					communities: ['65535:65281', '65535:0']
+				}
+			],
+			communityMetadata: {
+				'65535:65281': {
+					raw: '65535:65281',
+					name: 'NO_EXPORT',
+					displayLabel: 'NO_EXPORT',
+					category: 'COMMUNITY_CATEGORY_ACTION'
+				},
+				'65535:0': {
+					raw: '65535:0',
+					name: 'GRACEFUL_SHUTDOWN',
+					displayLabel: 'GRACEFUL_SHUTDOWN',
+					category: 'COMMUNITY_CATEGORY_ACTION'
+				}
+			}
+		});
+
+		const { container, getByRole } = render(DiffBGPPathsView, { oldPaths, newPaths });
+		const rowText = container.querySelector('tbody tr')!.textContent!.replace(/\s+/g, ' ');
+		expect(rowText).toContain('-BLACKHOLE');
+		expect(rowText).toContain('+GRACEFUL_SHUTDOWN');
+		expect(rowText).toContain('NO_EXPORT');
+
+		await fireEvent.click(getByRole('button', { name: 'Raw' }));
+		const rawRowText = container.querySelector('tbody tr')!.textContent!.replace(/\s+/g, ' ');
+		expect(rawRowText).toContain('-65535:666');
+		expect(rawRowText).toContain('+65535:0');
 	});
 });

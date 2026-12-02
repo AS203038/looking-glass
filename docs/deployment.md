@@ -84,24 +84,30 @@ The `WorkingDirectory` is critical: the server loads `config.yaml` from CWD.
 
 ## Container (Docker / Podman)
 
-The bundled `Dockerfile` builds three isolated stages (`buf` → `pnpm` → `go`) and ships a `scratch` image. The final image contains exactly:
+The bundled `Dockerfile` builds three isolated stages (`buf` → `pnpm` → `go`) and ships a `scratch` image (`EXPOSE 8080`). The final image contains:
 
 * `/looking-glass`        — the static binary, ENTRYPOINT
 * `/etc/ssl/certs/ca-certificates.crt` — Mozilla CA bundle
+* Pre-created volume mountpoints (owned by `65532:65532` and declared via `VOLUME`):
+  * `/etc/looking-glass/communities` — local YAML/JSON `draft-ietf-grow-yang-bgp-communities-10` definitions (`communities.local_dir`)
+  * `/etc/looking-glass/routers` — custom router templates and TextFSM assets when `ROUTER_DIR=/etc/looking-glass/routers`
+  * `/etc/looking-glass/rpki` — RPKI CDR `.cdr` cache or Relying Party JSON feed (`communities.rpki_cdr`)
+  * `/run/secrets` — SSH private keys and OpenSSH certificates referenced from `config.yaml`
 
 There is no shell, no package manager, no other binaries.
 
 ```bash
-# Run, mounting your config read-only
+# Run, mounting your config and optional data directories read-only
 docker run -d --name lg \
   --restart=unless-stopped \
   -p 8080:8080 \
   -v /etc/looking-glass/config.yaml:/config.yaml:ro \
-  -v /etc/looking-glass/ssh-key:/ssh-key:ro \
+  -v /etc/looking-glass/communities:/etc/looking-glass/communities:ro \
+  -v /etc/looking-glass/ssh-key:/run/secrets/lg-key:ro \
   ghcr.io/as203038/looking-glass:latest
 ```
 
-If you reference router credentials via `ssh_key:`, the path inside the container must match the volume mount path (`/ssh-key` in the example above). Use Docker `secrets` or Podman `--secret` for the key file in production.
+If you reference router credentials via `ssh_key:`, the path inside the container must match the volume mount path (`/run/secrets/lg-key` in the example above). Use Docker `secrets` or Podman `--secret` for the key file in production.
 
 At startup, the server automatically aligns `GOMAXPROCS` (via `go.uber.org/automaxprocs`) and `GOMEMLIMIT` (via `github.com/KimMachineGun/automemlimit`, defaulting to `90%` of the cgroup memory limit) with container CPU and memory limits. Set `GOMAXPROCS`, `GOMEMLIMIT`, or `AUTOMEMLIMIT` (`0.0`–`1.0` or `off`) in the container environment to override or disable these defaults.
 

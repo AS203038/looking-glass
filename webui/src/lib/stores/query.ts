@@ -572,13 +572,21 @@ export async function loadMorePeerRoutes(routerId: string) {
 
 			const prevPaths = cur.parsed?.kind === 'bgp_paths' ? (cur.parsed.data.paths ?? []) : [];
 			const nextPaths = res.parsed?.paths ?? [];
+			const mergedMeta =
+				cur.parsed?.kind === 'bgp_paths'
+					? {
+							...(cur.parsed.data.communityMetadata ?? {}),
+							...(res.parsed?.communityMetadata ?? {})
+						}
+					: (res.parsed?.communityMetadata ?? {});
 			const mergedParsed: ParsedPayload | null =
 				cur.parsed?.kind === 'bgp_paths'
 					? {
 							kind: 'bgp_paths',
 							data: {
 								...cur.parsed.data,
-								paths: [...prevPaths, ...nextPaths]
+								paths: [...prevPaths, ...nextPaths],
+								communityMetadata: mergedMeta
 							}
 						}
 					: pickParsed('bgp_peer_routes', res);

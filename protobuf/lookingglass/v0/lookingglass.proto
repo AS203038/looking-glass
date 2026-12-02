@@ -41,6 +41,9 @@ service LookingGlassService {
 
   // BGPPeerRoutes lists routing details on a per-peer session basis (received, accepted, rejected, or advertised).
   rpc BGPPeerRoutes(BGPPeerRoutesRequest) returns (BGPPeerRoutesResponse) {}
+
+  // ListCommunityDefinitions returns searchable entries from loaded BGP community definitions.
+  rpc ListCommunityDefinitions(ListCommunityDefinitionsRequest) returns (ListCommunityDefinitionsResponse) {}
 }
 
 // ParserKind names the pipe that produced an operation's parsed payload.
@@ -220,6 +223,116 @@ message BGPPath {
 message BGPPaths {
   // paths is the matched path set, in router-supplied order.
   repeated BGPPath paths = 1;
+  // community_metadata maps canonical raw community strings to decoded metadata.
+  map<string, BGPCommunityMeta> community_metadata = 2;
+}
+
+// CommunityCategory classifies the operational purpose of a BGP community per draft-ietf-grow-yang-bgp-communities-10.
+enum CommunityCategory {
+  // COMMUNITY_CATEGORY_UNSPECIFIED indicates no category was declared.
+  COMMUNITY_CATEGORY_UNSPECIFIED = 0;
+  // COMMUNITY_CATEGORY_INFORMATIONAL indicates an informational community.
+  COMMUNITY_CATEGORY_INFORMATIONAL = 1;
+  // COMMUNITY_CATEGORY_ACTION indicates an action community triggering policy behavior.
+  COMMUNITY_CATEGORY_ACTION = 2;
+}
+
+// CommunitySourceKind identifies where a community definition originated.
+enum CommunitySourceKind {
+  // COMMUNITY_SOURCE_KIND_UNSPECIFIED indicates an unknown definition source.
+  COMMUNITY_SOURCE_KIND_UNSPECIFIED = 0;
+  // COMMUNITY_SOURCE_KIND_LOCAL indicates a local YAML/JSON repository definition.
+  COMMUNITY_SOURCE_KIND_LOCAL = 1;
+  // COMMUNITY_SOURCE_KIND_WELL_KNOWN indicates a built-in IANA/RFC well-known definition.
+  COMMUNITY_SOURCE_KIND_WELL_KNOWN = 2;
+  // COMMUNITY_SOURCE_KIND_RPKI_CDR indicates a definition discovered via RPKI CDR.
+  COMMUNITY_SOURCE_KIND_RPKI_CDR = 3;
+  // COMMUNITY_SOURCE_KIND_WELL_KNOWN_URI indicates a definition discovered via /.well-known/bgp-communities.json.
+  COMMUNITY_SOURCE_KIND_WELL_KNOWN_URI = 4;
+}
+
+// CommunityType distinguishes BGP community wire formats.
+enum CommunityType {
+  // COMMUNITY_TYPE_UNSPECIFIED indicates an unspecified community format.
+  COMMUNITY_TYPE_UNSPECIFIED = 0;
+  // COMMUNITY_TYPE_REGULAR indicates an RFC 1997 32-bit standard community.
+  COMMUNITY_TYPE_REGULAR = 1;
+  // COMMUNITY_TYPE_LARGE indicates an RFC 8092 96-bit large community.
+  COMMUNITY_TYPE_LARGE = 2;
+}
+
+// BGPCommunityField represents a single decoded local-admin or local-data sub-field.
+message BGPCommunityField {
+  // name is the operator-defined field name.
+  string name = 1;
+  // raw_value is the matched raw segment value from the community.
+  string raw_value = 2;
+  // description is the decoded meaning of the field value.
+  string description = 3;
+}
+
+// BGPCommunityMeta carries the decoded representation and provenance of a BGP community.
+message BGPCommunityMeta {
+  // raw is the canonical wire string ("ASN:VAL" or "GA:LD1:LD2").
+  string raw = 1;
+  // name is the short YANG community identifier.
+  string name = 2;
+  // display_label is the concise human-readable label for inline badges.
+  string display_label = 3;
+  // category classifies the community as informational or action.
+  CommunityCategory category = 4;
+  // description is the full human-readable description of the community.
+  string description = 5;
+  // fields holds the decoded sub-field breakdown, when defined.
+  repeated BGPCommunityField fields = 6;
+  // owner_asn is the Autonomous System Number that owns the definition.
+  uint32 owner_asn = 7;
+  // owner_org is the organization name from the definition's contact metadata.
+  string owner_org = 8;
+  // source_uri is the informational or source URI for the definition.
+  string source_uri = 9;
+  // source_kind identifies the discovery/repository source that supplied this definition.
+  CommunitySourceKind source_kind = 10;
+  // type distinguishes regular vs large communities.
+  CommunityType type = 11;
+}
+
+// CommunityDefinitionEntry is a searchable catalog entry for autocomplete and discovery.
+message CommunityDefinitionEntry {
+  // name is the short YANG community identifier.
+  string name = 1;
+  // display_label is a concise human-readable label for the entry.
+  string display_label = 2;
+  // pattern_example is a sample or exact community string (e.g. "64497:4:<ASN>").
+  string pattern_example = 3;
+  // exact is true when pattern_example is directly executable without filling placeholders.
+  bool exact = 4;
+  // category classifies the community as informational or action.
+  CommunityCategory category = 5;
+  // description is the full human-readable description of the community.
+  string description = 6;
+  // owner_asn is the Autonomous System Number that owns the definition.
+  uint32 owner_asn = 7;
+  // owner_org is the organization name from the definition's contact metadata.
+  string owner_org = 8;
+  // source_kind identifies the source that supplied this definition.
+  CommunitySourceKind source_kind = 9;
+  // type distinguishes regular vs large communities.
+  CommunityType type = 10;
+}
+
+// ListCommunityDefinitionsRequest queries the loaded community definitions catalog.
+message ListCommunityDefinitionsRequest {
+  // query filters entries case-insensitively across name, label, description, pattern, and org.
+  string query = 1;
+  // limit caps the number of returned entries; server default is used when zero.
+  uint32 limit = 2;
+}
+
+// ListCommunityDefinitionsResponse carries matching catalog entries.
+message ListCommunityDefinitionsResponse {
+  // definitions lists the matching community definitions.
+  repeated CommunityDefinitionEntry definitions = 1;
 }
 
 // BGPPeer represents one row of a BGP neighbour summary table.

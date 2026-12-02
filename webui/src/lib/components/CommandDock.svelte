@@ -18,6 +18,12 @@
 	} from '$lib/stores/query';
 	import { dockHeight } from '$lib/stores/sheet';
 	import { history } from '$lib/stores/history';
+	import {
+		communityCatalog,
+		communityCategoryLabel,
+		ensureCommunityCatalog
+	} from '$lib/stores/communities';
+	import { Pb } from '$lib/grpc';
 	import { buildShareUrl } from '$lib/urlSync';
 	import { pushToast } from '$lib/toast';
 	import Play from '@lucide/svelte/icons/play';
@@ -29,6 +35,9 @@
 	import Share2 from '@lucide/svelte/icons/share-2';
 
 	let dockEl: HTMLElement | null = $state(null);
+	let paramInputEl: HTMLInputElement | undefined = $state();
+	let commDropdownOpen = $state(false);
+	let commActiveIdx = $state(0);
 
 	const currentMeta = $derived(COMMANDS.find((c) => c.value === $command));
 	const placeholder = $derived(currentMeta?.placeholder ?? 'Parameter…');
@@ -36,6 +45,7 @@
 		$command !== '' && (COMMANDS_NO_PARAM as readonly string[]).includes($command)
 	);
 	const isPeerRoutes = $derived($command === 'bgp_peer_routes');
+	const isCommunityCmd = $derived($command === 'bgp_community');
 
 	const peerParsed = $derived(parsePeerRoutesParam($parameter));
 
@@ -115,6 +125,69 @@
 		if (isPeerRoutes) return !!(peerParsed.peerIp || peerParsed.peerName);
 		return $parameter.trim() !== '';
 	});
+
+	const filteredCatalog = $derived.by(() => {
+		if (!isCommunityCmd) return [];
+		const q = $parameter.trim().toLowerCase();
+		const entries = $communityCatalog;
+		if (!q) return entries.slice(0, 12);
+		return entries
+			.filter((e) => {
+				if (e.patternExample?.toLowerCase().includes(q)) return true;
+				if (e.name?.toLowerCase().includes(q)) return true;
+				if (e.displayLabel?.toLowerCase().includes(q)) return true;
+				if (e.description?.toLowerCase().includes(q)) return true;
+				if (e.ownerOrg?.toLowerCase().includes(q)) return true;
+				if (e.ownerAsn && `as${e.ownerAsn}`.includes(q)) return true;
+				return false;
+			})
+			.slice(0, 12);
+	});
+
+	const matchedCatalogEntry = $derived.by(() => {
+		if (!isCommunityCmd || validation?.kind !== 'info') return null;
+		const trimmed = $parameter.trim();
+		return $communityCatalog.find((e) => e.exact && e.patternExample === trimmed) ?? null;
+	});
+
+	$effect(() => {
+		if (isCommunityCmd) {
+			void ensureCommunityCatalog();
+		} else {
+			commDropdownOpen = false;
+		}
+	});
+
+	$effect(() => {
+		void filteredCatalog;
+		commActiveIdx = 0;
+	});
+
+	function selectCatalogEntry(entry: Pb.CommunityDefinitionEntry) {
+		parameter.set(entry.patternExample);
+		commDropdownOpen = false;
+		paramInputEl?.focus();
+	}
+
+	function onParamKeyDown(e: KeyboardEvent) {
+		if (!isCommunityCmd || !commDropdownOpen || filteredCatalog.length === 0) return;
+		if (e.key === 'ArrowDown') {
+			e.preventDefault();
+			commActiveIdx = (commActiveIdx + 1) % filteredCatalog.length;
+		} else if (e.key === 'ArrowUp') {
+			e.preventDefault();
+			commActiveIdx = (commActiveIdx - 1 + filteredCatalog.length) % filteredCatalog.length;
+		} else if (e.key === 'Enter' && filteredCatalog[commActiveIdx]) {
+			const selected = filteredCatalog[commActiveIdx];
+			if ($parameter.trim() !== selected.patternExample) {
+				e.preventDefault();
+				selectCatalogEntry(selected);
+			}
+		} else if (e.key === 'Escape') {
+			e.preventDefault();
+			commDropdownOpen = false;
+		}
+	}
 
 	const canSubmit = $derived(
 		!$isRunning &&
@@ -383,25 +456,95 @@
 								class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 opacity-60"
 							/>
 							<input
+								bind:this={paramInputEl}
 								id="lg-param"
 								type="text"
 								class="lg-input py-2 pl-9 font-mono disabled:cursor-not-allowed disabled:opacity-50"
 								{placeholder}
 								value={paramOptional ? '' : $parameter}
 								disabled={paramOptional}
-								oninput={onParamInput}
+								oninput={(e) => {
+									onParamInput(e);
+									if (isCommunityCmd) commDropdownOpen = true;
+								}}
+								onfocus={() => {
+									if (isCommunityCmd) commDropdownOpen = true;
+								}}
+								onblur={() => {
+									setTimeout(() => (commDropdownOpen = false), 150);
+								}}
+								onkeydown={onParamKeyDown}
 								autocomplete="off"
 								autocapitalize="off"
 								autocorrect="off"
 								spellcheck="false"
 								inputmode="text"
-								list="lg-param-history"
+								list={isCommunityCmd ? undefined : 'lg-param-history'}
 							/>
-							<datalist id="lg-param-history">
-								{#each paramHistory as p (p)}
-									<option value={p}></option>
-								{/each}
-							</datalist>
+							{#if !isCommunityCmd}
+								<datalist id="lg-param-history">
+									{#each paramHistory as p (p)}
+										<option value={p}></option>
+									{/each}
+								</datalist>
+							{/if}
+							{#if isCommunityCmd && commDropdownOpen && filteredCatalog.length > 0}
+								<ul
+									role="listbox"
+									aria-label="Community suggestions"
+									class="lg-card absolute right-0 bottom-full left-0 z-40 mb-1 max-h-60 overflow-y-auto p-1 shadow-lg"
+								>
+									{#each filteredCatalog as entry, ei (`${entry.patternExample}-${ei}`)}
+										{@const cat = communityCategoryLabel(entry.category)}
+										<li role="option" aria-selected={ei === commActiveIdx}>
+											<button
+												type="button"
+												class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors"
+												style:background-color={ei === commActiveIdx
+													? 'var(--color-surface)'
+													: 'transparent'}
+												onmousedown={(e) => {
+													e.preventDefault();
+													selectCatalogEntry(entry);
+												}}
+											>
+												<div class="min-w-0 flex-1">
+													<div class="flex items-center gap-1.5">
+														<span class="truncate font-semibold">
+															{entry.displayLabel || entry.name}
+														</span>
+														{#if cat}
+															<span
+																class="lg-badge !px-1.5 !py-0 text-[10px]"
+																class:lg-badge-warning={entry.category ===
+																	Pb.CommunityCategory.ACTION}
+																class:lg-badge-info={entry.category ===
+																	Pb.CommunityCategory.INFORMATIONAL}
+															>
+																{cat}
+															</span>
+														{/if}
+													</div>
+													{#if entry.description}
+														<div
+															class="truncate text-[11px]"
+															style="color: var(--color-fg-subtle);"
+														>
+															{entry.description}
+														</div>
+													{/if}
+												</div>
+												<span
+													class="shrink-0 font-mono text-[11px]"
+													style="color: var(--color-fg-muted);"
+												>
+													{entry.patternExample}
+												</span>
+											</button>
+										</li>
+									{/each}
+								</ul>
+							{/if}
 						</div>
 					</div>
 
@@ -440,7 +583,7 @@
 
 		{#if validation}
 			<p
-				class="flex items-center gap-1.5 text-xs"
+				class="flex flex-wrap items-center gap-1.5 text-xs"
 				style="color: {validation.kind === 'error'
 					? 'var(--color-danger)'
 					: 'var(--color-fg-muted)'};"
@@ -449,7 +592,29 @@
 				{#if validation.kind === 'error'}
 					<CircleAlert size={12} />
 				{/if}
-				{validation.message}
+				<span>{validation.message}</span>
+				{#if isCommunityCmd && matchedCatalogEntry}
+					{@const cat = communityCategoryLabel(matchedCatalogEntry.category)}
+					<span class="opacity-60">·</span>
+					{#if cat}
+						<span
+							class="lg-badge !px-1.5 !py-0 text-[10px]"
+							class:lg-badge-warning={matchedCatalogEntry.category === Pb.CommunityCategory.ACTION}
+							class:lg-badge-info={matchedCatalogEntry.category ===
+								Pb.CommunityCategory.INFORMATIONAL}
+						>
+							{cat}
+						</span>
+					{/if}
+					<span class="font-semibold" style="color: var(--color-fg);">
+						{matchedCatalogEntry.displayLabel || matchedCatalogEntry.name}
+					</span>
+					{#if matchedCatalogEntry.description}
+						<span class="truncate" style="color: var(--color-fg-subtle);">
+							— {matchedCatalogEntry.description}
+						</span>
+					{/if}
+				{/if}
 			</p>
 		{:else if $selectedRouters.length > 0 && $command && (paramOptional || $parameter.trim())}
 			<p class="hidden text-[0.7rem] sm:block" style="color: var(--color-fg-subtle);">

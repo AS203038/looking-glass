@@ -133,3 +133,51 @@ func TestLevenshteinAndBGPPathsPretty(t *testing.T) {
 		t.Errorf("unexpected printBGPPathsPretty output: %q", got)
 	}
 }
+
+func TestPrintBGPPathsPrettyDecodedAndRawFlag(t *testing.T) {
+	paths := &pb.BGPPaths{
+		Paths: []*pb.BGPPath{
+			{
+				Best:             true,
+				Prefix:           "203.0.113.0/24",
+				Nexthop:          "192.0.2.1",
+				Communities:      []string{"65535:666", "64499:10"},
+				LargeCommunities: []string{"203038:1:100"},
+			},
+		},
+		CommunityMetadata: map[string]*pb.BGPCommunityMeta{
+			"65535:666": {
+				Raw:          "65535:666",
+				Name:         "BLACKHOLE",
+				DisplayLabel: "BLACKHOLE",
+				Category:     pb.CommunityCategory_COMMUNITY_CATEGORY_ACTION,
+			},
+			"203038:1:100": {
+				Raw:          "203038:1:100",
+				Name:         "IX-LOC",
+				DisplayLabel: "IX Frankfurt",
+				Category:     pb.CommunityCategory_COMMUNITY_CATEGORY_INFORMATIONAL,
+			},
+		},
+	}
+
+	oldNoColor := opts.NoColor
+	oldRaw := opts.RawCommunities
+	opts.NoColor = true
+	opts.RawCommunities = false
+	defer func() {
+		opts.NoColor = oldNoColor
+		opts.RawCommunities = oldRaw
+	}()
+
+	decodedOut := captureStdout(t, func() { printBGPPathsPretty(paths) })
+	if !strings.Contains(decodedOut, "BLACKHOLE, 64499:10, IX Frankfurt") {
+		t.Errorf("expected decoded labels + raw unknown fallback, got:\n%s", decodedOut)
+	}
+
+	opts.RawCommunities = true
+	rawOut := captureStdout(t, func() { printBGPPathsPretty(paths) })
+	if !strings.Contains(rawOut, "65535:666 64499:10 203038:1:100") {
+		t.Errorf("expected raw numbers when --raw-communities is set, got:\n%s", rawOut)
+	}
+}

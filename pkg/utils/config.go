@@ -48,8 +48,78 @@ type Config struct {
 	Redis RedisConfig `yaml:"redis"`
 	// BMP configures the stateless BGP Monitoring Protocol collector.
 	Bmp BMPConfig `yaml:"bmp"`
+	// Communities configures BGP community decoding and discovery (draft-ietf-grow-yang-bgp-communities-10).
+	Communities CommunitiesConfig `yaml:"communities"`
 	// Logging controls the slog-based event stream.
 	Logging logging.Config `yaml:"logging"`
+}
+
+// CommunitiesConfig configures BGP community definition loading, discovery, and publishing.
+type CommunitiesConfig struct {
+	// Enabled toggles BGP community decoding. Nil defaults to true (built-in IANA well-known).
+	Enabled *bool `yaml:"enabled"`
+	// LocalDir is a directory of *.yaml/*.yml/*.json draft-10 community definition files.
+	LocalDir string `yaml:"local_dir"`
+	// Files is an explicit list of local draft-10 YAML/JSON files.
+	Files []string `yaml:"files"`
+	// RefreshInterval reloads local community files periodically when positive.
+	RefreshInterval time.Duration `yaml:"refresh_interval"`
+	// WellKnownIANA toggles built-in RFC/IANA well-known communities. Nil defaults to true.
+	WellKnownIANA *bool `yaml:"well_known_iana"`
+	// RPKICDR configures RPKI Community Definition Reference ingestion.
+	RPKICDR RPKICDRConfig `yaml:"rpki_cdr"`
+	// WellKnownHTTP configures HTTP /.well-known/bgp-communities.json discovery.
+	WellKnownHTTP WellKnownHTTPConfig `yaml:"well_known_http"`
+	// Publish configures serving local definitions at /.well-known/bgp-communities.json.
+	Publish CommunityPublishConfig `yaml:"publish"`
+}
+
+// IsEnabled reports whether community decoding is enabled (defaults to true when omitted).
+func (c CommunitiesConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// IsWellKnownIANAEnabled reports whether built-in IANA well-known communities are enabled (defaults to true).
+func (c CommunitiesConfig) IsWellKnownIANAEnabled() bool {
+	return c.WellKnownIANA == nil || *c.WellKnownIANA
+}
+
+// RPKICDRConfig configures RPKI CDR discovery.
+type RPKICDRConfig struct {
+	// Enabled toggles RPKI CDR ingestion.
+	Enabled bool `yaml:"enabled"`
+	// FeedURL is an HTTP(S) Relying Party JSON CDR export URL.
+	FeedURL string `yaml:"feed_url"`
+	// FeedFile is a local Relying Party JSON CDR export file.
+	FeedFile string `yaml:"feed_file"`
+	// CDRDir is a directory containing signed .cdr DER/CMS files.
+	CDRDir string `yaml:"cdr_dir"`
+	// RefreshInterval refreshes FeedURL/CDRDir periodically when positive.
+	RefreshInterval time.Duration `yaml:"refresh_interval"`
+}
+
+// WellKnownHTTPConfig configures HTTP /.well-known/bgp-communities.json discovery.
+type WellKnownHTTPConfig struct {
+	// Enabled toggles HTTP /.well-known/bgp-communities.json discovery.
+	Enabled bool `yaml:"enabled"`
+	// Domains maps public ASNs to operator hostnames or base URLs.
+	Domains map[uint32]string `yaml:"domains"`
+	// Resolver configures automatic ASN-to-website resolution: "none" (default), "peeringdb", or "rdap".
+	Resolver string `yaml:"resolver"`
+	// CacheTTL sets positive cache lifetime for discovered definitions (default 6h).
+	CacheTTL time.Duration `yaml:"cache_ttl"`
+	// NegativeTTL sets negative cache lifetime for failed/missing lookups (default 1h).
+	NegativeTTL time.Duration `yaml:"negative_ttl"`
+}
+
+// CommunityPublishConfig configures publishing local definitions at /.well-known/bgp-communities.json.
+type CommunityPublishConfig struct {
+	// Enabled toggles the /.well-known/bgp-communities.json HTTP endpoint.
+	Enabled bool `yaml:"enabled"`
+	// SourceFile selects the local definition file to publish.
+	SourceFile string `yaml:"source_file"`
+	// ASN selects the local definition document matching this ASN to publish.
+	ASN uint32 `yaml:"asn"`
 }
 
 // BMPConfig configures the stateless BGP Monitoring Protocol listener.
@@ -261,6 +331,23 @@ func (s *SecurityTxtConfig) String() string {
 func ValidateConfig(c *Config) error {
 	if c.Grpc.CommandTimeout < 0 {
 		return fmt.Errorf("grpc.command_timeout must not be negative")
+	}
+	if c.Communities.RefreshInterval < 0 {
+		return fmt.Errorf("communities.refresh_interval must not be negative")
+	}
+	if c.Communities.RPKICDR.RefreshInterval < 0 {
+		return fmt.Errorf("communities.rpki_cdr.refresh_interval must not be negative")
+	}
+	if c.Communities.WellKnownHTTP.CacheTTL < 0 {
+		return fmt.Errorf("communities.well_known_http.cache_ttl must not be negative")
+	}
+	if c.Communities.WellKnownHTTP.NegativeTTL < 0 {
+		return fmt.Errorf("communities.well_known_http.negative_ttl must not be negative")
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Communities.WellKnownHTTP.Resolver)) {
+	case "", "none", "peeringdb", "rdap":
+	default:
+		return fmt.Errorf("communities.well_known_http.resolver must be one of none, peeringdb, or rdap")
 	}
 	var valid []RouterConfig
 	for _, v := range c.Devices {

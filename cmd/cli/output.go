@@ -21,6 +21,7 @@ const (
 	ansiGreen  = "\x1b[32m"
 	ansiRed    = "\x1b[31m"
 	ansiYellow = "\x1b[33m"
+	ansiCyan   = "\x1b[36m"
 	ansiDim    = "\x1b[2m"
 	ansiBold   = "\x1b[1m"
 )
@@ -33,6 +34,7 @@ const (
 	cGreen  = "<c:green>"
 	cRed    = "<c:red>"
 	cYellow = "<c:yellow>"
+	cCyan   = "<c:cyan>"
 	cDim    = "<c:dim>"
 	cBold   = "<c:bold>"
 )
@@ -97,6 +99,7 @@ var (
 		cGreen, ansiGreen,
 		cRed, ansiRed,
 		cYellow, ansiYellow,
+		cCyan, ansiCyan,
 		cDim, ansiDim,
 		cBold, ansiBold,
 	)
@@ -105,6 +108,7 @@ var (
 		cGreen, "",
 		cRed, "",
 		cYellow, "",
+		cCyan, "",
 		cDim, "",
 		cBold, "",
 	)
@@ -384,15 +388,51 @@ func printBGPPathsPretty(paths *pb.BGPPaths) {
 		comms := make([]string, 0, len(p.GetCommunities())+len(p.GetLargeCommunities()))
 		comms = append(comms, p.GetCommunities()...)
 		comms = append(comms, p.GetLargeCommunities()...)
-		commsStr := strings.Join(comms, " ")
-		if commsStr == "" {
-			commsStr = "—"
-		}
+		commsStr := formatCommunitiesPretty(comms, paths.GetCommunityMetadata(), opts.RawCommunities)
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			best, p.GetPrefix(), p.GetNexthop(), med, locPref, asPath, peer, commsStr)
 	}
 	w.Flush()
 	fmt.Fprintf(os.Stdout, "%d path(s)\n", len(paths.GetPaths()))
+}
+
+// formatCommunitiesPretty renders communities using decoded labels when available
+// and rawCommunities is false; unknown communities stay raw numeric.
+func formatCommunitiesPretty(comms []string, meta map[string]*pb.BGPCommunityMeta, rawCommunities bool) string {
+	if len(comms) == 0 {
+		return "—"
+	}
+	parts := make([]string, 0, len(comms))
+	hasDecoded := false
+	for _, c := range comms {
+		if !rawCommunities && meta != nil {
+			if m, ok := meta[c]; ok && m != nil {
+				label := m.GetDisplayLabel()
+				if label == "" {
+					label = m.GetName()
+				}
+				if label != "" {
+					hasDecoded = true
+					switch {
+					case m.GetRaw() == "65535:666" || m.GetName() == "BLACKHOLE":
+						parts = append(parts, cRed+label+cReset)
+					case m.GetCategory() == pb.CommunityCategory_COMMUNITY_CATEGORY_ACTION:
+						parts = append(parts, cYellow+label+cReset)
+					case m.GetCategory() == pb.CommunityCategory_COMMUNITY_CATEGORY_INFORMATIONAL:
+						parts = append(parts, cCyan+label+cReset)
+					default:
+						parts = append(parts, label)
+					}
+					continue
+				}
+			}
+		}
+		parts = append(parts, c)
+	}
+	if hasDecoded {
+		return strings.Join(parts, ", ")
+	}
+	return strings.Join(parts, " ")
 }
 
 // fmtDuration renders a seconds count as a compact "1d02h"/"2h05m"/"30m"/"45s" string.

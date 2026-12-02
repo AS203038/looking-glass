@@ -284,3 +284,65 @@ devices:
 		})
 	}
 }
+
+// TestCommunitiesConfig verifies defaults, YAML parsing, and validation of the communities block.
+func TestCommunitiesConfig(t *testing.T) {
+	var def CommunitiesConfig
+	if !def.IsEnabled() || !def.IsWellKnownIANAEnabled() {
+		t.Fatal("expected CommunitiesConfig defaults to be enabled")
+	}
+
+	f, err := os.CreateTemp("", "lg-config-comm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(f.Name())
+	_, _ = f.WriteString(`
+devices: []
+communities:
+  enabled: true
+  local_dir: "/etc/lg/communities"
+  refresh_interval: 10m
+  well_known_iana: false
+  rpki_cdr:
+    enabled: true
+    feed_url: "https://rpki.example/cdrs.json"
+    refresh_interval: 30m
+  well_known_http:
+    enabled: true
+    domains:
+      64497: "example.net"
+    resolver: "peeringdb"
+    cache_ttl: 6h
+    negative_ttl: 30m
+  publish:
+    enabled: true
+    asn: 64497
+`)
+	f.Close()
+
+	cfg, err := ParseConfigYaml(f.Name())
+	if err != nil {
+		t.Fatalf("ParseConfigYaml communities: %v", err)
+	}
+	if !cfg.Communities.IsEnabled() || cfg.Communities.IsWellKnownIANAEnabled() {
+		t.Errorf("unexpected enabled flags: enabled=%v iana=%v",
+			cfg.Communities.IsEnabled(), cfg.Communities.IsWellKnownIANAEnabled())
+	}
+	if cfg.Communities.WellKnownHTTP.Domains[64497] != "example.net" {
+		t.Errorf("domains = %+v", cfg.Communities.WellKnownHTTP.Domains)
+	}
+	if !cfg.Communities.Publish.Enabled || cfg.Communities.Publish.ASN != 64497 {
+		t.Errorf("publish = %+v", cfg.Communities.Publish)
+	}
+
+	// Invalid resolver fails validation.
+	bad := &Config{
+		Communities: CommunitiesConfig{
+			WellKnownHTTP: WellKnownHTTPConfig{Resolver: "invalid"},
+		},
+	}
+	if err := ValidateConfig(bad); err == nil {
+		t.Fatal("expected invalid well_known_http.resolver error")
+	}
+}

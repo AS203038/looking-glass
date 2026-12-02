@@ -1,13 +1,17 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { fromJson } from '@bufbuild/protobuf';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import { _reset as resetRouters, routers, selectMany } from '$lib/stores/routers';
 import { _resetQuery, command, parameter } from '$lib/stores/query';
+import { _resetCommunitiesStore, communityCatalog } from '$lib/stores/communities';
+import * as grpc from '$lib/grpc';
 import CommandDock from './CommandDock.svelte';
 
 describe('CommandDock', () => {
 	beforeEach(() => {
+		vi.restoreAllMocks();
+		_resetCommunitiesStore();
 		resetRouters();
 		_resetQuery();
 		routers.set([
@@ -58,5 +62,56 @@ describe('CommandDock', () => {
 		await fireEvent.change(ribSelect, { target: { value: 'accepted' } });
 
 		expect((getByRole('button', { name: 'Execute' }) as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	it('shows community autocomplete suggestions and catalog preview for bgp_community with zero decode RPCs', async () => {
+		const mockClient = {
+			listCommunityDefinitions: vi.fn().mockResolvedValue(
+				fromJson(Pb.ListCommunityDefinitionsResponseSchema, {
+					definitions: [
+						{
+							name: 'BLACKHOLE',
+							displayLabel: 'BLACKHOLE',
+							patternExample: '65535:666',
+							exact: true,
+							category: 'COMMUNITY_CATEGORY_ACTION',
+							description: 'Drop traffic to prefix'
+						}
+					]
+				})
+			)
+		};
+		vi.spyOn(grpc, 'LookingGlassClient').mockReturnValue(
+			mockClient as unknown as ReturnType<typeof grpc.LookingGlassClient>
+		);
+
+		const { container, getByLabelText, findByRole } = render(CommandDock);
+		await fireEvent.change(getByLabelText('Action'), { target: { value: 'bgp_community' } });
+
+		communityCatalog.set([
+			fromJson(Pb.CommunityDefinitionEntrySchema, {
+				name: 'BLACKHOLE',
+				displayLabel: 'BLACKHOLE',
+				patternExample: '65535:666',
+				exact: true,
+				category: 'COMMUNITY_CATEGORY_ACTION',
+				description: 'Drop traffic to prefix'
+			})
+		]);
+
+		const paramInput = getByLabelText('Parameter') as HTMLInputElement;
+		await fireEvent.focus(paramInput);
+		await fireEvent.input(paramInput, { target: { value: 'black' } });
+
+		const listbox = await findByRole('listbox', { name: 'Community suggestions' });
+		expect(listbox.textContent).toContain('65535:666');
+
+		const optionBtn = listbox.querySelector('button')!;
+		await fireEvent.mouseDown(optionBtn);
+		expect(paramInput.value).toBe('65535:666');
+
+		const status = container.querySelector('p[aria-live="polite"]')!;
+		expect(status.textContent).toContain('BLACKHOLE');
+		expect(status.textContent).toContain('Drop traffic to prefix');
 	});
 });
