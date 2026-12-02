@@ -21,7 +21,7 @@ Usage:
 
 Options:
   -v, --version <tag>   Install a specific release tag (default: latest)
-  -d, --dir <path>      Destination directory (default: ~/.local/bin, or /usr/local/bin for root)
+  -d, --dir <path>      Destination directory (default: $XDG_BIN_HOME or ~/.local/bin, or /usr/local/bin for root)
       --system          Install into /usr/local/bin
   -f, --force           Reinstall even if the target version is already installed
   -q, --quiet           Suppress informational output
@@ -30,6 +30,7 @@ Options:
 Environment variables:
   LG_VERSION            Same as --version
   LG_INSTALL_DIR        Same as --dir
+  XDG_BIN_HOME          Fallback user bin directory when --dir / LG_INSTALL_DIR is unset
 EOF
 }
 

@@ -31,7 +31,7 @@ make install-tools     # equivalent to: go install github.com/bufbuild/buf/cmd/b
 ```bash
 git clone https://github.com/AS203038/looking-glass.git
 cd looking-glass
-make install     # Go modules + pnpm workspace + protobuf npm deps
+make install     # Go modules + pnpm workspace + protobuf deps + buf (`install-tools`)
 make build       # webui + server + CLI
 cp example.config.yaml config.yaml
 $EDITOR config.yaml
@@ -52,7 +52,7 @@ make dev-server       # runs: go run ./cmd/server
 
 The first run also creates an empty `cmd/server/dist/` (so the `//go:embed all:dist` directive doesn't fail). The WebUI won't be served via the embed in this mode — you either don't need it or you're running the Vite dev server in parallel.
 
-Edit Go code, hit Ctrl-C, rerun. There is no built-in hot-reload; use [`air`](https://github.com/cosmtrek/air) or [`reflex`](https://github.com/cespare/reflex) if you want one:
+Edit Go code, hit Ctrl-C, rerun. There is no built-in hot-reload; use [`air`](https://github.com/air-verse/air) or [`reflex`](https://github.com/cespare/reflex) if you want one:
 
 ```bash
 go install github.com/air-verse/air@latest
@@ -65,18 +65,13 @@ air -c .air.toml     # if you write one; the project doesn't ship a default
 make dev-webui       # pnpm --dir webui run dev
 ```
 
-Vite serves the UI on <http://localhost:5173/> with HMR. To make it talk to your local backend, add to `config.yaml`:
-
-```yaml
-web:
-  grpc_url: "http://localhost:8080"
-```
-
-…or override at the env level (the WebUI reads `$app/env/public`):
+Vite serves the UI on <http://localhost:5173/> with HMR. `vite dev` does not read `config.yaml` or proxy `/_app/env.js`; configure the backend URL via `PUBLIC_GRPC_URL` in your shell or `webui/.env`:
 
 ```bash
 PUBLIC_GRPC_URL=http://localhost:8080 pnpm --dir webui dev
 ```
+
+(`web.grpc_url` in `config.yaml` only applies to the embedded WebUI served by the Go binary.)
 
 CORS is permissive for development (the server's CORS middleware allows `*` by default), so cross-origin gRPC-Web requests from `localhost:5173` to `localhost:8080` work out of the box.
 
@@ -118,6 +113,7 @@ make proto-format    # buf format -w (in-place)
 * `protobuf/lookingglass/v0/lookingglass.pb.go`
 * `protobuf/lookingglass/v0/lookingglassconnect/lookingglass.connect.go`
 * `protobuf/lookingglass/v0/lookingglass_pb.ts` (messages **and** the service descriptor `LookingGlassService` — protobuf-es v2 collapsed the separate `_connect.ts` from v1 into the same module)
+* `protobuf/versionintercept/annotations/v1/annotations_pb.ts` (emitted via `include_imports: true` in `buf.gen.yaml`)
 
 The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`).
 
@@ -140,9 +136,9 @@ make test-fuzz       # Runs all Go fuzzers sequentially
 make test-cover      # Runs Go standard tests with coverage (writes coverage.out)
 ```
 
-By default, each Go fuzzer runs for `250000x` executions during `make test` or `make test-fuzz`. You can customize this budget using an execution count or duration by setting the `FUZZTIME` variable (e.g., `make test FUZZTIME=50000x` or `make test-fuzz FUZZTIME=5s`). In CI, PR checks cache the generated fuzz corpus (`$(go env GOCACHE)/fuzz`) across runs and [`.github/workflows/fuzz.yaml`](../.github/workflows/fuzz.yaml) runs a nightly deep-fuzz sweep at `2000000x` per target.
+By default, each Go fuzzer runs for `250000x` executions during `make test` or `make test-fuzz`. You can customize this budget using an execution count or duration by setting the `FUZZTIME` variable (e.g., `make test FUZZTIME=50000x` or `make test-fuzz FUZZTIME=5s`). In CI, PR checks restore the generated fuzz corpus (`$(go env GOCACHE)/fuzz`) read-only from the corpus saved by [`.github/workflows/fuzz.yaml`](../.github/workflows/fuzz.yaml), which runs a nightly deep-fuzz sweep at `2000000x` per target.
 
-There aren't many tests today; this is a known shortcoming and contributions are extremely welcome. When adding tests:
+The test suite covers both Go (`*_test.go` unit and fuzz tests) and the WebUI (`*.test.ts` Vitest tests). When adding tests:
 
 * Keep them next to the file they cover (`foo.go` → `foo_test.go`).
 * Don't network. Use `iotest` / fakes / interfaces.
@@ -174,15 +170,16 @@ make check           # fmt-check + lint + test
 
 ```
 cmd/
-├── server/          # `looking-glass` daemon — main.go is ~60 LoC
+├── server/          # `looking-glass` daemon — main.go (~70 LoC) + runtime.go
 └── cli/             # `lg-cli` — one file per cobra subcommand
 
 pkg/
 ├── bmp/             # RFC 7854 BMP collector & Redis RIB store
+├── communities/     # BGP community decoder (draft-10), IANA, RPKI CDR & .well-known
 ├── errs/            # Sentinel errors (one file per concern)
 ├── http/            # HTTP/2 listener + middleware chain
-│   ├── grpc/        # ConnectRPC service, versioning, cache & health checker
-│   └── webui/       # /_app/env.js runtime-config injector
+│   ├── grpc/        # ConnectRPC service, versioning, cache, communities & health checker
+│   └── webui/       # /_app/env.js & /site.webmanifest runtime injectors
 ├── logging/         # Component-tagged log/slog wrapper
 ├── routers/         # Template registry, bundled vendor *.yml & parse/ parsers
 └── utils/           # Config, IP/CIDR, SSH, NETCONF, sanitize, TLS, version
@@ -191,12 +188,14 @@ protobuf/            # buf-managed proto + generated Go/TS clients
 
 webui/
 ├── src/
+│   ├── env.ts       # SvelteKit 3 defineEnvVars schema for PUBLIC_* vars
 │   ├── lib/         # Reusable building blocks
-│   │   ├── stores/  # Svelte stores (routers, query, sheet)
+│   │   ├── stores/  # Svelte stores (routers, query, history, communities, sheet)
+│   │   ├── workers/ # Web Workers (diff.worker.ts)
 │   │   ├── components/  # Visual components (CommandDock, ResultsSheet, …)
 │   │   ├── env.ts   # Wraps $app/env/public with defaults
 │   │   └── grpc.ts  # Singleton ConnectRPC client
-│   ├── routes/      # SvelteKit pages and layouts
+│   ├── routes/      # SvelteKit pages and layouts (layout.css theme tokens)
 │   ├── hooks.client.ts  # Sentry lazy-init
 │   └── app.html     # HTML shell (pre-paint theme script lives here)
 ├── static/          # Favicons, manifest, robots.txt
@@ -219,8 +218,8 @@ go.mod               # Single Go module: github.com/AS203038/looking-glass
 * **`go fmt` strictly.** `make fmt-go` runs `gofmt -s -w cmd pkg`.
 * **No third-party logging.** Standard library structured logging via `log/slog` (`pkg/logging` with `logging.Component(...)`) is the only logger; no `zap`, `logrus`, or `zerolog`. Operator log lines should be greppable (one line per event, fixed-shape attributes like `op`, `router`, `stage`).
 * **Sentinel errors over typed errors.** Add new entries to `pkg/errs/` rather than introducing struct-typed errors that carry sensitive data.
-* **No panics outside startup.** `init()` and `register()` may panic; nothing reachable from a request handler may.
-* **Stateless handlers.** No package-level mutable globals in request paths. The only legitimate globals are: the router registry (`_routers`), the Redis client (initialised once at startup), and the Sentry hub (initialised once).
+* **No panics outside startup.** `init()` and `register()` fail fast via `slog.Error` + `os.Exit` (and `GenerateSelfSignedPair` panics only if TLS self-sign fails at startup); nothing reachable from a request handler may panic.
+* **Stateless handlers.** No package-level mutable globals in request paths. The legitimate process-wide state is confined to the router registry (`_routers`), Redis clients (`healthRedis`/`rpcCacheClient`), `Health`, `commResolver`, SSH connection pools, and Sentry (initialised once).
 * **Concurrency:** explicit goroutines are fine; channels are preferred over mutexes; sync.Mutex is a last resort.
 
 ### TypeScript / Svelte
@@ -228,7 +227,7 @@ go.mod               # Single Go module: github.com/AS203038/looking-glass
 * **Svelte 5 runes.** Use `$state`, `$derived`, `$effect` in new components; the legacy reactive-statement style is deprecated.
 * **Stores own all cross-component state.** Components subscribe; components do not write to other components' stores.
 * **Singleton ConnectRPC client.** `webui/src/lib/grpc.ts` exports the only client. Don't construct your own.
-* **Tailwind utility classes**, not raw CSS. Theme tokens are CSS custom properties; refer to them via `bg-(--color-bg)` rather than mode-specific colour names. Tailwind v4 `@theme` blocks in `app.css` define both Latte (light) and Mocha (dark) palettes.
+* **Tailwind utility classes**, not raw CSS. Theme tokens are CSS custom properties; refer to them via `bg-(--color-bg)` rather than mode-specific colour names. `webui/src/routes/layout.css` defines the Latte (light) palette in `@theme` and Mocha (dark) overrides in `.dark`.
 * **Icons:** per-icon tree-shaken imports from `@lucide/svelte` (`import Foo from "@lucide/svelte/icons/foo"`). Lucide doesn't ship every brand mark; use `Code` as a fallback.
 * **Prettier + ESLint.** `make lint-webui` is the gate.
 
@@ -245,7 +244,7 @@ See [router-templates.md § Style guide](./router-templates.md#style-guide).
 
 ## Versioning
 
-`utils.Version()` returns `<release>+<unix-nanos-hex>`. The `<release>` part is set at build time via:
+`utils.Version()` returns `<release>` when built with `-X .../release=<tag>`, or `"untracked+<unix-nanos-hex>"` for untagged dev builds:
 
 ```bash
 go build -ldflags "-X github.com/AS203038/looking-glass/pkg/utils.release=v1.2.3" \
@@ -289,9 +288,10 @@ See [router-templates.md § Authoring a new template](./router-templates.md#auth
 
 1. Add the field to `pkg/http/webui/webui.go`'s `EnvJS` struct (with the `PUBLIC_*` JSON tag).
 2. Wire it from `utils.WebConfig` (you'll likely need to add a new YAML key too).
-3. Add the matching field to `webui/src/lib/env.ts` (`PublicEnv` interface + `defaults` object + any coercion).
-4. Use it in the WebUI.
-5. Document the new YAML key in [configuration.md](./configuration.md).
+3. Register the variable in `webui/src/env.ts` (`defineEnvVars` from `@sveltejs/kit/env`).
+4. Add the matching field to `webui/src/lib/env.ts` (`PublicEnv` interface + `defaults` object + any coercion).
+5. Use it in the WebUI.
+6. Document the new YAML key in [configuration.md](./configuration.md).
 
 ### Tweaking middleware behaviour
 
@@ -301,7 +301,7 @@ When adding new middleware:
 
 * Keep it idempotent (anything reasonable for HTTP).
 * Don't read/write shared state without explanation.
-* Log at the same prefix style as the rest of the codebase.
+* Emit structured `slog` records using `logging.Component(...)` like the rest of the codebase.
 
 ## Reviewing your changes locally
 
