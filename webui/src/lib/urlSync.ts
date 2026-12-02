@@ -9,9 +9,9 @@ export interface UrlQueryState {
 
 const VALID_COMMANDS = new Set<string>(COMMANDS.map((c) => c.value));
 
-/** Parses `?routers=...&cmd=...&param=...` from a query string. */
-export function parseUrlState(search: string): UrlQueryState {
-	const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+/** Parses `#routers=...&cmd=...&param=...` (or legacy `?` query strings). */
+export function parseUrlState(raw: string): UrlQueryState {
+	const params = new URLSearchParams(raw.replace(/^[#?]/, ''));
 	const rawRouters = params.get('routers') ?? '';
 	const routers = rawRouters
 		.split(',')
@@ -23,30 +23,42 @@ export function parseUrlState(search: string): UrlQueryState {
 	return { routers, cmd, param };
 }
 
-/** Builds a shareable URL containing the selected routers, command, and parameter. */
+/** Reads URL state from `#hash`, falling back to legacy `?search` when empty. */
+export function readUrlState(loc: { hash: string; search: string }): UrlQueryState {
+	const fromHash = parseUrlState(loc.hash);
+	if (fromHash.routers.length > 0 || fromHash.cmd !== '' || fromHash.param !== '') {
+		return fromHash;
+	}
+	return parseUrlState(loc.search);
+}
+
+/** Builds a shareable URL containing the selected routers, command, and parameter in the hash fragment. */
 export function buildShareUrl(
 	baseUrl: string,
 	state: { routerNames: string[]; cmd: CommandValue | ''; param: string }
 ): string {
 	const url = new URL(baseUrl);
-	const search = new URLSearchParams(url.search);
+	const params = new URLSearchParams(url.hash.replace(/^#/, ''));
 	if (state.routerNames.length > 0) {
-		search.set('routers', state.routerNames.join(','));
+		params.set('routers', state.routerNames.join(','));
 	} else {
-		search.delete('routers');
+		params.delete('routers');
 	}
 	if (state.cmd) {
-		search.set('cmd', state.cmd);
+		params.set('cmd', state.cmd);
 	} else {
-		search.delete('cmd');
+		params.delete('cmd');
 	}
 	if (state.param.trim()) {
-		search.set('param', state.param.trim());
+		params.set('param', state.param.trim());
 	} else {
-		search.delete('param');
+		params.delete('param');
 	}
-	const qs = search.toString();
-	url.search = qs ? `?${qs}` : '';
+	for (const key of ['routers', 'cmd', 'param']) {
+		url.searchParams.delete(key);
+	}
+	const hash = params.toString();
+	url.hash = hash ? `#${hash}` : '';
 	return url.toString();
 }
 

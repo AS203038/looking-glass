@@ -147,13 +147,15 @@ func TestLoggingHandler(t *testing.T) {
 		t.Errorf("expected 304 Not Modified, got %d", recCached.Code)
 	}
 
-	// /_app/env.js must bypass the binary-version ETag shortcut so config edits take effect.
-	reqEnv := httptest.NewRequest("GET", "/_app/env.js", nil)
-	reqEnv.Header.Set("If-None-Match", etag)
-	recEnv := httptest.NewRecorder()
-	logged.ServeHTTP(recEnv, reqEnv)
-	if recEnv.Code != http.StatusTeapot {
-		t.Errorf("expected /_app/env.js to reach inner handler (418), got %d", recEnv.Code)
+	// /_app/env.js and /site.webmanifest must bypass the binary-version ETag shortcut so config edits take effect.
+	for _, path := range []string{"/_app/env.js", "/site.webmanifest"} {
+		reqDynamic := httptest.NewRequest("GET", path, nil)
+		reqDynamic.Header.Set("If-None-Match", etag)
+		recDynamic := httptest.NewRecorder()
+		logged.ServeHTTP(recDynamic, reqDynamic)
+		if recDynamic.Code != http.StatusTeapot {
+			t.Errorf("expected %s to reach inner handler (418), got %d", path, recDynamic.Code)
+		}
 	}
 }
 

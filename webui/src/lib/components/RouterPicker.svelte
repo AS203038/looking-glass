@@ -15,7 +15,7 @@
 		retryLoadRouters
 	} from '$lib/stores/routers';
 	import { command, parameter } from '$lib/stores/query';
-	import { parseUrlState, syncUrlState } from '$lib/urlSync';
+	import { readUrlState, syncUrlState } from '$lib/urlSync';
 	import { transitionDuration } from '$lib/motion';
 	import type { Pb } from '$lib/grpc';
 	import { pushToast } from '$lib/toast';
@@ -93,7 +93,7 @@
 	$effect(() => {
 		if (!browser || urlHydrated || $loadState !== 'ready') return;
 		urlHydrated = true;
-		const initial = parseUrlState(window.location.search);
+		const initial = readUrlState(window.location);
 		if (initial.routers.length > 0) {
 			const matched: bigint[] = [];
 			const skipped: string[] = [];

@@ -1,11 +1,25 @@
 {
+	"id": "/",
 	"name": "Looking Glass",
 	"short_name": "LG",
-	"icons": [
-		{ "src": "/android-chrome-192x192.png", "sizes": "192x192", "type": "image/png" },
-		{ "src": "/android-chrome-512x512.png", "sizes": "512x512", "type": "image/png" }
-	],
+	"description": "Network diagnostic looking glass for BGP, ping, and traceroute queries.",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
 	"theme_color": "#1e1e2e",
 	"background_color": "#1e1e2e",
-	"display": "standalone"
+	"icons": [
+		{
+			"src": "/android-chrome-192x192.png",
+			"sizes": "192x192",
+			"type": "image/png",
+			"purpose": "any"
+		},
+		{
+			"src": "/android-chrome-512x512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "any"
+		}
+	]
 }

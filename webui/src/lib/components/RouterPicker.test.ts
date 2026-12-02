@@ -111,7 +111,7 @@ describe('RouterPicker', () => {
 	});
 
 	it('warns via toast when URL routers parameter references unavailable routers', async () => {
-		window.history.replaceState(null, '', '/?routers=ams-01,missing-rt');
+		window.history.replaceState(null, '', '/#routers=ams-01,missing-rt');
 		getRoutersMock.mockResolvedValueOnce({
 			routers: [
 				fromJson(Pb.RouterSchema, {
@@ -127,7 +127,30 @@ describe('RouterPicker', () => {
 		const { findByText } = render(RouterPicker);
 		await findByText('ams-01');
 		expect(get(selectedIds).has(1n)).toBe(true);
+		expect(window.location.search).toBe('');
+		expect(window.location.hash).toBe('#routers=ams-01&cmd=bgp_route');
 		const warn = get(toasts).find((t) => t.kind === 'warning');
 		expect(warn?.message).toContain('missing-rt');
+	});
+
+	it('hydrates legacy query parameters and migrates them to the hash fragment', async () => {
+		window.history.replaceState(null, '', '/?routers=ams-01');
+		getRoutersMock.mockResolvedValueOnce({
+			routers: [
+				fromJson(Pb.RouterSchema, {
+					id: '1',
+					name: 'ams-01',
+					location: 'amsterdam',
+					health: { healthy: true }
+				})
+			],
+			nextPage: 0
+		});
+
+		const { findByText } = render(RouterPicker);
+		await findByText('ams-01');
+		expect(get(selectedIds).has(1n)).toBe(true);
+		expect(window.location.search).toBe('');
+		expect(window.location.hash).toBe('#routers=ams-01&cmd=bgp_route');
 	});
 });

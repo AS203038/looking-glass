@@ -5,6 +5,8 @@ export type Mode = 'light' | 'dark';
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 const STORAGE_KEY = 'lg-mode';
+const THEME_COLOR_LIGHT = '#eff1f5';
+const THEME_COLOR_DARK = '#1e1e2e';
 
 function resolveInitialPreference(): ThemePreference {
 	if (!browser) return 'system';
@@ -37,7 +39,12 @@ export const mode: Readable<Mode> = derived([preference, systemDark], ([$pref, $
 
 function apply(resolved: Mode) {
 	if (!browser) return;
-	document.documentElement.classList.toggle('dark', resolved === 'dark');
+	const isDark = resolved === 'dark';
+	document.documentElement.classList.toggle('dark', isDark);
+	const color = isDark ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
+	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+		meta.setAttribute('content', color);
+	}
 }
 
 if (browser) {
