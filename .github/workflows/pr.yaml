@@ -6,7 +6,7 @@ on:
       - '**'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 permissions:
@@ -16,6 +16,7 @@ jobs:
   lint:
     name: Lint & Formatting
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -26,10 +27,40 @@ jobs:
           go-version-file: 'go.mod'
           cache: true
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
+      - name: Set up Buf
+        uses: bufbuild/buf-setup-action@v1
+        with:
+          version: latest
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Node
+      - name: Check Formatting
+        run: make fmt-check
+
+      - name: Run Protobuf Lint
+        run: make proto-lint
+
+      - name: Generate Protobuf Bindings
+        run: make generate
+
+      - name: Run Go Vet
+        run: make lint-go
+
+      - name: Validate GoReleaser Config
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: check
+
+  webui:
+    name: WebUI Lint, Check & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm and Node
         uses: ./.github/actions/setup-node
 
       - name: Set up Buf
@@ -44,25 +75,11 @@ jobs:
       - name: Generate Protobuf Bindings
         run: make generate
 
-      - name: Check Go Formatting
-        run: |
-          unformatted=$(gofmt -l cmd pkg)
-          if [ -n "$unformatted" ]; then
-            echo "The following Go files are not formatted correctly. Please run 'make fmt':"
-            echo "$unformatted"
-            exit 1
-          fi
+      - name: Run WebUI Lint
+        run: make lint-webui
 
-      - name: Run Go Vet
-        run: make lint-go
-
-      - name: Run Protobuf Lint
-        run: make proto-lint
-
-      - name: Run WebUI Lint & Checks
-        run: |
-          make lint-webui
-          make check-webui
+      - name: Run WebUI Type Checks
+        run: make check-webui
 
       - name: Run WebUI Tests
         run: make test-webui
@@ -70,6 +87,7 @@ jobs:
   test:
     name: Run Tests & Fuzzers
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -80,32 +98,23 @@ jobs:
           go-version-file: 'go.mod'
           cache: true
 
-      - name: Resolve Go Fuzz Cache Path
-        id: fuzz-cache
-        run: echo "dir=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Go Fuzz Corpus
-        uses: actions/cache@v6
-        with:
-          path: ${{ steps.fuzz-cache.outputs.dir }}
-          key: go-fuzz-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            go-fuzz-${{ runner.os }}-
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node
-        uses: ./.github/actions/setup-node
-
       - name: Set up Buf
         uses: bufbuild/buf-setup-action@v1
         with:
           version: latest
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install WebUI Dependencies
-        run: make install-webui
+      - name: Resolve Go Fuzz Cache Path
+        id: fuzz-cache
+        run: echo "dir=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go Fuzz Corpus
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.fuzz-cache.outputs.dir }}
+          key: go-fuzz-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            go-fuzz-${{ runner.os }}-
 
       - name: Generate Protobuf Bindings
         run: make generate
@@ -123,10 +132,12 @@ jobs:
           name: fuzz-crashers-pr
           path: '**/testdata/fuzz/**'
           if-no-files-found: ignore
+          retention-days: 14
 
   build:
     name: Build Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -137,10 +148,7 @@ jobs:
           go-version-file: 'go.mod'
           cache: true
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node
+      - name: Set up pnpm and Node
         uses: ./.github/actions/setup-node
 
       - name: Set up Buf
@@ -160,12 +168,27 @@ jobs:
 
       - name: Verify Compiled Binaries
         run: |
-          if [ ! -f "looking-glass" ]; then
-            echo "Error: Server binary 'looking-glass' was not compiled."
-            exit 1
-          fi
-          if [ ! -f "lg-cli" ]; then
-            echo "Error: CLI binary 'lg-cli' was not compiled."
-            exit 1
-          fi
-          echo "Binaries verified successfully."
+          test -x ./looking-glass
+          test -x ./lg-cli
+          ./lg-cli version
+
+  docker:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build Docker Image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=docker
+          build-args: |
+            VERSION=ci-${{ github.sha }}

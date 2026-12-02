@@ -9,6 +9,7 @@
 .opencode
 memory-bank
 .DS_Store
+.goreleaser.yaml
 
 # Secrets and local configuration
 .env

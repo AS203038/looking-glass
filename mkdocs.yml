@@ -1,7 +1,7 @@
 site_name: Looking Glass
 site_url: https://as203038.github.io/looking-glass/
 repo_url: https://github.com/AS203038/looking-glass
-edit_uri: edit/main/docs/
+edit_uri: edit/next/docs/
 
 theme:
   name: material

@@ -28,7 +28,7 @@ chmod +x looking-glass
 
 # Drop the example config next to the binary and edit it
 curl -L -o config.yaml \
-  https://raw.githubusercontent.com/AS203038/looking-glass/main/example.config.yaml
+  https://raw.githubusercontent.com/AS203038/looking-glass/next/example.config.yaml
 $EDITOR config.yaml
 
 # Run

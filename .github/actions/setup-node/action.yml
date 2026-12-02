@@ -1,10 +1,13 @@
-name: Set up Node from the Dockerfile
+name: Set up pnpm and Node from the Dockerfile
 description: >-
-  Installs the Node.js version of the node-builder stage in the Dockerfile, so that
-  one Dependabot docker update changes the image and CI together.
+  Installs pnpm and the Node.js version of the node-builder stage in the Dockerfile,
+  so that one Dependabot docker update changes the image and CI together.
 runs:
   using: composite
   steps:
+    - name: Install pnpm
+      uses: pnpm/action-setup@v6
+
     - name: Read the Node version from the Dockerfile
       id: version
       shell: bash
