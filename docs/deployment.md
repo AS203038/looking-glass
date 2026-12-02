@@ -18,7 +18,7 @@ The binary is the same in every case; only the wrapper differs.
 ## Build & release artefacts
 
 * **GitHub Releases** publish prebuilt `looking-glass` and `lg-cli` binaries for several `GOOS/GOARCH` combinations along with `example.config.yaml`.
-* **GitHub Container Registry** publishes the multi-arch image as `ghcr.io/as203038/looking-glass:<tag>`. `:latest` floats with main; tagged releases get an immutable tag.
+* **GitHub Container Registry** publishes the multi-arch image as `ghcr.io/as203038/looking-glass:<tag>`. `:latest` tracks the latest stable release, `:next` floats with the `next` branch and pre-releases, and tagged releases get an immutable tag.
 * **Source builds** via `make build` produce identical binaries provided you pin the same Go toolchain and pass `VERSION=v…` so the embedded version string matches the release tag.
 
 ## Bare metal (systemd)

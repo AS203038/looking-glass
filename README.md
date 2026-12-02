@@ -22,7 +22,7 @@ curl -L -o looking-glass \
   https://github.com/AS203038/looking-glass/releases/latest/download/looking-glass-linux-amd64
 chmod +x looking-glass
 curl -L -o config.yaml \
-  https://raw.githubusercontent.com/AS203038/looking-glass/main/example.config.yaml
+  https://raw.githubusercontent.com/AS203038/looking-glass/next/example.config.yaml
 $EDITOR config.yaml
 ./looking-glass
 ```
