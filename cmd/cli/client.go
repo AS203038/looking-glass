@@ -155,6 +155,118 @@ func resolveRouter(
 	}
 }
 
+// resolveRouters expands a single router, comma-separated list, or "all" into
+// an ordered deduplicated slice of routers.
+func resolveRouters(
+	ctx context.Context,
+	client lookingglassconnect.LookingGlassServiceClient,
+	instanceURL string,
+	arg string,
+) ([]*pb.Router, error) {
+	trimmed := strings.TrimSpace(arg)
+	if trimmed == "" {
+		return nil, fmt.Errorf("router argument is required")
+	}
+
+	if strings.EqualFold(trimmed, "all") {
+		routers, err := fetchAllRouters(ctx, client, instanceURL, false)
+		if err != nil {
+			return nil, fmt.Errorf("list routers: %w", err)
+		}
+		var healthy []*pb.Router
+		for _, rt := range routers {
+			if rt.GetHealth().GetHealthy() {
+				healthy = append(healthy, rt)
+			}
+		}
+		if len(healthy) == 0 {
+			return nil, fmt.Errorf("no healthy routers found on this instance")
+		}
+		return healthy, nil
+	}
+
+	if !strings.Contains(trimmed, ",") {
+		if id, err := strconv.ParseInt(trimmed, 10, 64); err == nil && id > 0 {
+			return []*pb.Router{{Id: id, Name: fmt.Sprintf("router-%d", id)}}, nil
+		}
+		id, err := resolveRouter(ctx, client, instanceURL, trimmed, false)
+		if err != nil {
+			return nil, err
+		}
+		routers, _ := fetchAllRouters(ctx, client, instanceURL, false)
+		for _, rt := range routers {
+			if rt.GetId() == id {
+				return []*pb.Router{rt}, nil
+			}
+		}
+		return []*pb.Router{{Id: id, Name: trimmed}}, nil
+	}
+
+	parts := strings.Split(trimmed, ",")
+	routers, err := fetchAllRouters(ctx, client, instanceURL, false)
+	if err != nil {
+		return nil, fmt.Errorf("list routers for resolution: %w", err)
+	}
+	byID := make(map[int64]*pb.Router, len(routers))
+	for _, rt := range routers {
+		byID[rt.GetId()] = rt
+	}
+
+	seen := make(map[int64]bool, len(parts))
+	out := make([]*pb.Router, 0, len(parts))
+	for _, rawPart := range parts {
+		part := strings.TrimSpace(rawPart)
+		if part == "" {
+			continue
+		}
+		var rt *pb.Router
+		if id, perr := strconv.ParseInt(part, 10, 64); perr == nil && id > 0 {
+			if found, ok := byID[id]; ok {
+				rt = found
+			} else {
+				return nil, fmt.Errorf("router id %d not found on this instance", id)
+			}
+		} else {
+			needle := strings.ToLower(part)
+			for _, candidate := range routers {
+				if strings.ToLower(candidate.GetName()) == needle {
+					rt = candidate
+					break
+				}
+			}
+			if rt == nil {
+				var matches []*pb.Router
+				for _, candidate := range routers {
+					if strings.Contains(strings.ToLower(candidate.GetName()), needle) {
+						matches = append(matches, candidate)
+					}
+				}
+				switch len(matches) {
+				case 0:
+					return nil, fmt.Errorf("no router on this instance matches %q (try `lg-cli routers`)", part)
+				case 1:
+					rt = matches[0]
+				default:
+					var names []string
+					for _, m := range matches {
+						names = append(names, fmt.Sprintf("%d:%s", m.GetId(), m.GetName()))
+					}
+					return nil, fmt.Errorf("router %q is ambiguous; matches %d routers: %s",
+						part, len(matches), strings.Join(names, ", "))
+				}
+			}
+		}
+		if !seen[rt.GetId()] {
+			seen[rt.GetId()] = true
+			out = append(out, rt)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("router argument is required")
+	}
+	return out, nil
+}
+
 // callWithRetry executes a ConnectRPC client request, retrying with exponential backoff
 // if the server reports that the SSH connection pool is exhausted.
 func callWithRetry[Req, Resp proto.Message](

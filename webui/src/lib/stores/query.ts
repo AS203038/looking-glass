@@ -125,6 +125,8 @@ export interface ExecResult {
 	partial?: boolean;
 	/** Epoch timestamp (ms) when this router execution entered running state. */
 	startedAt?: number;
+	/** Execution wall-clock duration (ms) once completed or failed. */
+	durationMs?: number;
 }
 
 export interface LastRunMeta {
@@ -134,7 +136,10 @@ export interface LastRunMeta {
 	routers: Pb.Router[];
 }
 
-export const command = writable<CommandValue | ''>('');
+/** Default command selected when the dock initializes or resets. */
+export const DEFAULT_COMMAND: CommandValue = 'bgp_route';
+
+export const command = writable<CommandValue | ''>(DEFAULT_COMMAND);
 export const parameter = writable<string>('');
 /** Last submission's results, keyed by routerId.toString(). */
 export const results = writable<Record<string, ExecResult>>({});
@@ -535,7 +540,8 @@ async function runOne(
 			parseStatus: (res as { parseStatus?: Pb.ParseStatus }).parseStatus ?? Pb.ParseStatus.DISABLED,
 			cached: isCached,
 			nextPageToken,
-			retryAttempt: 0
+			retryAttempt: 0,
+			durationMs: base.startedAt != null ? Math.max(0, Date.now() - base.startedAt) : undefined
 		};
 		if (runId === activeRunId) {
 			results.update((r) => ({ ...r, [key]: done }));
@@ -988,7 +994,8 @@ async function runOne(
 			parseStatus: finalParseStatus,
 			cached: isCached,
 			nextPageToken: finalNextPageToken,
-			retryAttempt: 0
+			retryAttempt: 0,
+			durationMs: base.startedAt != null ? Math.max(0, Date.now() - base.startedAt) : undefined
 		};
 		if (runId === activeRunId) {
 			results.update((r) => ({ ...r, [key]: done }));
@@ -1011,7 +1018,8 @@ async function runOne(
 			error: message,
 			errorKind: kind,
 			timestamp: finalTimestamp ?? new Date(),
-			retryAttempt: 0
+			retryAttempt: 0,
+			durationMs: base.startedAt != null ? Math.max(0, Date.now() - base.startedAt) : undefined
 		};
 		if (runId === activeRunId) {
 			results.update((r) => ({ ...r, [key]: failed }));
@@ -1106,6 +1114,34 @@ export async function rerunLast() {
 	const prev = get(lastRun);
 	if (!prev) return;
 	return runWithRouters(prev.command, prev.parameter, prev.routers);
+}
+
+/** Re-executes the last run against a single router without disturbing sibling cards. */
+export async function rerunRouter(routerId: string) {
+	const prev = get(lastRun);
+	if (!prev) return;
+	const router =
+		prev.routers.find((r) => r.id.toString() === routerId) ??
+		get(catalogueRouters).find((r) => r.id.toString() === routerId);
+	if (!router) return;
+
+	cancelRouter(routerId);
+	const runId = activeRunId;
+	const rc = new AbortController();
+	routerControllers.set(routerId, rc);
+	isRunning.set(true);
+
+	try {
+		await runOne(runId, router, prev.command, prev.parameter, rc.signal);
+	} finally {
+		if (runId === activeRunId) {
+			routerControllers.delete(routerId);
+			if (routerControllers.size === 0) {
+				isRunning.set(false);
+				pushHistory(prev.command, prev.parameter, prev.routers, get(results));
+			}
+		}
+	}
 }
 
 /** Fetches the next page of `bgp_peer_routes` for the given router and appends its paths. */
@@ -1289,11 +1325,12 @@ export function restoreHistoryEntry(entry: HistoryEntry) {
 	onRunStarted();
 }
 
-/** Pre-fills the command dock from an interactive table pivot action. */
+/** Pre-fills the command dock from an interactive table pivot action (or runs immediately when execute=true). */
 export function pivotQuery(opts: {
 	command: CommandValue;
 	parameter: string;
 	selectRouterId?: string;
+	execute?: boolean;
 }) {
 	command.set(opts.command);
 	parameter.set(opts.parameter);
@@ -1307,11 +1344,32 @@ export function pivotQuery(opts: {
 			selectMany([targetId]);
 		}
 	}
+	const hasSelection = get(selectedRouters).length > 0;
+	if (opts.execute && hasSelection) {
+		void run(opts.command, opts.parameter);
+		return;
+	}
+	if (typeof document !== 'undefined') {
+		requestAnimationFrame(() => {
+			if (opts.command === 'bgp_peer_routes') {
+				document.getElementById('lg-peer-ip')?.focus();
+			} else {
+				const el = document.getElementById('lg-param') as HTMLInputElement | null;
+				if (el && !el.disabled) el.focus();
+			}
+		});
+	}
 	pushToast({
 		kind: 'info',
 		title: 'Query ready',
 		message: `${opts.command} ${opts.parameter}`.trim(),
-		ttl: 2500
+		action: hasSelection
+			? {
+					label: 'Run',
+					onClick: () => void run(opts.command, opts.parameter)
+				}
+			: undefined,
+		ttl: 3500
 	});
 }
 
@@ -1319,7 +1377,7 @@ export function pivotQuery(opts: {
 export function _resetQuery() {
 	cancelRun();
 	activeRunId = 0;
-	command.set('');
+	command.set(DEFAULT_COMMAND);
 	parameter.set('');
 	results.set({});
 	lastRun.set(null);

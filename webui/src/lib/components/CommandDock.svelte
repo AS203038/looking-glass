@@ -1,22 +1,22 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { browser } from '$app/env';
-	import { selectedRouters, toggleSelection } from '$lib/stores/routers';
+	import { selectedRouters, toggleSelection, clearSelection } from '$lib/stores/routers';
 	import {
 		COMMANDS,
 		COMMANDS_NO_PARAM,
 		command,
 		parameter,
+		hasRun,
 		isRunning,
 		cancelRun,
 		run,
-		resolveCommand,
 		parsePeerRoutesParam,
 		formatPeerRoutesParam,
 		type CommandValue,
 		type PeerRouteQueryTypeName
 	} from '$lib/stores/query';
-	import { dockHeight } from '$lib/stores/sheet';
+	import { dockHeight, sheetState, toggleSheet } from '$lib/stores/sheet';
 	import { history } from '$lib/stores/history';
 	import {
 		communityCatalog,
@@ -24,8 +24,11 @@
 		ensureCommunityCatalog
 	} from '$lib/stores/communities';
 	import { Pb } from '$lib/grpc';
+	import { getEnv } from '$lib/env';
+	import { buildCliCommand } from '$lib/cliCommand';
 	import { buildShareUrl } from '$lib/urlSync';
 	import { pushToast } from '$lib/toast';
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import Play from '@lucide/svelte/icons/play';
 	import Square from '@lucide/svelte/icons/square';
 	import Terminal from '@lucide/svelte/icons/terminal';
@@ -36,6 +39,7 @@
 
 	let dockEl: HTMLElement | null = $state(null);
 	let paramInputEl: HTMLInputElement | undefined = $state();
+	let paramContainerEl: HTMLDivElement | undefined = $state();
 	let commDropdownOpen = $state(false);
 	let commActiveIdx = $state(0);
 
@@ -120,6 +124,36 @@
 		return null;
 	});
 
+	const mismatchSuggestion = $derived.by(() => {
+		const trimmed = $parameter.trim();
+		if (!trimmed) return null;
+		if (($command === 'ping' || $command === 'traceroute') && /^\d+:\d+(:\d+)?$/.test(trimmed)) {
+			return {
+				targetCmd: 'bgp_community' as CommandValue,
+				reason: 'Looks like a BGP community.',
+				label: 'Switch to BGP Community'
+			};
+		}
+		if (
+			($command === 'ping' || $command === 'traceroute') &&
+			/^[0-9a-fA-F:.]+\/\d+$/.test(trimmed)
+		) {
+			return {
+				targetCmd: 'bgp_route' as CommandValue,
+				reason: 'Looks like a CIDR prefix.',
+				label: 'Switch to BGP Route'
+			};
+		}
+		if ($command === 'bgp_route' && /^\d+:\d+(:\d+)?$/.test(trimmed)) {
+			return {
+				targetCmd: 'bgp_community' as CommandValue,
+				reason: 'Looks like a BGP community.',
+				label: 'Switch to BGP Community'
+			};
+		}
+		return null;
+	});
+
 	const hasRequiredParam = $derived.by(() => {
 		if (paramOptional) return true;
 		if (isPeerRoutes) return !!(peerParsed.peerIp || peerParsed.peerName);
@@ -197,6 +231,46 @@
 			validation?.kind !== 'error'
 	);
 
+	const disabledReason = $derived.by(() => {
+		if ($isRunning) return 'Query in progress';
+		if ($selectedRouters.length === 0) return 'Select at least one router above';
+		if (!$command) return 'Select an action first';
+		if (!hasRequiredParam) return 'Enter a required parameter';
+		if (validation?.kind === 'error') return validation.message;
+		return 'Execute query (Ctrl/Cmd + Enter)';
+	});
+
+	function selectQuickCommand(cmd: CommandValue) {
+		command.set(cmd);
+		if (!(COMMANDS_NO_PARAM as readonly string[]).includes(cmd)) {
+			requestAnimationFrame(() => {
+				if (cmd === 'bgp_peer_routes') {
+					document.getElementById('lg-peer-ip')?.focus();
+				} else {
+					paramInputEl?.focus();
+				}
+			});
+		}
+	}
+
+	async function copyCliCommand() {
+		if (!browser || !$command) return;
+		const env = getEnv();
+		const cli = buildCliCommand({
+			instanceUrl: env.PUBLIC_GRPC_URL || window.location.origin,
+			routers: $selectedRouters,
+			command: $command,
+			parameter: $parameter
+		});
+		try {
+			await navigator.clipboard.writeText(cli);
+			pushToast({ kind: 'success', title: 'CLI command copied', message: cli, ttl: 2500 });
+		} catch (err) {
+			console.error('Clipboard write failed:', err);
+			pushToast({ kind: 'error', title: 'Could not copy CLI command' });
+		}
+	}
+
 	function onCmdChange(e: Event) {
 		const v = (e.currentTarget as HTMLSelectElement).value as CommandValue | '';
 		command.set(v);
@@ -271,9 +345,21 @@
 >
 	<div class="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-2 sm:px-6 sm:py-3">
 		{#if $selectedRouters.length === 0}
-			<p class="text-xs" style="color: var(--color-fg-subtle);">
-				Pick at least one router above to enable execution.
-			</p>
+			<div class="flex items-center justify-between gap-2">
+				<p class="text-xs" style="color: var(--color-fg-subtle);">
+					Pick at least one router above to enable execution.
+				</p>
+				{#if $sheetState === 'hidden' && $hasRun}
+					<button
+						type="button"
+						class="lg-btn lg-btn-ghost h-6 shrink-0 !px-2 text-[11px]"
+						onclick={toggleSheet}
+					>
+						<ChevronUp size={12} />
+						Last results
+					</button>
+				{/if}
+			</div>
 		{:else}
 			<div class="flex items-center gap-1.5">
 				<span
@@ -318,15 +404,59 @@
 						</span>
 					{/each}
 				</div>
+				{#if $selectedRouters.length > 1}
+					<button
+						type="button"
+						class="lg-btn lg-btn-ghost h-6 shrink-0 !px-2 text-[11px]"
+						onclick={clearSelection}
+						title="Clear selected routers"
+					>
+						Clear
+					</button>
+				{/if}
+				{#if $sheetState === 'hidden' && $hasRun}
+					<button
+						type="button"
+						class="lg-btn lg-btn-ghost h-6 shrink-0 !px-2 text-[11px]"
+						onclick={toggleSheet}
+					>
+						<ChevronUp size={12} />
+						Last results
+					</button>
+				{/if}
 			</div>
 		{/if}
+
+		<div
+			class="hidden flex-wrap items-center gap-1.5 sm:flex"
+			role="group"
+			aria-label="Quick actions"
+		>
+			{#each COMMANDS as opt (opt.value)}
+				{@const active = $command === opt.value}
+				<button
+					type="button"
+					data-lg-action-pill
+					class="shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+					style="border-color: {active ? 'var(--color-accent)' : 'var(--color-border)'};
+					       background-color: {active
+						? 'color-mix(in oklab, var(--color-accent) 16%, transparent)'
+						: 'transparent'};
+					       color: {active ? 'var(--color-accent)' : 'var(--color-fg-muted)'};"
+					aria-pressed={active}
+					onclick={() => selectQuickCommand(opt.value)}
+				>
+					{opt.label}
+				</button>
+			{/each}
+		</div>
 
 		<form
 			class="flex flex-col gap-2 sm:flex-row sm:items-end"
 			onsubmit={submit}
 			aria-label="Looking glass query"
 		>
-			<div class="flex flex-col gap-1 sm:w-48">
+			<div class="flex flex-col gap-1 sm:hidden">
 				<label
 					for="lg-cmd"
 					class="text-[0.65rem] font-medium tracking-wide uppercase"
@@ -413,6 +543,16 @@
 						<button
 							type="button"
 							class="lg-btn lg-btn-outline h-10 w-10 shrink-0 !p-0"
+							onclick={copyCliCommand}
+							disabled={!$command}
+							aria-label="Copy CLI command"
+							title="Copy equivalent lg-cli command"
+						>
+							<Terminal size={15} />
+						</button>
+						<button
+							type="button"
+							class="lg-btn lg-btn-outline h-10 w-10 shrink-0 !p-0"
 							onclick={copyShareLink}
 							aria-label="Copy shareable link"
 							title="Copy shareable link"
@@ -433,9 +573,17 @@
 								type="submit"
 								class="lg-btn lg-btn-primary h-10 shrink-0 px-4 sm:px-5"
 								disabled={!canSubmit}
+								title={disabledReason}
 							>
 								<Play size={16} />
 								<span>Execute</span>
+								<kbd
+									class="hidden rounded px-1 py-0.5 font-mono text-[10px] opacity-75 sm:inline-flex"
+									style="background-color: color-mix(in oklab, var(--color-on-accent) 18%, transparent);"
+									aria-hidden="true"
+								>
+									⌘↵
+								</kbd>
 							</button>
 						{/if}
 					</div>
@@ -445,12 +593,21 @@
 					<div class="flex min-w-0 flex-1 flex-col gap-1">
 						<label
 							for="lg-param"
-							class="text-[0.65rem] font-medium tracking-wide uppercase"
+							class="text-[0.65rem] font-medium tracking-wide uppercase sm:sr-only"
 							style="color: var(--color-fg-muted);"
 						>
 							Parameter
 						</label>
-						<div class="relative">
+						<div
+							bind:this={paramContainerEl}
+							class="relative"
+							onfocusout={(e) => {
+								const rel = e.relatedTarget as Node | null;
+								if (!rel || !paramContainerEl?.contains(rel)) {
+									commDropdownOpen = false;
+								}
+							}}
+						>
 							<Terminal
 								size={14}
 								class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 opacity-60"
@@ -459,19 +616,27 @@
 								bind:this={paramInputEl}
 								id="lg-param"
 								type="text"
-								class="lg-input py-2 pl-9 font-mono disabled:cursor-not-allowed disabled:opacity-50"
+								class="lg-input py-2 pr-8 pl-9 font-mono disabled:cursor-not-allowed disabled:opacity-50"
 								{placeholder}
 								value={paramOptional ? '' : $parameter}
 								disabled={paramOptional}
+								role={isCommunityCmd ? 'combobox' : undefined}
+								aria-expanded={isCommunityCmd
+									? commDropdownOpen && filteredCatalog.length > 0
+									: undefined}
+								aria-controls={isCommunityCmd ? 'lg-comm-listbox' : undefined}
+								aria-activedescendant={isCommunityCmd &&
+								commDropdownOpen &&
+								filteredCatalog[commActiveIdx]
+									? `lg-comm-opt-${commActiveIdx}`
+									: undefined}
+								aria-autocomplete={isCommunityCmd ? 'list' : undefined}
 								oninput={(e) => {
 									onParamInput(e);
 									if (isCommunityCmd) commDropdownOpen = true;
 								}}
 								onfocus={() => {
 									if (isCommunityCmd) commDropdownOpen = true;
-								}}
-								onblur={() => {
-									setTimeout(() => (commDropdownOpen = false), 150);
 								}}
 								onkeydown={onParamKeyDown}
 								autocomplete="off"
@@ -481,6 +646,21 @@
 								inputmode="text"
 								list={isCommunityCmd ? undefined : 'lg-param-history'}
 							/>
+							{#if !paramOptional && $parameter.length > 0}
+								<button
+									type="button"
+									class="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded hover:bg-(--color-surface)"
+									style="color: var(--color-fg-subtle);"
+									aria-label="Clear parameter"
+									title="Clear parameter"
+									onclick={() => {
+										parameter.set('');
+										paramInputEl?.focus();
+									}}
+								>
+									<X size={13} />
+								</button>
+							{/if}
 							{#if !isCommunityCmd}
 								<datalist id="lg-param-history">
 									{#each paramHistory as p (p)}
@@ -490,13 +670,14 @@
 							{/if}
 							{#if isCommunityCmd && commDropdownOpen && filteredCatalog.length > 0}
 								<ul
+									id="lg-comm-listbox"
 									role="listbox"
 									aria-label="Community suggestions"
 									class="lg-card absolute right-0 bottom-full left-0 z-40 mb-1 max-h-60 overflow-y-auto p-1 shadow-lg"
 								>
 									{#each filteredCatalog as entry, ei (`${entry.patternExample}-${ei}`)}
 										{@const cat = communityCategoryLabel(entry.category)}
-										<li role="option" aria-selected={ei === commActiveIdx}>
+										<li id={`lg-comm-opt-${ei}`} role="option" aria-selected={ei === commActiveIdx}>
 											<button
 												type="button"
 												class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors"
@@ -551,6 +732,17 @@
 					<button
 						type="button"
 						class="lg-btn lg-btn-outline h-10 w-10 shrink-0 !p-0"
+						onclick={copyCliCommand}
+						disabled={!$command}
+						aria-label="Copy CLI command"
+						title="Copy equivalent lg-cli command"
+					>
+						<Terminal size={15} />
+					</button>
+
+					<button
+						type="button"
+						class="lg-btn lg-btn-outline h-10 w-10 shrink-0 !p-0"
 						onclick={copyShareLink}
 						aria-label="Copy shareable link"
 						title="Copy shareable link"
@@ -572,9 +764,17 @@
 							type="submit"
 							class="lg-btn lg-btn-primary h-10 shrink-0 px-4 sm:px-5"
 							disabled={!canSubmit}
+							title={disabledReason}
 						>
 							<Play size={16} />
 							<span>Execute</span>
+							<kbd
+								class="hidden rounded px-1 py-0.5 font-mono text-[10px] opacity-75 sm:inline-flex"
+								style="background-color: color-mix(in oklab, var(--color-on-accent) 18%, transparent);"
+								aria-hidden="true"
+							>
+								⌘↵
+							</kbd>
 						</button>
 					{/if}
 				</div>
@@ -616,16 +816,21 @@
 					{/if}
 				{/if}
 			</p>
-		{:else if $selectedRouters.length > 0 && $command && (paramOptional || $parameter.trim())}
-			<p class="hidden text-[0.7rem] sm:block" style="color: var(--color-fg-subtle);">
-				Will run <span class="font-mono">
-					{resolveCommand($command as CommandValue, $parameter.trim())}
-				</span>
-				{#if !paramOptional}
-					<span class="font-mono">"{$parameter.trim()}"</span>
-				{/if}
-				on {$selectedRouters.length} router{$selectedRouters.length === 1 ? '' : 's'}.
-			</p>
+		{:else if mismatchSuggestion}
+			<div
+				class="flex flex-wrap items-center gap-2 text-xs"
+				style="color: var(--color-fg-muted);"
+				aria-live="polite"
+			>
+				<span>{mismatchSuggestion.reason}</span>
+				<button
+					type="button"
+					class="lg-btn lg-btn-outline h-6 !px-2 text-[11px]"
+					onclick={() => selectQuickCommand(mismatchSuggestion.targetCmd)}
+				>
+					{mismatchSuggestion.label}
+				</button>
+			</div>
 		{/if}
 	</div>
 </aside>

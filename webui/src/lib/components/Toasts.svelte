@@ -60,6 +60,18 @@
 					</p>
 				{/if}
 			</div>
+			{#if t.action}
+				<button
+					type="button"
+					class="lg-btn lg-btn-outline h-7 shrink-0 !px-2.5 text-xs"
+					onclick={() => {
+						t.action?.onClick();
+						dismissToast(t.id);
+					}}
+				>
+					{t.action.label}
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="lg-btn lg-btn-ghost h-7 w-7 !p-0"

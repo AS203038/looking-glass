@@ -1,26 +1,85 @@
 <script lang="ts">
 	import { getEnv, parseLinks } from '$lib/env';
 	import { history } from '$lib/stores/history';
+	import { peekSheet, sheetState } from '$lib/stores/sheet';
 	import Menu from '@lucide/svelte/icons/menu';
 	import X from '@lucide/svelte/icons/x';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import History from '@lucide/svelte/icons/history';
+	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import ThemeToggle from './ThemeToggle.svelte';
 	import HistoryDrawer from '../HistoryDrawer.svelte';
+	import KeyboardShortcutsModal from '../KeyboardShortcutsModal.svelte';
 
 	const env = getEnv();
 	const links = parseLinks(env.PUBLIC_HEADER_LINKS);
 
 	let drawerOpen = $state(false);
 	let historyOpen = $state(false);
+	let shortcutsOpen = $state(false);
 
 	function closeDrawer() {
 		drawerOpen = false;
 	}
 
+	function isEditableTarget(target: EventTarget | null): boolean {
+		if (!(target instanceof HTMLElement)) return false;
+		const tag = target.tagName;
+		return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+	}
+
 	function onKeyDown(e: KeyboardEvent) {
-		if (drawerOpen && e.key === 'Escape') {
-			drawerOpen = false;
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			const paramEl = document.getElementById('lg-param') as HTMLInputElement | null;
+			const peerEl = document.getElementById('lg-peer-ip') as HTMLInputElement | null;
+			const cmdEl = document.getElementById('lg-cmd') as HTMLSelectElement | null;
+			const activePill = document.querySelector<HTMLButtonElement>(
+				'[data-lg-action-pill][aria-pressed="true"], [data-lg-action-pill]'
+			);
+			if (paramEl && !paramEl.disabled) {
+				paramEl.focus();
+			} else if (peerEl) {
+				peerEl.focus();
+			} else if (cmdEl && cmdEl.offsetParent !== null) {
+				cmdEl.focus();
+			} else if (activePill) {
+				activePill.focus();
+			}
+			return;
+		}
+
+		if (e.key === 'Escape') {
+			if (shortcutsOpen) {
+				shortcutsOpen = false;
+				return;
+			}
+			if (drawerOpen) {
+				drawerOpen = false;
+				return;
+			}
+			if (!historyOpen && ($sheetState === 'half' || $sheetState === 'full')) {
+				peekSheet();
+			}
+			return;
+		}
+
+		if (isEditableTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) {
+			return;
+		}
+
+		if (e.key === '/') {
+			const searchEl = document.getElementById('lg-router-search') as HTMLInputElement | null;
+			if (searchEl) {
+				e.preventDefault();
+				searchEl.focus();
+			}
+		} else if (e.key.toLowerCase() === 'h') {
+			e.preventDefault();
+			historyOpen = !historyOpen;
+		} else if (e.key === '?') {
+			e.preventDefault();
+			shortcutsOpen = !shortcutsOpen;
 		}
 	}
 </script>
@@ -59,13 +118,22 @@
 				class="lg-btn lg-btn-ghost h-9 !px-3 text-sm"
 				onclick={() => (historyOpen = true)}
 				aria-label="Open query history"
-				title="Query history"
+				title="Query history (H)"
 			>
 				<History size={16} />
 				<span>History</span>
 				{#if $history.length > 0}
 					<span class="lg-badge !px-1.5 !py-0 text-[10px]">{$history.length}</span>
 				{/if}
+			</button>
+			<button
+				type="button"
+				class="lg-btn lg-btn-ghost h-9 w-9 !p-0"
+				onclick={() => (shortcutsOpen = true)}
+				aria-label="Keyboard shortcuts"
+				title="Keyboard shortcuts (?)"
+			>
+				<Keyboard size={17} />
 			</button>
 			<div class="ml-1"><ThemeToggle /></div>
 		</nav>
@@ -79,6 +147,23 @@
 				title="Query history"
 			>
 				<History size={18} />
+				{#if $history.length > 0}
+					<span
+						class="lg-badge absolute -top-0.5 -right-0.5 !px-1 !py-0 text-[9px]"
+						style="background-color: var(--color-accent); color: var(--color-on-accent); border-color: transparent;"
+					>
+						{$history.length}
+					</span>
+				{/if}
+			</button>
+			<button
+				type="button"
+				class="lg-btn lg-btn-ghost h-9 w-9 !p-0"
+				onclick={() => (shortcutsOpen = true)}
+				aria-label="Keyboard shortcuts"
+				title="Keyboard shortcuts (?)"
+			>
+				<Keyboard size={18} />
 			</button>
 			<ThemeToggle />
 			{#if links.length > 0}
@@ -119,3 +204,4 @@
 </header>
 
 <HistoryDrawer open={historyOpen} onClose={() => (historyOpen = false)} />
+<KeyboardShortcutsModal open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />

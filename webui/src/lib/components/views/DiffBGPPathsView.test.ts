@@ -110,9 +110,42 @@ describe('DiffBGPPathsView', () => {
 		expect(rowText).toContain('+GRACEFUL_SHUTDOWN');
 		expect(rowText).toContain('NO_EXPORT');
 
-		await fireEvent.click(getByRole('button', { name: 'Raw' }));
+		await fireEvent.click(getByRole('button', { name: 'Numeric' }));
 		const rawRowText = container.querySelector('tbody tr')!.textContent!.replace(/\s+/g, ' ');
 		expect(rawRowText).toContain('-65535:666');
 		expect(rawRowText).toContain('+65535:0');
+	});
+
+	it('filters to changed paths only via Changes only toggle', async () => {
+		const oldPaths = fromJson(Pb.BGPPathsSchema, {
+			paths: [
+				{ prefix: '198.51.100.0/24', nexthop: '192.0.2.1', peerAsn: 64496, peerIp: '192.0.2.1' },
+				{
+					prefix: '203.0.113.0/24',
+					nexthop: '192.0.2.2',
+					peerAsn: 64497,
+					peerIp: '192.0.2.2',
+					med: 10
+				}
+			]
+		});
+		const newPaths = fromJson(Pb.BGPPathsSchema, {
+			paths: [
+				{ prefix: '198.51.100.0/24', nexthop: '192.0.2.1', peerAsn: 64496, peerIp: '192.0.2.1' },
+				{
+					prefix: '203.0.113.0/24',
+					nexthop: '192.0.2.2',
+					peerAsn: 64497,
+					peerIp: '192.0.2.2',
+					med: 20
+				}
+			]
+		});
+
+		const { container, getByRole } = render(DiffBGPPathsView, { oldPaths, newPaths });
+		expect(container.textContent).toContain('198.51.100.0/24');
+		await fireEvent.click(getByRole('button', { name: 'Changes only' }));
+		expect(container.textContent).not.toContain('198.51.100.0/24');
+		expect(container.textContent).toContain('203.0.113.0/24');
 	});
 });

@@ -1,5 +1,5 @@
 import { fromJson } from '@bufbuild/protobuf';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import BGPSummaryView from './BGPSummaryView.svelte';
@@ -36,5 +36,24 @@ describe('BGPSummaryView', () => {
 			['active', 'info'],
 			['unknown', 'danger']
 		]);
+	});
+
+	it('filters peers by state pills and clears empty filter states', async () => {
+		const summary = fromJson(Pb.BGPSummaryParsedSchema, {
+			peers: [
+				{ peerIp: '192.0.2.1', peerAsn: 65001, state: 'established' },
+				{ peerIp: '192.0.2.2', peerAsn: 65002, state: 'idle' }
+			]
+		});
+		const { container, getByLabelText, getByRole } = render(BGPSummaryView, { summary });
+
+		await fireEvent.click(getByRole('button', { name: 'Down (1)' }));
+		expect(container.textContent).toContain('192.0.2.2');
+		expect(container.textContent).not.toContain('192.0.2.1');
+
+		await fireEvent.input(getByLabelText('Filter BGP peers'), { target: { value: 'missing' } });
+		await fireEvent.click(getByRole('button', { name: 'Clear filters' }));
+		expect(container.textContent).toContain('192.0.2.1');
+		expect(container.textContent).toContain('192.0.2.2');
 	});
 });

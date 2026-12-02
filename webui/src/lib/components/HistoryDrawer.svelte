@@ -14,6 +14,7 @@
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Eye from '@lucide/svelte/icons/eye';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Search from '@lucide/svelte/icons/search';
 
 	interface Props {
 		open: boolean;
@@ -21,8 +22,48 @@
 	}
 	let { open, onClose }: Props = $props();
 
+	let filterQuery = $state('');
+	let filterInputEl: HTMLInputElement | undefined = $state();
+	let closeBtnEl: HTMLButtonElement | undefined = $state();
+	let previouslyFocused: HTMLElement | null = null;
+
+	$effect(() => {
+		if (open) {
+			previouslyFocused =
+				document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			requestAnimationFrame(() => {
+				(filterInputEl ?? closeBtnEl)?.focus();
+			});
+			return () => {
+				previouslyFocused?.focus();
+				previouslyFocused = null;
+			};
+		}
+	});
+
 	function labelFor(cmd: string): string {
 		return COMMANDS.find((c) => c.value === cmd)?.label ?? cmd;
+	}
+
+	const filteredHistory = $derived.by(() => {
+		const q = filterQuery.trim().toLowerCase();
+		if (!q) return $history;
+		return $history.filter((entry) => {
+			if (labelFor(entry.command).toLowerCase().includes(q)) return true;
+			if (entry.parameter?.toLowerCase().includes(q)) return true;
+			if (entry.routers.some((r) => r.name.toLowerCase().includes(q))) return true;
+			return false;
+		});
+	});
+
+	function outcomeCounts(entry: HistoryEntry): { done: number; error: number } {
+		let done = 0;
+		let error = 0;
+		for (const r of Object.values(entry.results)) {
+			if (r.status === 'done') done++;
+			else if (r.status === 'error') error++;
+		}
+		return { done, error };
 	}
 
 	function viewEntry(entry: HistoryEntry) {
@@ -86,6 +127,7 @@
 					<span class="ml-auto"></span>
 				{/if}
 				<button
+					bind:this={closeBtnEl}
 					type="button"
 					class="lg-btn lg-btn-ghost h-8 w-8 !p-0"
 					aria-label="Close history panel"
@@ -95,27 +137,70 @@
 				</button>
 			</header>
 
+			{#if $history.length > 0}
+				<div class="border-b px-3 py-2" style="border-color: var(--color-border);">
+					<div class="relative">
+						<Search
+							size={14}
+							class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 opacity-60"
+						/>
+						<input
+							bind:this={filterInputEl}
+							type="search"
+							class="lg-input !py-1.5 !pl-8 text-xs"
+							placeholder="Filter history by action, parameter, or router…"
+							aria-label="Filter query history"
+							bind:value={filterQuery}
+						/>
+					</div>
+				</div>
+			{/if}
+
 			<div class="flex-1 overflow-y-auto p-3">
 				{#if $history.length === 0}
 					<p class="py-12 text-center text-sm" style="color: var(--color-fg-muted);">
 						No executed queries recorded yet.
 					</p>
+				{:else if filteredHistory.length === 0}
+					<p class="py-12 text-center text-sm" style="color: var(--color-fg-muted);">
+						No history entries match <span class="font-mono">"{filterQuery}"</span>.
+					</p>
 				{:else}
 					<ul class="flex flex-col gap-2">
-						{#each $history as entry (entry.id)}
+						{#each filteredHistory as entry (entry.id)}
+							{@const outcomes = outcomeCounts(entry)}
 							<li class="lg-card flex flex-col gap-2 p-3">
 								<div class="flex items-start justify-between gap-2">
 									<div class="min-w-0 flex-1">
 										<div class="flex flex-wrap items-center gap-1.5">
 											<span class="lg-badge lg-badge-info">{labelFor(entry.command)}</span>
-											<span class="text-xs" style="color: var(--color-fg-muted);">
-												{entry.routers.length} router{entry.routers.length === 1 ? '' : 's'}
-											</span>
+											{#if outcomes.done > 0}
+												<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">
+													{outcomes.done} done
+												</span>
+											{/if}
+											{#if outcomes.error > 0}
+												<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">
+													{outcomes.error} failed
+												</span>
+											{/if}
 										</div>
 										{#if entry.parameter}
 											<p class="mt-1 truncate font-mono text-xs" title={entry.parameter}>
 												{entry.parameter}
 											</p>
+										{/if}
+										{#if entry.routers.length > 0}
+											<div class="mt-1.5 flex flex-wrap items-center gap-1">
+												{#each entry.routers.slice(0, 3) as rt (rt.id)}
+													<span class="lg-badge !px-1.5 !py-0 text-[10px]">{rt.name}</span>
+												{/each}
+												{#if entry.routers.length > 3}
+													<span class="text-[10px]" style="color: var(--color-fg-subtle);">
+														+{entry.routers.length - 3}
+													</span>
+												{/if}
+											</div>
 										{/if}
 									</div>
 									<time

@@ -16,7 +16,8 @@ The single-source help (`lg-cli --help`) is always authoritative — this page i
 
 | Flag                | Env var          | Default                                                                          | Notes                                                                                              |
 | ------------------- | ---------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `--index <url>`     | `LG_INDEX_URL`   | `https://raw.githubusercontent.com/AS203038/looking-glass/main/public_index.yaml` | Source of the public-index registry.                                                                |
+| `--index <url>`     | `LG_INDEX_URL`   | `https://raw.githubusercontent.com/AS203038/looking-glass/next/public_index.yaml` | Source of the public-index registry.                                                                |
+| `-i, --instance <arg>` | `LG_INSTANCE` | —                                                                                | Default Looking Glass instance (name, ASN, or URL); allows omitting the `<instance>` positional arg. |
 | `-o, --output FMT`  | `LG_OUTPUT`      | `pretty`                                                                          | One of `pretty | json | ndjson | raw`.                                                             |
 | `--timeout DUR`     | `LG_TIMEOUT`     | `60s`                                                                            | Per-invocation timeout for unary RPCs; **sliding idle-receive timeout** for `*Stream` RPCs (30m hard ceiling). |
 | `--no-color`        | `LG_NO_COLOR` / `NO_COLOR` | (auto) when set                                                          | Disable ANSI colour in pretty output. Also auto-off when stdout isn't a TTY.                        |
@@ -33,7 +34,7 @@ The single-source help (`lg-cli --help`) is always authoritative — this page i
 
 ### Instance argument
 
-Most subcommands take an instance as their first positional argument. It can be:
+Subcommands that target a Looking Glass instance accept `<instance>` as their first positional argument — or you can pass `-i` / `--instance` (or set `LG_INSTANCE`) and omit the positional `<instance>` argument. It can be:
 
 1. **A public-index name** — case-insensitive substring match against `index[].name` in `public_index.yaml` (e.g. `as203038`, `qux`).
 2. **An ASN** — with or without the `AS` prefix; matched against `index[].asn` (e.g. `203038`, `AS203038`).
@@ -45,15 +46,17 @@ If an instance argument does not match any index entry, `lg-cli` computes the Le
 
 ### Router argument
 
-Subcommands that target a single router (`ping`, `traceroute`, `bgp …`) take a router argument. It can be:
+Subcommands that target routers (`ping`, `traceroute`, `bgp …`) take a `<router>` argument. It can be:
 
 1. **A numeric ID** — the `id` from `GetRouters` (e.g. `1`, `3`). This is the fast path; no extra round-trip is needed.
 2. **A case-insensitive substring of the router's name** — exact match first, then substring. Ambiguous substring matches are rejected with a list of candidates:
    ```
    Error: router "rt" is ambiguous; matches 2 routers: 1:rt1.sto1.se, 2:rt2.sto1.se
    ```
+3. **A comma-separated list of router IDs or names** — e.g. `ams-01,fra-01` or `1,2`. Runs concurrently across the listed routers and prints ordered per-router sections (in `pretty`/`raw`), a JSON array (in `json`), or `router_id`/`router_name`-annotated records (in `ndjson`).
+4. **`all`** — runs concurrently against every healthy router on the instance.
 
-Use IDs in scripts; use names interactively.
+Use IDs in scripts; use names, comma lists, or `all` interactively.
 
 ## Local caching
 
@@ -69,12 +72,12 @@ To bypass the cache and force an immediate update of both the public index and r
 ### `instances`
 
 ```
-lg-cli instances
+lg-cli instances [--filter <substr>]
 ```
 
-Lists the public-index entries. No instance argument required.
+Lists the public-index entries. No instance argument required. Pass `--filter <substr>` to narrow by ASN, name, or URL.
 
-### `info <instance>`
+### `info [<instance>]`
 
 ```
 lg-cli info as203038
@@ -82,22 +85,22 @@ lg-cli info as203038
 
 Calls `GetInfo` and prints the server hostname and version.
 
-### `routers <instance>`
+### `routers [<instance>]`
 
 ```
-lg-cli routers as203038
+lg-cli routers as203038 [--healthy] [--bmp] [--location <substr>]
 ```
 
-Pages through `GetRouters` and prints the catalogue as a table:
+Pages through `GetRouters` and prints the catalogue as a table (showing relative `LAST CHECK` timestamps and a `BMP` column when any router has active BMP telemetry):
 
 ```
-ID  HEALTH   NAME             LOCATION
- 1  ✓        rt1.sto1.se      Stockholm, Sweden
- 2  ✓        rt2.sto1.se      Stockholm, Sweden
- 3  ✗        rt1.lon1.uk      London, UK
+ID  NAME         LOCATION           HEALTH     LAST CHECK
+ 1  rt1.sto1.se  Stockholm, Sweden  ✓ healthy  12s ago
+ 2  rt2.sto1.se  Stockholm, Sweden  ✓ healthy  12s ago
+ 3  rt1.lon1.uk  London, UK         ✗ unhealthy  45s ago
 ```
 
-The health glyph is `✓` (healthy), `✗` (unhealthy), or `?` (never probed yet).
+The health glyph is `✓ healthy`, `✗ unhealthy`, or `? unknown` (never probed yet). Filter flags: `--healthy`, `--bmp`, and `--location <substr>`.
 
 ### `ping <instance> <router> <target>`
 
@@ -113,24 +116,25 @@ Calls `PingStream` (falling back automatically to unary `Ping` on `1.0` servers 
 
 Calls `TracerouteStream` (with automatic `Traceroute` unary fallback). Streams raw chunks in `-o raw`, prints each merged hop line live as TTLs complete in `-o pretty`, and emits one JSON line per merged hop in `-o ndjson`.
 
-### `bgp summary <instance> <router>`
+### `bgp summary [<instance>] <router>`
 
 ```
 lg-cli bgp summary as203038 1
+lg-cli bgp summary as203038 rt1.sto1 --down
 ```
 
-Calls `BGPSummaryStream` (with automatic `BGPSummary` unary fallback). Streams or prints the neighbour-summary table.
+Calls `BGPSummaryStream` (with automatic `BGPSummary` unary fallback). Streams or prints the neighbour-summary table. Supported flags: `--filter <substr>`, `--established`, `--down`.
 
-### `bgp route <instance> <router> <prefix>`
+### `bgp route [<instance>] <router> <prefix>`
 
 ```
 lg-cli bgp route as203038 1 8.8.8.0/24
-lg-cli bgp route as203038 1 2001:db8::/32
+lg-cli bgp route as203038 all 2001:db8::/32 --best-only
 ```
 
-Calls `BGPRouteStream` (with automatic `BGPRoute` unary fallback). `<prefix>` may be either family, with or without a mask. The server picks the right family-specific template.
+Calls `BGPRouteStream` (with automatic `BGPRoute` unary fallback). `<prefix>` may be either family, with or without a mask. The server picks the right family-specific template. Supported flags: `--filter <substr>`, `--best-only`.
 
-### `bgp community <instance> <router> <community>`
+### `bgp community [<instance>] <router> <community>`
 
 ```
 lg-cli bgp community as203038 1 65000:100        # RFC 1997 standard
@@ -143,16 +147,18 @@ The format is auto-detected from the number of colon-separated fields:
 * Three fields → `BGPLargeCommunityStream` (large; falls back to `BGPLargeCommunity`).
 * Anything else → error.
 
-### `bgp aspath <instance> <router> <regex>` (alias `as-path`)
+Supported flags: `--filter <substr>`, `--best-only`.
+
+### `bgp aspath [<instance>] <router> <regex>` (alias `as-path`)
 
 ```
 lg-cli bgp aspath as203038 1 65000
 lg-cli bgp aspath as203038 1 _65000_
 ```
 
-Calls `BGPASPathStream` (with automatic `BGPASPath` unary fallback). The regex is forwarded verbatim; the server's `SanitizeASPathRegex` enforces the digit/underscore allow-list.
+Calls `BGPASPathStream` (with automatic `BGPASPath` unary fallback). The regex is forwarded verbatim; the server's `SanitizeASPathRegex` enforces the digit/underscore allow-list. Supported flags: `--filter <substr>`, `--best-only`.
 
-### `bgp peer-routes <instance> <router> <peer_ip>` (alias `peer-routes`)
+### `bgp peer-routes [<instance>] <router> <peer_ip>` (alias `peer-routes`)
 
 ```
 lg-cli bgp peer-routes as203038 1 192.0.2.1 --type=received
@@ -166,6 +172,8 @@ A link-local IPv6 peer can have its interface after `%`, as the router shows it 
 Supported flags:
 * `-t, --type`: Peer route query type: `received` (default), `accepted`, `rejected`, or `advertised`.
 * `-n, --name`: Administrative peer session/protocol name (required for name-based route servers like BIRD).
+* `--filter <substr>`: Filter returned paths by prefix, next-hop, ASN, or community.
+* `--best-only`: Show only best paths.
 
 ### `version`
 
@@ -184,7 +192,7 @@ lg-cli completion fish > ~/.config/fish/completions/lg-cli.fish
 lg-cli completion powershell > lg-cli.ps1
 ```
 
-Cobra-generated shell completion for bash, zsh, fish, and powershell.
+Cobra-generated shell completion for bash, zsh, fish, and powershell. Completion dynamically suggests cached instance names, router names (plus `all` and comma-separated lists), output formats, and `--type` values from the local cache without blocking on network requests.
 
 ## Output modes
 
@@ -319,17 +327,21 @@ The default 60s timeout is comfortable for ping/traceroute and small lookups; fu
 
 ```
 LG_INDEX_URL      override --index
-LG_OUTPUT         override --output (pretty|json|raw)
+LG_INSTANCE       default --instance (allows omitting positional <instance>)
+LG_OUTPUT         override --output (pretty|json|ndjson|raw)
 LG_TIMEOUT        override --timeout (Go duration)
 LG_API_VERSION    override --api-version
 LG_NO_COLOR       any non-empty value disables ANSI
 NO_COLOR          standard https://no-color.org/ — same effect
 ```
 
-There is no env var for the instance or router argument — those are positional. If you find yourself needing one, alias the command:
+Set `LG_INSTANCE` (or pass `-i`/`--instance`) to target a default Looking Glass without repeating the instance on every invocation:
 
 ```bash
-alias mylg='lg-cli https://lg.example.net'
+export LG_INSTANCE=https://lg.example.net
+lg-cli ping 1 1.1.1.1
+# or via flag / alias:
+alias mylg='lg-cli -i https://lg.example.net'
 mylg ping 1 1.1.1.1
 ```
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AS203038/looking-glass/pkg/routers/parse"
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
@@ -179,5 +180,120 @@ func TestPrintBGPPathsPrettyDecodedAndRawFlag(t *testing.T) {
 	rawOut := captureStdout(t, func() { printBGPPathsPretty(paths) })
 	if !strings.Contains(rawOut, "65535:666 64499:10 203038:1:100") {
 		t.Errorf("expected raw numbers when --raw-communities is set, got:\n%s", rawOut)
+	}
+}
+
+func TestPrintTraceroutePrettyCollapsesTrailingTimeouts(t *testing.T) {
+	oldNoColor := opts.NoColor
+	opts.NoColor = true
+	defer func() { opts.NoColor = oldNoColor }()
+
+	tp := &pb.TracerouteParsed{
+		Target: "198.51.100.1",
+		Hops: []*pb.TracerouteHop{
+			{Ttl: 1, Probes: []*pb.TracerouteProbe{{Ip: "192.0.2.1", RttMs: 1.5}}},
+			{Ttl: 2, Probes: []*pb.TracerouteProbe{{RttMs: 0}, {RttMs: 0}, {RttMs: 0}}},
+			{Ttl: 3, Probes: []*pb.TracerouteProbe{{RttMs: 0}, {RttMs: 0}, {RttMs: 0}}},
+			{Ttl: 4, Probes: []*pb.TracerouteProbe{{RttMs: 0}, {RttMs: 0}, {RttMs: 0}}},
+		},
+	}
+
+	got := captureStdout(t, func() { printTraceroutePretty(tp) })
+	if !strings.Contains(got, "2–4") || !strings.Contains(got, "3 timed-out hops") {
+		t.Errorf("expected collapsed trailing timeouts, got:\n%s", got)
+	}
+}
+
+func TestPrintBGPSummaryPrettyOptionalColumnsAndBreakdown(t *testing.T) {
+	oldNoColor := opts.NoColor
+	opts.NoColor = true
+	defer func() { opts.NoColor = oldNoColor }()
+
+	summary := &pb.BGPSummaryParsed{
+		LocalAsn: 203038,
+		RouterId: "192.0.2.254",
+		Peers: []*pb.BGPPeer{
+			{
+				PeerIp:           "192.0.2.1",
+				PeerAsn:          65001,
+				Description:      "Transit-A",
+				State:            "established",
+				UptimeSeconds:    3665,
+				PrefixesReceived: 900000,
+				PrefixesAccepted: 895000,
+				PrefixesSent:     10,
+			},
+			{
+				PeerIp:      "192.0.2.2",
+				PeerAsn:     65002,
+				State:       "idle",
+				StateDetail: "admin down",
+			},
+		},
+	}
+
+	got := captureStdout(t, func() { printBGPSummaryPretty(summary) })
+	for _, want := range []string{"DESC", "PFX_ACC", "Transit-A", "895000", "admin down", "2 peer(s) · 1 established, 1 down"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q in summary output:\n%s", want, got)
+		}
+	}
+}
+
+func TestPrintBGPPathsPrettyOptionalColumnsAndBestCount(t *testing.T) {
+	oldNoColor := opts.NoColor
+	opts.NoColor = true
+	defer func() { opts.NoColor = oldNoColor }()
+
+	paths := &pb.BGPPaths{
+		Paths: []*pb.BGPPath{
+			{
+				Best:       true,
+				Prefix:     "203.0.113.0/24",
+				Nexthop:    "192.0.2.1",
+				Origin:     "igp",
+				AgeSeconds: 120,
+				AsPath:     []uint32{65001},
+			},
+			{
+				Best:    false,
+				Prefix:  "203.0.113.0/24",
+				Nexthop: "192.0.2.2",
+				Origin:  "incomplete",
+				AsPath:  []uint32{65002},
+			},
+		},
+	}
+
+	got := captureStdout(t, func() { printBGPPathsPretty(paths) })
+	for _, want := range []string{"ORG", "AGE", "2m00s", "2 path(s) · 1 best"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q in paths output:\n%s", want, got)
+		}
+	}
+}
+
+func TestFmtRelativeTimeAndElapsed(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	if got := fmtRelativeTimeFrom(now.Add(-2*time.Second), now); got != "just now" {
+		t.Errorf("2s ago = %q, want just now", got)
+	}
+	if got := fmtRelativeTimeFrom(now.Add(-45*time.Second), now); got != "45s ago" {
+		t.Errorf("45s ago = %q, want 45s ago", got)
+	}
+	if got := fmtRelativeTimeFrom(now.Add(-5*time.Minute), now); got != "5m ago" {
+		t.Errorf("5m ago = %q, want 5m ago", got)
+	}
+	if got := fmtRelativeTimeFrom(now.Add(-3*time.Hour), now); got != "3h ago" {
+		t.Errorf("3h ago = %q, want 3h ago", got)
+	}
+	if got := fmtElapsed(420 * time.Millisecond); got != "420ms" {
+		t.Errorf("420ms = %q", got)
+	}
+	if got := fmtElapsed(2500 * time.Millisecond); got != "2.5s" {
+		t.Errorf("2.5s = %q", got)
+	}
+	if got := fmtElapsed(75 * time.Second); got != "1m15s" {
+		t.Errorf("75s = %q", got)
 	}
 }

@@ -47,7 +47,7 @@ func isTTY(f *os.File) bool {
 	return (info.Mode() & os.ModeCharDevice) != 0
 }
 
-// isColorEnabled reports whether pretty output should emit ANSI colour.
+// isColorEnabled reports whether pretty output should emit ANSI colour on stdout.
 func isColorEnabled() bool {
 	if opts.ForceColor {
 		return true
@@ -58,10 +58,29 @@ func isColorEnabled() bool {
 	return isTTY(os.Stdout)
 }
 
-// colorize wraps s with ANSI escape code and reset when colour is enabled.
+// isStderrColorEnabled reports whether diagnostic/spinner output on stderr should emit ANSI colour.
+func isStderrColorEnabled() bool {
+	if opts.ForceColor {
+		return true
+	}
+	if opts.NoColor {
+		return false
+	}
+	return isTTY(os.Stderr)
+}
+
+// colorize wraps s with ANSI escape code and reset when colour is enabled on stdout.
 // It is intended for output that bypasses [colorTabWriter].
 func colorize(s, code string) string {
 	if !isColorEnabled() {
+		return s
+	}
+	return code + s + ansiReset
+}
+
+// colorizeStderr wraps s with ANSI escape code and reset when colour is enabled on stderr.
+func colorizeStderr(s, code string) string {
+	if !isStderrColorEnabled() {
 		return s
 	}
 	return code + s + ansiReset
@@ -230,7 +249,7 @@ func clearTTYLine(w *os.File) {
 }
 
 // printPrettyFooter prints the trailing parser/timestamp footer to stderr unless --quiet is set.
-func printPrettyFooter(ts time.Time, kind pb.ParserKind) {
+func printPrettyFooter(ts time.Time, kind pb.ParserKind, elapsed ...time.Duration) {
 	if opts.Quiet {
 		return
 	}
@@ -238,15 +257,32 @@ func printPrettyFooter(ts time.Time, kind pb.ParserKind) {
 	if label == "" {
 		label = "unknown"
 	}
+	var parts []string
 	if !ts.IsZero() {
-		fmt.Fprintln(os.Stderr, colorize(
-			fmt.Sprintf("ts: %s · parser: %s", ts.Format(time.RFC3339), label), ansiDim,
-		))
-	} else {
-		fmt.Fprintln(os.Stderr, colorize(
-			fmt.Sprintf("parser: %s", label), ansiDim,
-		))
+		parts = append(parts, fmt.Sprintf("ts: %s", ts.Format(time.RFC3339)))
 	}
+	parts = append(parts, fmt.Sprintf("parser: %s", label))
+	if len(elapsed) > 0 && elapsed[0] > 0 {
+		parts = append(parts, fmtElapsed(elapsed[0]))
+	}
+	msg := strings.Join(parts, " · ")
+	if isStderrColorEnabled() {
+		msg = ansiDim + msg + ansiReset
+	}
+	fmt.Fprintln(os.Stderr, msg)
+}
+
+// printRouterBanner prints a styled section header for multi-router pretty output.
+func printRouterBanner(w io.Writer, rt *pb.Router) {
+	title := rt.GetName()
+	if title == "" {
+		title = fmt.Sprintf("router-%d", rt.GetId())
+	}
+	if loc := rt.GetLocation(); loc != "" {
+		title = fmt.Sprintf("%s (%s)", title, loc)
+	}
+	line := fmt.Sprintf("━━ %s ━━", title)
+	fmt.Fprintln(w, colorize(line, ansiBold+ansiCyan))
 }
 
 // printOpResult writes the result of a single-router operation
@@ -269,7 +305,7 @@ func printOpResult(result string, ts time.Time) error {
 			fmt.Fprintln(os.Stdout)
 		}
 		if !opts.Quiet {
-			fmt.Fprintln(os.Stderr, colorize(
+			fmt.Fprintln(os.Stderr, colorizeStderr(
 				fmt.Sprintf("ts: %s", ts.Format(time.RFC3339)), ansiDim,
 			))
 		}
@@ -360,29 +396,73 @@ func printParsedResult(result string, ts time.Time, parsed any, kind pb.ParserKi
 func printPingPretty(s *pb.PingStats) {
 	w := newTabWriter(os.Stdout)
 	if s.GetTarget() != "" {
-		fmt.Fprintf(w, "target:\t%s\n", s.GetTarget())
+		fmt.Fprintf(w, "%starget:%s\t%s\n", cBold, cReset, s.GetTarget())
 	}
 	if s.GetSource() != "" {
-		fmt.Fprintf(w, "source:\t%s\n", s.GetSource())
+		fmt.Fprintf(w, "%ssource:%s\t%s\n", cBold, cReset, s.GetSource())
 	}
 	lossColor := cGreen
-	if s.GetLossPct() >= 50 {
+	lossGlyph := "✓"
+	if s.GetLossPct() >= 100 {
 		lossColor = cRed
+		lossGlyph = "✗"
+	} else if s.GetLossPct() >= 50 {
+		lossColor = cRed
+		lossGlyph = "▲"
 	} else if s.GetLossPct() > 0 {
 		lossColor = cYellow
+		lossGlyph = "▲"
 	}
-	lossStr := fmt.Sprintf("%s%.0f%%%s", lossColor, s.GetLossPct(), cReset)
-	fmt.Fprintf(w, "packets:\t%d sent, %d received, %s loss\n",
-		s.GetPacketsSent(), s.GetPacketsReceived(), lossStr)
+	lossStr := fmt.Sprintf("%s%s %.0f%%%s", lossColor, lossGlyph, s.GetLossPct(), cReset)
+	fmt.Fprintf(w, "%spackets:%s\t%d sent, %d received, %s loss\n",
+		cBold, cReset, s.GetPacketsSent(), s.GetPacketsReceived(), lossStr)
 	if s.GetRttAvgMs() > 0 || s.GetRttMaxMs() > 0 {
-		fmt.Fprintf(w, "rtt min/avg/max:\t%.2f / %.2f / %.2f ms",
-			s.GetRttMinMs(), s.GetRttAvgMs(), s.GetRttMaxMs())
+		minStr := fmt.Sprintf("%s%.2f%s", rttColor(float64(s.GetRttMinMs())), s.GetRttMinMs(), cReset)
+		avgStr := fmt.Sprintf("%s%.2f%s", rttColor(float64(s.GetRttAvgMs())), s.GetRttAvgMs(), cReset)
+		maxStr := fmt.Sprintf("%s%.2f%s", rttColor(float64(s.GetRttMaxMs())), s.GetRttMaxMs(), cReset)
+		fmt.Fprintf(w, "%srtt min/avg/max:%s\t%s / %s / %s ms",
+			cBold, cReset, minStr, avgStr, maxStr)
 		if s.GetRttMdevMs() > 0 {
-			fmt.Fprintf(w, "  (mdev %.2f)", s.GetRttMdevMs())
+			fmt.Fprintf(w, "  %s(mdev %.2f)%s", cDim, s.GetRttMdevMs(), cReset)
 		}
 		fmt.Fprintln(w)
+		if s.GetRttMaxMs() > s.GetRttMinMs() {
+			bar := formatPingRangeBar(float64(s.GetRttMinMs()), float64(s.GetRttAvgMs()), float64(s.GetRttMaxMs()))
+			fmt.Fprintf(w, "%srange:%s\t%s\n", cBold, cReset, bar)
+		}
 	}
 	w.Flush()
+}
+
+func formatPingRangeBar(minMs, avgMs, maxMs float64) string {
+	const width = 16
+	pos := 0
+	if span := maxMs - minMs; span > 0 {
+		pos = int(((avgMs - minMs) / span) * float64(width-1))
+		if pos < 0 {
+			pos = 0
+		}
+		if pos >= width {
+			pos = width - 1
+		}
+	}
+	var b strings.Builder
+	b.WriteString(cDim)
+	b.WriteByte('[')
+	for i := 0; i < width; i++ {
+		if i == pos {
+			b.WriteString(cReset)
+			b.WriteString(rttColor(avgMs))
+			b.WriteRune('●')
+			b.WriteString(cReset)
+			b.WriteString(cDim)
+		} else {
+			b.WriteRune('━')
+		}
+	}
+	b.WriteByte(']')
+	b.WriteString(cReset)
+	return fmt.Sprintf("%.2f %s %.2f ms", minMs, b.String(), maxMs)
 }
 
 type tracerouteBranch struct {
@@ -535,16 +615,70 @@ func formatTracerouteRows(hop *pb.TracerouteHop) []tracerouteRow {
 	return rows
 }
 
-func printTracerouteLiveHeader(w io.Writer) {
+func printTracerouteLiveHeader(w io.Writer, target ...string) {
+	if len(target) > 0 && target[0] != "" {
+		fmt.Fprintf(w, "%s %s\n", colorize("target:", ansiBold), target[0])
+	}
 	fmt.Fprintln(w, colorize(fmt.Sprintf("%-3s  %-36s  %-15s  %s", "TTL", "HOST", "IP", "RTT"), ansiBold))
+}
+
+func styleTracerouteRTTs(rtts string) string {
+	if rtts == "" || strings.HasPrefix(rtts, "*") {
+		return cDim + rtts + cReset
+	}
+	// Colorize individual "X.Y ms" tokens and ICMP annotations.
+	parts := strings.Split(rtts, "  ")
+	for i, part := range parts {
+		if part == "*" {
+			parts[i] = cDim + "*" + cReset
+			continue
+		}
+		if strings.HasSuffix(part, " ms") {
+			if ms, err := strconv.ParseFloat(strings.TrimSuffix(part, " ms"), 64); err == nil {
+				parts[i] = rttColor(ms) + part + cReset
+				continue
+			}
+		}
+		// Probe with annotation like "4.6 ms !H"
+		if idx := strings.Index(part, " ms "); idx > 0 {
+			rttPart := part[:idx+3]
+			annPart := part[idx+4:]
+			if ms, err := strconv.ParseFloat(part[:idx], 64); err == nil {
+				rttPart = rttColor(ms) + rttPart + cReset
+			}
+			parts[i] = rttPart + " " + cRed + annPart + cReset
+		}
+	}
+	return strings.Join(parts, "  ")
+}
+
+func isHopAllTimeout(hop *pb.TracerouteHop) bool {
+	branches, _, _ := groupTracerouteHopBranches(hop)
+	return len(branches) == 0
 }
 
 func printTracerouteHopLive(w io.Writer, hop *pb.TracerouteHop) {
 	for _, r := range formatTracerouteRows(hop) {
-		if r.meta != "" {
-			fmt.Fprintf(w, "%3s  %-36s  %-15s  %s  %s\n", r.ttl, r.host, r.ip, r.rtts, r.meta)
+		host := r.host
+		ip := r.ip
+		rtts := r.rtts
+		meta := r.meta
+		if isColorEnabled() {
+			if host == "—" {
+				host = colorize(host, ansiDim)
+			}
+			if ip == "*" {
+				ip = colorize(ip, ansiDim)
+			}
+			rtts = colorReplacer.Replace(styleTracerouteRTTs(rtts))
+			if meta != "" {
+				meta = colorize(meta, ansiCyan)
+			}
+		}
+		if meta != "" {
+			fmt.Fprintf(w, "%3s  %-36s  %-15s  %s  %s\n", r.ttl, host, ip, rtts, meta)
 		} else {
-			fmt.Fprintf(w, "%3s  %-36s  %-15s  %s\n", r.ttl, r.host, r.ip, r.rtts)
+			fmt.Fprintf(w, "%3s  %-36s  %-15s  %s\n", r.ttl, host, ip, rtts)
 		}
 	}
 }
@@ -553,15 +687,36 @@ func printTracerouteHopLive(w io.Writer, hop *pb.TracerouteHop) {
 func printTraceroutePretty(tp *pb.TracerouteParsed) {
 	if tp.GetTarget() != "" || tp.GetSource() != "" {
 		if tp.GetTarget() != "" {
-			fmt.Fprintf(os.Stdout, "target: %s", tp.GetTarget())
+			fmt.Fprintf(os.Stdout, "%s %s", colorize("target:", ansiBold), tp.GetTarget())
 		}
 		if tp.GetSource() != "" {
-			fmt.Fprintf(os.Stdout, "  source: %s", tp.GetSource())
+			if tp.GetTarget() != "" {
+				fmt.Fprint(os.Stdout, "  ")
+			}
+			fmt.Fprintf(os.Stdout, "%s %s", colorize("source:", ansiBold), tp.GetSource())
 		}
 		fmt.Fprintln(os.Stdout)
 	}
+
+	hops := tp.GetHops()
+	trailingTimeouts := 0
+	for i := len(hops) - 1; i >= 0; i-- {
+		if isHopAllTimeout(hops[i]) {
+			trailingTimeouts++
+		} else {
+			break
+		}
+	}
+	visibleHops := hops
+	var collapsed []*pb.TracerouteHop
+	if trailingTimeouts >= 3 {
+		cutoff := len(hops) - trailingTimeouts
+		visibleHops = hops[:cutoff]
+		collapsed = hops[cutoff:]
+	}
+
 	hasMeta := false
-	for _, hop := range tp.GetHops() {
+	for _, hop := range visibleHops {
 		for _, r := range formatTracerouteRows(hop) {
 			if r.meta != "" {
 				hasMeta = true
@@ -578,13 +733,37 @@ func printTraceroutePretty(tp *pb.TracerouteParsed) {
 	} else {
 		fmt.Fprintln(w, cBold+"TTL\tHOST\tIP\tRTT"+cReset)
 	}
-	for _, hop := range tp.GetHops() {
+	for _, hop := range visibleHops {
 		for _, r := range formatTracerouteRows(hop) {
-			if hasMeta {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ttl, r.host, r.ip, r.rtts, r.meta)
-			} else {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.ttl, r.host, r.ip, r.rtts)
+			hostCol := r.host
+			if hostCol == "—" {
+				hostCol = cDim + hostCol + cReset
 			}
+			ipCol := r.ip
+			if ipCol == "*" {
+				ipCol = cDim + ipCol + cReset
+			}
+			rttCol := styleTracerouteRTTs(r.rtts)
+			metaCol := r.meta
+			if metaCol != "" {
+				metaCol = cCyan + metaCol + cReset
+			}
+			if hasMeta {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.ttl, hostCol, ipCol, rttCol, metaCol)
+			} else {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.ttl, hostCol, ipCol, rttCol)
+			}
+		}
+	}
+	if len(collapsed) > 0 {
+		firstTTL := collapsed[0].GetTtl()
+		lastTTL := collapsed[len(collapsed)-1].GetTtl()
+		ttlRange := fmt.Sprintf("%s%d–%d%s", cDim, firstTTL, lastTTL, cReset)
+		summary := fmt.Sprintf("%s%d timed-out hops%s", cDim, len(collapsed), cReset)
+		if hasMeta {
+			fmt.Fprintf(w, "%s\t%s—%s\t%s*%s\t%s\t\n", ttlRange, cDim, cReset, cDim, cReset, summary)
+		} else {
+			fmt.Fprintf(w, "%s\t%s—%s\t%s*%s\t%s\n", ttlRange, cDim, cReset, cDim, cReset, summary)
 		}
 	}
 	w.Flush()
@@ -594,21 +773,51 @@ func printTraceroutePretty(tp *pb.TracerouteParsed) {
 func printBGPSummaryPretty(s *pb.BGPSummaryParsed) {
 	if s.GetLocalAsn() != 0 || s.GetRouterId() != "" {
 		if s.GetLocalAsn() != 0 {
-			fmt.Fprintf(os.Stdout, "local AS: %d", s.GetLocalAsn())
+			fmt.Fprintf(os.Stdout, "%s %d", colorize("local AS:", ansiBold), s.GetLocalAsn())
 		}
 		if s.GetRouterId() != "" {
-			fmt.Fprintf(os.Stdout, "  router-id: %s", s.GetRouterId())
+			if s.GetLocalAsn() != 0 {
+				fmt.Fprint(os.Stdout, "  ")
+			}
+			fmt.Fprintf(os.Stdout, "%s %s", colorize("router-id:", ansiBold), s.GetRouterId())
 		}
 		fmt.Fprintln(os.Stdout)
 	}
+	peers := s.GetPeers()
+	hasDesc := false
+	hasAccepted := false
+	establishedCount := 0
+	for _, p := range peers {
+		if p.GetDescription() != "" {
+			hasDesc = true
+		}
+		if p.GetPrefixesAccepted() > 0 {
+			hasAccepted = true
+		}
+		base, _, _ := strings.Cut(p.GetState(), "(")
+		if strings.EqualFold(strings.TrimSpace(base), "established") {
+			establishedCount++
+		}
+	}
+
 	w := newTabWriter(os.Stdout)
-	fmt.Fprintln(w, cBold+"PEER\tASN\tAF\tSTATE\tUPTIME\tPFX_IN\tPFX_OUT"+cReset)
-	for _, p := range s.GetPeers() {
+	var header []string
+	if hasDesc {
+		header = append(header, "DESC")
+	}
+	header = append(header, "PEER", "ASN", "AF", "STATE", "UPTIME", "PFX_IN")
+	if hasAccepted {
+		header = append(header, "PFX_ACC")
+	}
+	header = append(header, "PFX_OUT")
+	fmt.Fprintln(w, cBold+strings.Join(header, "\t")+cReset)
+
+	for _, p := range peers {
 		state := p.GetState()
 		var sColor string
 		// A state can have a reason, for example "idle (removal in progress)" or "idle(noif)": only the state selects the color.
 		base, _, _ := strings.Cut(state, "(")
-		switch strings.TrimSpace(base) {
+		switch strings.ToLower(strings.TrimSpace(base)) {
 		case "established":
 			sColor = cGreen
 		case "idle", "connect":
@@ -616,28 +825,103 @@ func printBGPSummaryPretty(s *pb.BGPSummaryParsed) {
 		default:
 			sColor = cRed
 		}
+		stateCell := sColor + state + cReset
+		if detail := p.GetStateDetail(); detail != "" {
+			stateCell += " " + cDim + detail + cReset
+		}
 		af := strings.TrimSuffix(p.GetAddressFamily(), "-unicast")
 		if af == "" {
 			af = "—"
 		}
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s%s%s\t%s\t%d\t%d\n",
-			p.GetPeerIp(), p.GetPeerAsn(), af,
-			sColor, state, cReset,
+		var row []string
+		if hasDesc {
+			desc := p.GetDescription()
+			if desc == "" {
+				desc = "—"
+			}
+			row = append(row, cDim+desc+cReset)
+		}
+		row = append(row,
+			p.GetPeerIp(),
+			strconv.FormatUint(uint64(p.GetPeerAsn()), 10),
+			af,
+			stateCell,
 			fmtDuration(p.GetUptimeSeconds()),
-			p.GetPrefixesReceived(), p.GetPrefixesSent())
+			strconv.FormatUint(p.GetPrefixesReceived(), 10),
+		)
+		if hasAccepted {
+			row = append(row, strconv.FormatUint(p.GetPrefixesAccepted(), 10))
+		}
+		row = append(row, strconv.FormatUint(p.GetPrefixesSent(), 10))
+		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
 	w.Flush()
-	fmt.Fprintf(os.Stdout, "%d peer(s)\n", len(s.GetPeers()))
+	if len(peers) > 0 {
+		downCount := len(peers) - establishedCount
+		estStr := colorize(fmt.Sprintf("%d established", establishedCount), ansiGreen)
+		downStr := fmt.Sprintf("%d down", downCount)
+		if downCount > 0 {
+			downStr = colorize(downStr, ansiYellow)
+		}
+		fmt.Fprintf(os.Stdout, "%d peer(s) · %s, %s\n", len(peers), estStr, downStr)
+	} else {
+		fmt.Fprintf(os.Stdout, "0 peer(s)\n")
+	}
+}
+
+func shortBGPOrigin(origin string) string {
+	switch strings.ToLower(origin) {
+	case "igp":
+		return "i"
+	case "egp":
+		return "e"
+	case "incomplete":
+		return "?"
+	default:
+		if origin == "" {
+			return "—"
+		}
+		return origin
+	}
 }
 
 // printBGPPathsPretty renders a [pb.BGPPaths] as a paths table.
 func printBGPPathsPretty(paths *pb.BGPPaths) {
+	rows := paths.GetPaths()
+	hasOrigin := false
+	hasAge := false
+	bestCount := 0
+	for _, p := range rows {
+		if p.GetOrigin() != "" {
+			hasOrigin = true
+		}
+		if p.GetAgeSeconds() > 0 {
+			hasAge = true
+		}
+		if p.GetBest() {
+			bestCount++
+		}
+	}
+
 	w := newTabWriter(os.Stdout)
-	fmt.Fprintln(w, cBold+"BEST\tPREFIX\tNEXTHOP\tMED\tLOCPREF\tAS_PATH\tPEER\tCOMMUNITIES"+cReset)
-	for _, p := range paths.GetPaths() {
+	var header []string
+	header = append(header, "BEST", "PREFIX", "NEXTHOP", "MED", "LOCPREF")
+	if hasOrigin {
+		header = append(header, "ORG")
+	}
+	header = append(header, "AS_PATH", "PEER")
+	if hasAge {
+		header = append(header, "AGE")
+	}
+	header = append(header, "COMMUNITIES")
+	fmt.Fprintln(w, cBold+strings.Join(header, "\t")+cReset)
+
+	for _, p := range rows {
 		best := " "
+		prefix := p.GetPrefix()
 		if p.GetBest() {
 			best = cGreen + ">" + cReset
+			prefix = cBold + prefix + cReset
 		}
 		var asBuf strings.Builder
 		for i, a := range p.GetAsPath() {
@@ -666,11 +950,25 @@ func printBGPPathsPretty(paths *pb.BGPPaths) {
 		comms = append(comms, p.GetCommunities()...)
 		comms = append(comms, p.GetLargeCommunities()...)
 		commsStr := formatCommunitiesPretty(comms, paths.GetCommunityMetadata(), opts.RawCommunities)
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			best, p.GetPrefix(), p.GetNexthop(), med, locPref, asPath, peer, commsStr)
+
+		var cols []string
+		cols = append(cols, best, prefix, p.GetNexthop(), med, locPref)
+		if hasOrigin {
+			cols = append(cols, shortBGPOrigin(p.GetOrigin()))
+		}
+		cols = append(cols, asPath, peer)
+		if hasAge {
+			cols = append(cols, fmtDuration(p.GetAgeSeconds()))
+		}
+		cols = append(cols, commsStr)
+		fmt.Fprintln(w, strings.Join(cols, "\t"))
 	}
 	w.Flush()
-	fmt.Fprintf(os.Stdout, "%d path(s)\n", len(paths.GetPaths()))
+	if bestCount > 0 {
+		fmt.Fprintf(os.Stdout, "%d path(s) · %d best\n", len(rows), bestCount)
+	} else {
+		fmt.Fprintf(os.Stdout, "%d path(s)\n", len(rows))
+	}
 }
 
 // formatCommunitiesPretty renders communities using decoded labels when available
@@ -710,6 +1008,58 @@ func formatCommunitiesPretty(comms []string, meta map[string]*pb.BGPCommunityMet
 		return strings.Join(parts, ", ")
 	}
 	return strings.Join(parts, " ")
+}
+
+// rttColor returns an ANSI sentinel colour according to RTT latency thresholds.
+func rttColor(ms float64) string {
+	switch {
+	case ms >= 150:
+		return cRed
+	case ms >= 50:
+		return cYellow
+	default:
+		return cGreen
+	}
+}
+
+// fmtElapsed formats a query duration compactly (e.g. "420ms", "2.3s", "1m12s").
+func fmtElapsed(d time.Duration) string {
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	m := int(d / time.Minute)
+	s := int((d % time.Minute) / time.Second)
+	return fmt.Sprintf("%dm%02ds", m, s)
+}
+
+// fmtRelativeTime formats t relative to now (e.g. "12s ago", "3m ago", "2h ago").
+func fmtRelativeTime(t time.Time) string {
+	return fmtRelativeTimeFrom(t, time.Now())
+}
+
+func fmtRelativeTimeFrom(t, now time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	d := now.Sub(t)
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < 5*time.Second:
+		return "just now"
+	case d < time.Minute:
+		return fmt.Sprintf("%ds ago", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
 }
 
 // fmtDuration renders a seconds count as a compact "1d02h"/"2h05m"/"30m"/"45s" string.

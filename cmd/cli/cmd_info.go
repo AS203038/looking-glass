@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -11,20 +12,35 @@ import (
 // newInfoCmd builds the `info <instance>` subcommand.
 func newInfoCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "info <instance>",
+		Use:   "info [<instance>]",
 		Short: "Show hostname and version of a Looking Glass instance",
-		Args:  cobra.ExactArgs(1),
+		Example: strings.Trim(`
+  lg-cli info as203038
+  lg-cli -i as203038 info
+`, "\n"),
+		Args:              cobra.RangeArgs(0, 1),
+		ValidArgsFunction: completeInstanceOnly,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			instanceArg, _, err := resolveInstanceArg(args, 0)
+			if err != nil {
+				return err
+			}
+
 			ctx, cancel := cmdContext()
 			defer cancel()
 
-			lg, err := resolveInstance(ctx, args[0])
+			spin := newSpinner("Connecting to Looking Glass instance…")
+			defer spin.Stop()
+
+			lg, err := resolveInstance(ctx, instanceArg)
 			if err != nil {
+				spin.Stop()
 				return err
 			}
 			client := newClient(lg)
 
 			resp, err := client.GetInfo(ctx, &emptypb.Empty{})
+			spin.Stop()
 			if err != nil {
 				return err
 			}
