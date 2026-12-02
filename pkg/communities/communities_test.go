@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -450,5 +451,17 @@ large:
 	h.ServeHTTP(rec304, req304)
 	if rec304.Code != http.StatusNotModified {
 		t.Fatalf("conditional GET status = %d, want 304", rec304.Code)
+	}
+}
+
+func TestFetcherBlocksExtendedNonPublicIPsAndNon443Ports(t *testing.T) {
+	for _, raw := range []string{"100.64.0.1", "0.0.0.1", "240.0.0.1", "255.255.255.255", "64:ff9b::10.0.0.1"} {
+		if !isBlockedIP(netip.MustParseAddr(raw)) {
+			t.Errorf("isBlockedIP(%q) = false, want true", raw)
+		}
+	}
+	prod := NewFetcher(time.Second)
+	if _, err := prod.FetchBytes(context.Background(), "https://example.net:8443/.well-known/bgp-communities.json"); err == nil {
+		t.Fatal("expected non-443 port to be rejected in production Fetcher")
 	}
 }

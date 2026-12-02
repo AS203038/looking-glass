@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/AS203038/looking-glass/pkg/errs"
 )
@@ -24,7 +25,7 @@ func SanitizeASPathRegex(aspath string) (string, error) {
 	if len(aspath) > 30 {
 		return "", errs.ASPathTooLong
 	}
-	if !saneASPathRegex.MatchString(aspath) {
+	if !saneASPathRegex.MatchString(aspath) || strings.IndexAny(aspath, "0123456789") < 0 {
 		return "", errs.ASPathMalformed
 	}
 	if aspath[0] != '_' && aspath[0] != '^' {
@@ -59,8 +60,9 @@ func SanitizeBGPLargeCommunity(global, local1, local2 uint32) string {
 		strconv.FormatUint(uint64(local2), 10)
 }
 
-// sanePeerNameRegex matches an administrative peer or protocol name (alphanumeric, underscores, hyphens).
-var sanePeerNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+// sanePeerNameRegex matches an administrative peer or protocol name starting with
+// an alphanumeric character (disallowing leading '-' option-like names).
+var sanePeerNameRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 // SanitizeBGPPeerName validates a BGP peer/protocol name and returns it.
 // Returns [errs.PeerNameMalformed] on failure.

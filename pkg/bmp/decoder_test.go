@@ -152,8 +152,29 @@ func TestIPContainsHelper(t *testing.T) {
 	if !ipContains("192.0.2.0/24", "192.0.2.1") {
 		t.Errorf("expected 192.0.2.0/24 to contain 192.0.2.1")
 	}
+	if !ipContains("192.0.2.0/24", "192.0.2.128/25") {
+		t.Errorf("expected 192.0.2.0/24 to contain 192.0.2.128/25")
+	}
+	if !ipContains("::ffff:192.0.2.0/120", "::ffff:192.0.2.1") {
+		t.Errorf("expected ::ffff:192.0.2.0/120 to contain ::ffff:192.0.2.1")
+	}
 	if ipContains("192.0.2.0/24", "198.51.100.1") {
 		t.Errorf("expected 192.0.2.0/24 NOT to contain 198.51.100.1")
+	}
+	if ipContains("192.0.2.0/24", "::ffff:192.0.2.1") {
+		t.Errorf("expected IPv4 192.0.2.0/24 NOT to contain IPv4-mapped IPv6 ::ffff:192.0.2.1")
+	}
+	if ipContains("192.0.2.0/24", "::ffff:192.0.2.0/120") {
+		t.Errorf("expected IPv4 192.0.2.0/24 NOT to contain IPv4-mapped IPv6 ::ffff:192.0.2.0/120")
+	}
+	if ipContains("::ffff:192.0.2.0/120", "192.0.2.1") {
+		t.Errorf("expected IPv4-mapped IPv6 ::ffff:192.0.2.0/120 NOT to contain IPv4 192.0.2.1")
+	}
+	if ipContains("192.0.2.0/24", "192.0.0.0/16") {
+		t.Errorf("expected 192.0.2.0/24 NOT to contain less-specific 192.0.0.0/16")
+	}
+	if ipContains("192.0.2.0/24", "192.0.2") {
+		t.Errorf("expected 192.0.2.0/24 NOT to match malformed non-IP string 192.0.2")
 	}
 	if ipContains("invalid", "1.1.1.1") {
 		t.Errorf("invalid CIDR should not contain anything")

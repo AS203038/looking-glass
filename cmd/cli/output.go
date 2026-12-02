@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -130,7 +131,52 @@ var (
 		cDim, "",
 		cBold, "",
 	)
+	ansiOSCRe = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	ansiDCSRe = regexp.MustCompile(`\x1b[PX^_][\s\S]*?(?:\x1b\\|$)`)
+	ansiCSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	ansiESCRe = regexp.MustCompile(`\x1b[@-Z\\-_]`)
 )
+
+// sanitizeTerminalRaw removes ANSI/VT escape sequences (OSC, DCS/PM/APC/SOS,
+// CSI, 2-byte ESC sequences, and C0/C1 control characters other than \t, \n, \r)
+// from untrusted terminal text.
+func sanitizeTerminalRaw(s string) string {
+	s = ansiOSCRe.ReplaceAllString(s, "")
+	s = ansiDCSRe.ReplaceAllString(s, "")
+	s = ansiCSIRe.ReplaceAllString(s, "")
+	s = ansiESCRe.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return r
+		}
+		if r == 0x1b || r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// sanitizeTableCell removes terminal escape sequences, control characters,
+// line breaks, and internal colour sentinels from untrusted table/pretty values.
+func sanitizeTableCell(s string) string {
+	s = sanitizeTerminalRaw(s)
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	return stripColorReplacer.Replace(s)
+}
+
+// writeRawToStdout writes raw router output to os.Stdout, stripping terminal
+// escape sequences when stdout is an interactive TTY while preserving piped
+// output verbatim.
+func writeRawToStdout(chunk []byte) error {
+	if isTTY(os.Stdout) {
+		_, err := io.WriteString(os.Stdout, sanitizeTerminalRaw(string(chunk)))
+		return err
+	}
+	_, err := os.Stdout.Write(chunk)
+	return err
+}
 
 // Flush finalises the table, substitutes colour sentinels for their ANSI
 // equivalents (or strips them when colour is disabled), and writes the
@@ -274,11 +320,11 @@ func printPrettyFooter(ts time.Time, kind pb.ParserKind, elapsed ...time.Duratio
 
 // printRouterBanner prints a styled section header for multi-router pretty output.
 func printRouterBanner(w io.Writer, rt *pb.Router) {
-	title := rt.GetName()
+	title := sanitizeTableCell(rt.GetName())
 	if title == "" {
 		title = fmt.Sprintf("router-%d", rt.GetId())
 	}
-	if loc := rt.GetLocation(); loc != "" {
+	if loc := sanitizeTableCell(rt.GetLocation()); loc != "" {
 		title = fmt.Sprintf("%s (%s)", title, loc)
 	}
 	line := fmt.Sprintf("━━ %s ━━", title)
@@ -290,18 +336,21 @@ func printRouterBanner(w io.Writer, rt *pb.Router) {
 func printOpResult(result string, ts time.Time) error {
 	switch opts.Output {
 	case "raw":
-		_, err := io.WriteString(os.Stdout, result)
-		return err
+		return writeRawToStdout([]byte(result))
 	case "json", "ndjson":
 		return json.NewEncoder(os.Stdout).Encode(opResult{
 			Result:    result,
 			Timestamp: ts.Format(time.RFC3339),
 		})
 	default:
-		if _, err := io.WriteString(os.Stdout, result); err != nil {
+		out := result
+		if isTTY(os.Stdout) {
+			out = sanitizeTerminalRaw(result)
+		}
+		if _, err := io.WriteString(os.Stdout, out); err != nil {
 			return err
 		}
-		if len(result) == 0 || result[len(result)-1] != '\n' {
+		if len(out) == 0 || out[len(out)-1] != '\n' {
 			fmt.Fprintln(os.Stdout)
 		}
 		if !opts.Quiet {
@@ -318,8 +367,7 @@ func printOpResult(result string, ts time.Time) error {
 func printParsedResult(result string, ts time.Time, parsed any, kind pb.ParserKind, status pb.ParseStatus) error {
 	switch opts.Output {
 	case "raw":
-		_, err := io.WriteString(os.Stdout, result)
-		return err
+		return writeRawToStdout([]byte(result))
 	case "json":
 		return json.NewEncoder(os.Stdout).Encode(opResult{
 			Result:      result,
@@ -396,10 +444,10 @@ func printParsedResult(result string, ts time.Time, parsed any, kind pb.ParserKi
 func printPingPretty(s *pb.PingStats) {
 	w := newTabWriter(os.Stdout)
 	if s.GetTarget() != "" {
-		fmt.Fprintf(w, "%starget:%s\t%s\n", cBold, cReset, s.GetTarget())
+		fmt.Fprintf(w, "%starget:%s\t%s\n", cBold, cReset, sanitizeTableCell(s.GetTarget()))
 	}
 	if s.GetSource() != "" {
-		fmt.Fprintf(w, "%ssource:%s\t%s\n", cBold, cReset, s.GetSource())
+		fmt.Fprintf(w, "%ssource:%s\t%s\n", cBold, cReset, sanitizeTableCell(s.GetSource()))
 	}
 	lossColor := cGreen
 	lossGlyph := "✓"
@@ -505,8 +553,8 @@ func groupTracerouteHopBranches(hop *pb.TracerouteHop) (branches []tracerouteBra
 			}
 			continue
 		}
-		ip := p.GetIp()
-		host := p.GetHostname()
+		ip := sanitizeTableCell(p.GetIp())
+		host := sanitizeTableCell(p.GetHostname())
 		asn := p.GetAsn()
 		mpls := p.GetMplsLabels()
 		if ip == "" && host == "" {
@@ -526,7 +574,11 @@ func groupTracerouteHopBranches(hop *pb.TracerouteHop) (branches []tracerouteBra
 		}
 		rttStr := fmt.Sprintf("%.1f ms", p.GetRttMs())
 		if anns := p.GetAnnotations(); len(anns) > 0 {
-			rttStr += " " + strings.Join(anns, " ")
+			safeAnns := make([]string, len(anns))
+			for i, a := range anns {
+				safeAnns[i] = sanitizeTableCell(a)
+			}
+			rttStr += " " + strings.Join(safeAnns, " ")
 		}
 		mplsKey := formatMPLSLabelsWire(mpls)
 		key := ip + "|" + host + "|" + strconv.FormatUint(uint64(asn), 10) + "|" + mplsKey
@@ -617,7 +669,7 @@ func formatTracerouteRows(hop *pb.TracerouteHop) []tracerouteRow {
 
 func printTracerouteLiveHeader(w io.Writer, target ...string) {
 	if len(target) > 0 && target[0] != "" {
-		fmt.Fprintf(w, "%s %s\n", colorize("target:", ansiBold), target[0])
+		fmt.Fprintf(w, "%s %s\n", colorize("target:", ansiBold), sanitizeTableCell(target[0]))
 	}
 	fmt.Fprintln(w, colorize(fmt.Sprintf("%-3s  %-36s  %-15s  %s", "TTL", "HOST", "IP", "RTT"), ansiBold))
 }
@@ -642,7 +694,7 @@ func styleTracerouteRTTs(rtts string) string {
 		// Probe with annotation like "4.6 ms !H"
 		if idx := strings.Index(part, " ms "); idx > 0 {
 			rttPart := part[:idx+3]
-			annPart := part[idx+4:]
+			annPart := sanitizeTableCell(part[idx+4:])
 			if ms, err := strconv.ParseFloat(part[:idx], 64); err == nil {
 				rttPart = rttColor(ms) + rttPart + cReset
 			}
@@ -687,13 +739,13 @@ func printTracerouteHopLive(w io.Writer, hop *pb.TracerouteHop) {
 func printTraceroutePretty(tp *pb.TracerouteParsed) {
 	if tp.GetTarget() != "" || tp.GetSource() != "" {
 		if tp.GetTarget() != "" {
-			fmt.Fprintf(os.Stdout, "%s %s", colorize("target:", ansiBold), tp.GetTarget())
+			fmt.Fprintf(os.Stdout, "%s %s", colorize("target:", ansiBold), sanitizeTableCell(tp.GetTarget()))
 		}
 		if tp.GetSource() != "" {
 			if tp.GetTarget() != "" {
 				fmt.Fprint(os.Stdout, "  ")
 			}
-			fmt.Fprintf(os.Stdout, "%s %s", colorize("source:", ansiBold), tp.GetSource())
+			fmt.Fprintf(os.Stdout, "%s %s", colorize("source:", ansiBold), sanitizeTableCell(tp.GetSource()))
 		}
 		fmt.Fprintln(os.Stdout)
 	}
@@ -779,7 +831,7 @@ func printBGPSummaryPretty(s *pb.BGPSummaryParsed) {
 			if s.GetLocalAsn() != 0 {
 				fmt.Fprint(os.Stdout, "  ")
 			}
-			fmt.Fprintf(os.Stdout, "%s %s", colorize("router-id:", ansiBold), s.GetRouterId())
+			fmt.Fprintf(os.Stdout, "%s %s", colorize("router-id:", ansiBold), sanitizeTableCell(s.GetRouterId()))
 		}
 		fmt.Fprintln(os.Stdout)
 	}
@@ -813,7 +865,7 @@ func printBGPSummaryPretty(s *pb.BGPSummaryParsed) {
 	fmt.Fprintln(w, cBold+strings.Join(header, "\t")+cReset)
 
 	for _, p := range peers {
-		state := p.GetState()
+		state := sanitizeTableCell(p.GetState())
 		var sColor string
 		// A state can have a reason, for example "idle (removal in progress)" or "idle(noif)": only the state selects the color.
 		base, _, _ := strings.Cut(state, "(")
@@ -826,23 +878,23 @@ func printBGPSummaryPretty(s *pb.BGPSummaryParsed) {
 			sColor = cRed
 		}
 		stateCell := sColor + state + cReset
-		if detail := p.GetStateDetail(); detail != "" {
+		if detail := sanitizeTableCell(p.GetStateDetail()); detail != "" {
 			stateCell += " " + cDim + detail + cReset
 		}
-		af := strings.TrimSuffix(p.GetAddressFamily(), "-unicast")
+		af := sanitizeTableCell(strings.TrimSuffix(p.GetAddressFamily(), "-unicast"))
 		if af == "" {
 			af = "—"
 		}
 		var row []string
 		if hasDesc {
-			desc := p.GetDescription()
+			desc := sanitizeTableCell(p.GetDescription())
 			if desc == "" {
 				desc = "—"
 			}
 			row = append(row, cDim+desc+cReset)
 		}
 		row = append(row,
-			p.GetPeerIp(),
+			sanitizeTableCell(p.GetPeerIp()),
 			strconv.FormatUint(uint64(p.GetPeerAsn()), 10),
 			af,
 			stateCell,
@@ -881,7 +933,7 @@ func shortBGPOrigin(origin string) string {
 		if origin == "" {
 			return "—"
 		}
-		return origin
+		return sanitizeTableCell(origin)
 	}
 }
 
@@ -918,7 +970,7 @@ func printBGPPathsPretty(paths *pb.BGPPaths) {
 
 	for _, p := range rows {
 		best := " "
-		prefix := p.GetPrefix()
+		prefix := sanitizeTableCell(p.GetPrefix())
 		if p.GetBest() {
 			best = cGreen + ">" + cReset
 			prefix = cBold + prefix + cReset
@@ -944,7 +996,7 @@ func printBGPPathsPretty(paths *pb.BGPPaths) {
 		}
 		peer := "—"
 		if p.GetPeerAsn() != 0 || p.GetPeerIp() != "" {
-			peer = fmt.Sprintf("AS%d %s", p.GetPeerAsn(), p.GetPeerIp())
+			peer = fmt.Sprintf("AS%d %s", p.GetPeerAsn(), sanitizeTableCell(p.GetPeerIp()))
 		}
 		comms := make([]string, 0, len(p.GetCommunities())+len(p.GetLargeCommunities()))
 		comms = append(comms, p.GetCommunities()...)
@@ -952,7 +1004,7 @@ func printBGPPathsPretty(paths *pb.BGPPaths) {
 		commsStr := formatCommunitiesPretty(comms, paths.GetCommunityMetadata(), opts.RawCommunities)
 
 		var cols []string
-		cols = append(cols, best, prefix, p.GetNexthop(), med, locPref)
+		cols = append(cols, best, prefix, sanitizeTableCell(p.GetNexthop()), med, locPref)
 		if hasOrigin {
 			cols = append(cols, shortBGPOrigin(p.GetOrigin()))
 		}
@@ -980,11 +1032,12 @@ func formatCommunitiesPretty(comms []string, meta map[string]*pb.BGPCommunityMet
 	parts := make([]string, 0, len(comms))
 	hasDecoded := false
 	for _, c := range comms {
+		safeRaw := sanitizeTableCell(c)
 		if !rawCommunities && meta != nil {
 			if m, ok := meta[c]; ok && m != nil {
-				label := m.GetDisplayLabel()
+				label := sanitizeTableCell(m.GetDisplayLabel())
 				if label == "" {
-					label = m.GetName()
+					label = sanitizeTableCell(m.GetName())
 				}
 				if label != "" {
 					hasDecoded = true
@@ -1002,7 +1055,7 @@ func formatCommunitiesPretty(comms []string, meta map[string]*pb.BGPCommunityMet
 				}
 			}
 		}
-		parts = append(parts, c)
+		parts = append(parts, safeRaw)
 	}
 	if hasDecoded {
 		return strings.Join(parts, ", ")

@@ -191,7 +191,7 @@ func execPing(ctx context.Context, client lookingglassconnect.LookingGlassServic
 				gotAny = true
 				if c := msg.GetChunk(); len(c) > 0 {
 					if opts.Output == "raw" {
-						if _, werr := os.Stdout.Write(c); werr != nil {
+						if werr := writeRawToStdout(c); werr != nil {
 							return gotAny, werr
 						}
 					} else {
@@ -502,7 +502,7 @@ func execTraceroute(ctx context.Context, client lookingglassconnect.LookingGlass
 				if c := msg.GetChunk(); len(c) > 0 {
 					if opts.Output == "raw" {
 						spin.Stop()
-						if _, werr := os.Stdout.Write(c); werr != nil {
+						if werr := writeRawToStdout(c); werr != nil {
 							return gotAny, werr
 						}
 					} else {

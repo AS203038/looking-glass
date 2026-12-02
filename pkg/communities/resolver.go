@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	defaultCacheTTL        = 6 * time.Hour
-	defaultNegativeTTL     = 1 * time.Hour
-	defaultMaxExternalASNs = 2048
-	redisCommKeyPrefix     = "lg:commdef:v1:"
+	defaultCacheTTL            = 6 * time.Hour
+	defaultNegativeTTL         = 1 * time.Hour
+	defaultMaxExternalASNs     = 2048
+	maxConcurrentExternalFetch = 8
+	redisCommKeyPrefix         = "lg:commdef:v1:"
 )
 
 // Options configures a [Resolver].
@@ -80,6 +81,7 @@ type Resolver struct {
 
 	inflightMu sync.Mutex
 	inflight   map[uint32]chan struct{}
+	fetchSem   chan struct{}
 }
 
 // DefaultOptions returns options with IANA well-known communities enabled.
@@ -109,6 +111,7 @@ func NewResolver(opts Options, redisClient *redis.Client) *Resolver {
 		cdrIndex: make(map[uint32][]string),
 		extCache: make(map[uint32]externalCacheEntry),
 		inflight: make(map[uint32]chan struct{}),
+		fetchSem: make(chan struct{}, maxConcurrentExternalFetch),
 	}
 
 	if !opts.Enabled {
@@ -490,9 +493,19 @@ func (r *Resolver) storeExtMemory(asn uint32, entry externalCacheEntry) {
 }
 
 func (r *Resolver) triggerBackgroundFetch(asn uint32) {
+	if r.fetchSem != nil {
+		select {
+		case r.fetchSem <- struct{}{}:
+		default:
+			return
+		}
+	}
 	r.inflightMu.Lock()
 	if _, running := r.inflight[asn]; running {
 		r.inflightMu.Unlock()
+		if r.fetchSem != nil {
+			<-r.fetchSem
+		}
 		return
 	}
 	ch := make(chan struct{})
@@ -500,6 +513,9 @@ func (r *Resolver) triggerBackgroundFetch(asn uint32) {
 	r.inflightMu.Unlock()
 
 	go func() {
+		if r.fetchSem != nil {
+			defer func() { <-r.fetchSem }()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		r.doFetchExternal(ctx, asn, ch)

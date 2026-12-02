@@ -84,9 +84,9 @@ Use IDs in scripts; use names, comma lists, or `all` interactively.
 
 ## Local caching
 
-To optimize performance and avoid excessive network requests, `lg-cli` caches data locally in `~/.cache/looking-glass/` (or the operating system's standard user cache directory):
+To optimize performance and avoid excessive network requests, `lg-cli` caches data locally in a private (`0700`) `~/.cache/looking-glass/` directory (falling back to a per-UID `$TMPDIR/looking-glass-<uid>` directory if `os.UserCacheDir()` is unavailable):
 
-* **Public Index Cache**: Cached at `~/.cache/looking-glass/public_index.yaml` for **30 days**. If a network error occurs while fetching the remote public index, `lg-cli` falls back to this stale local cache (HTTP non-200 errors do not fall back).
+* **Public Index Cache**: Cached at `~/.cache/looking-glass/public_index.yaml` (`0600`, fetched up to 2 MiB) for **30 days**. If a network error occurs while fetching the remote public index, `lg-cli` falls back to this stale local cache (HTTP non-200 errors do not fall back).
 * **Router Catalogue Cache**: Cached at `~/.cache/looking-glass/routers_<hash>.json` for **1 hour** per Looking Glass instance. Used during router-argument resolution and shell completion so resolving router names to IDs does not require a round-trip on every command execution. (`lg-cli routers` always queries the server live and refreshes this cache.)
 * **Update Check Cache**: Cached at `~/.cache/looking-glass/update_check.json` for **24 hours**. Stores the latest discovered release tag so interactive commands can show an upgrade hint without adding latency.
 
@@ -181,7 +181,7 @@ lg-cli bgp aspath as203038 1 65000
 lg-cli bgp aspath as203038 1 _65000_
 ```
 
-Calls `BGPASPathStream` (with automatic `BGPASPath` unary fallback). The regex is forwarded verbatim; the server's `SanitizeASPathRegex` enforces the allow-list (digits, `_`, optional leading `^`, optional trailing `$`, max 30 chars). Supported flags (when structured output is available): `--filter <substr>`, `--best-only`.
+Calls `BGPASPathStream` (with automatic `BGPASPath` unary fallback). The regex is forwarded verbatim; the server's `SanitizeASPathRegex` enforces the allow-list (digits, `_`, optional leading `^`, optional trailing `$`, requiring at least one digit `[0-9]`, max 30 chars). Supported flags (when structured output is available): `--filter <substr>`, `--best-only`.
 
 ### `bgp peer-routes [<instance>] <router> <peer_ip>`
 
@@ -242,7 +242,7 @@ The output mode is set via `-o`/`--output` or `LG_OUTPUT`. When talking to `1.1`
 
 ### `pretty` (default)
 
-* ANSI colour on a TTY, plain text otherwise (`--force-color` overrides `--no-color`).
+* ANSI colour on a TTY, plain text otherwise (`--force-color` overrides `--no-color`). Control and ANSI escape sequences returned from remote servers/routers are stripped from untrusted fields in `pretty` tables and on interactive TTY output (`piped` `-o raw` output preserves raw bytes verbatim).
 * Streams traceroute hops line-by-line as each TTL completes, updates live ping / large BGP row counters on TTY stderr, and bounds fallback raw buffering at 4 MiB from the start — discarding the fallback buffer once structured rows begin arriving (except `ping`, which retains it) so full BGP tables stay memory-bounded.
 * For operation results: when the server returned a structured payload (the router template declared a parser and it produced output), emit a **typed table** rendered with `text/tabwriter` — a ping stat block, a traceroute hop table, a BGP-paths table (rendering decoded, colour-coded community labels by default when `community_metadata` is present, or numeric values with `--raw-communities`), or a peer-table for `bgp summary`. When no structured payload is available (parser disabled, missing template, or output drift), fall through to the raw router text.
 * The dim footer goes to **stderr** so redirecting stdout to a file produces a clean result file. The footer also names the parser pipe that produced the structured view, e.g. `ts: 2026-05-14T16:21:00Z · parser: textfsm`.

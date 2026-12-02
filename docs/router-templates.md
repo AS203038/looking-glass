@@ -478,7 +478,7 @@ The template body is operator-controlled, so the threat model is **not** "untrus
 
 The codebase prevents the latter by parsing every operand into a strict type:
 
-* **IP / CIDR** — parsed by `net.ParseIP` / `net.ParseCIDR`. Output is always `[0-9a-f.:/]+`.
+* **IP / CIDR** — parsed by `netip.ParseAddr` / `netip.ParsePrefix`. Output is always `[0-9a-f.:/]+`.
 * **Community / large-community** — built from integer fields, so the rendered string is always `\d+:\d+` / `\d+:\d+:\d+`.
 * **AS-path regex** — `SanitizeASPathRegex` allow-listing (`^\^?[0-9_]+\$?$`).
 * **Peer IP / Peer Name** — `SanitizePeerIP` (`netip.ParseAddr` + optional IPv6 link-local zone ID `[a-zA-Z0-9._:/-]{1,64}`) and `SanitizeBGPPeerName` (`^[a-zA-Z0-9_-]{1,64}$`).

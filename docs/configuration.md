@@ -24,7 +24,8 @@ YAML unknown keys are ignored (yaml.v2 default), so older configs keep working a
 * Devices without a `hostname` are silently dropped (shifting subsequent IDs).
 * Devices without `source4` default to `127.0.0.1`.
 * Devices without `source6` default to `::1`.
-* Invalid IP/CIDR values in `source4`/`source6` (including explicit `""`), `ssh_cert` set without `ssh_key`, negative durations or connection/batch limits (`grpc.command_timeout`, `devices[].command_timeout`, `communities.refresh_interval`, `communities.rpki_cdr.refresh_interval`, `communities.well_known_http.{cache_ttl,negative_ttl}`, `bmp.{max_connections,read_timeout,stale_ttl,flush_interval,flush_batch_size}`), invalid `communities.well_known_http.resolver` (`""`, `"none"`, `"peeringdb"`, or `"rdap"`), and invalid `bmp.allowed_cidrs` entries fail startup with exit code `3`.
+* Devices omitting `ssh_pool_size` (or setting `0`) default to `5`.
+* Invalid IP/CIDR values in `source4`/`source6` (including explicit `""`), `ssh_cert` set without `ssh_key`, invalid `host_key` / unreadable `known_hosts` (or setting both simultaneously), negative durations or connection/batch limits (`grpc.command_timeout`, `devices[].command_timeout`, `communities.refresh_interval`, `communities.rpki_cdr.refresh_interval`, `communities.well_known_http.{cache_ttl,negative_ttl}`, `bmp.{max_connections,read_timeout,stale_ttl,flush_interval,flush_batch_size}`), invalid `communities.well_known_http.resolver` (`""`, `"none"`, `"peeringdb"`, or `"rdap"`), and invalid `bmp.allowed_cidrs` entries fail startup with exit code `3`.
 
 ## `devices` (required)
 
@@ -38,13 +39,15 @@ devices:
     hostname: "10.0.0.1:22"           # required, host:port
     bmp_address: "10.0.0.1"           # optional BMP source IP/CIDR/hostname
     username: "lg"                    # required for SSH login
-    password: "secret"                # optional (use ssh_key instead)
-    ssh_key:  "/run/secrets/lg-key"   # optional, offered before password if set
+    password: "secret"                # optional (ignored when ssh_key is set)
+    ssh_key:  "/run/secrets/lg-key"   # optional, key-only auth when set
     ssh_cert: "/run/secrets/lg-key-cert.pub" # optional OpenSSH certificate for ssh_key
+    host_key: "ssh-ed25519 AAAA..."   # optional pinned SSH host public key
+    known_hosts: "/etc/lg/known_hosts" # optional OpenSSH known_hosts path (mutually exclusive with host_key)
     source4:  "192.0.2.1"             # optional, defaults to 127.0.0.1
     source6:  "2001:db8::1"           # optional, defaults to ::1
     vrf:      "default"               # VRF name for VRF-aware templates (not used by bird)
-    ssh_pool_size: 5                  # optional maximum open connections to this device, idle ones are pooled (0 disables pooling)
+    ssh_pool_size: 5                  # optional maximum open connections (defaults to 5 when omitted/0; negative disables pooling)
     command_timeout: "60s"            # optional command execution timeout override (Go duration)
 ```
 
@@ -58,13 +61,15 @@ devices:
 | `hostname`  | string | —           | SSH endpoint in `host:port` form. The port is required: use `:22` for SSH exec, or the NETCONF port (usually `:830`) for a template with `transport: netconf`. Devices without this are dropped at validation. |
 | `bmp_address` | string | `""`      | Optional IP address, CIDR prefix, or hostname identifying the source address used by this device's BMP feed.                                    |
 | `username`  | string | —           | SSH login. For a template with `transport: netconf`, the user needs NETCONF access on the device.                                             |
-| `password`  | string | `""`        | When non-empty, appends both `ssh.Password` and `ssh.KeyboardInteractive` auth methods (after public-key auth).                                |
-| `ssh_key`   | string | `""`        | Filesystem path to a PEM-encoded private key. Read at every new connection and offered first via `ssh.PublicKeys`.                             |
+| `password`  | string | `""`        | When non-empty **and** `ssh_key` is unset, configures `ssh.Password` and `ssh.KeyboardInteractive` auth methods (ignored when `ssh_key` is set). |
+| `ssh_key`   | string | `""`        | Filesystem path to a PEM-encoded private key. Read at every new connection and offered exclusively via `ssh.PublicKeys` (password/keyboard-interactive fallback is omitted when `ssh_key` is set). |
 | `ssh_cert`  | string | `""`        | Filesystem path to an OpenSSH user certificate (`*-cert.pub`) for `ssh_key`. Read at every connection and offered before the plain key. Requires `ssh_key`: without it, the server does not start. A certificate for another key fails the connection with an authentication error. |
+| `host_key`  | string | `""`        | Optional SSH host public key in OpenSSH authorized-key format (`ssh-ed25519 AAAA...`) pinned with `ssh.FixedHostKey`. Mutually exclusive with `known_hosts`. When both `host_key` and `known_hosts` are omitted, falls back to `ssh.InsecureIgnoreHostKey` for backward compatibility. |
+| `known_hosts` | string | `""`      | Optional path to an OpenSSH `known_hosts` file checked during SSH handshake. Mutually exclusive with `host_key`. Validated at startup. |
 | `source4`   | IPNet  | `127.0.0.1` | IPv4 source address bound on ping/traceroute. Used as `{{.Cfg.Source4.IP}}` in templates.                                                      |
 | `source6`   | IPNet  | `::1`       | IPv6 source address bound on ping/traceroute.                                                                                                  |
 | `vrf`       | string | `""`        | Routing-instance name interpolated as `{{.Cfg.VRF}}` in VRF-aware templates (`bird.yml` does not use it; `frrouting.yml` uses it on BGP only; `mikrotik_routeros.yml` uses it on ping/traceroute only; `juniper_junos.yml` uses it on ping/traceroute/BGP except `peer_routes.{received,rejected,advertised}` and appends `.inet.0`/`.inet6.0` — do not pass `inet` for JunOS). Use the platform default (`default` for IOS/EOS/FRR, `main` for RouterOS, `Base` for SR OS, or your JunOS routing-instance name) when not using custom VRFs. |
-| `ssh_pool_size` | int | `0`        | Maximum number of open SSH connections to this device. `0` means no limit and no pooling. With a value `> 0`, SSH exec keeps idle connections open and uses them again. When all connections are in use, a request fails at once with a `resource_exhausted` error, and the health check marks the device unhealthy unless BMP is active for it. A NETCONF template never uses a connection again, see [Connection and sessions](router-templates.md#connection-and-sessions). |
+| `ssh_pool_size` | int | `5`        | Maximum number of open SSH connections to this device. Omitted or `0` defaults to `5` (`utils.DefaultSSHPoolSize`); negative values (e.g. `-1`) explicitly disable pooling. With a value `> 0`, SSH exec keeps idle connections open and uses them again. When all connections are in use, a request fails at once with a `resource_exhausted` error, and the health check marks the device unhealthy unless BMP is active for it. A NETCONF template never uses a connection again, see [Connection and sessions](router-templates.md#connection-and-sessions). |
 | `command_timeout` | duration | `grpc.command_timeout` (or `60s` SSH / `10m` NETCONF) | Optional Go [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration) string bounding unary command execution for this device (capped at 64 MiB per command; applied across the command sequence for SSH or per command RPC for NETCONF). On streaming RPCs (`SSHExecStream` and `NetconfExecStream`), output size is uncapped to support full BGP tables and `command_timeout` acts as a sliding idle-read timeout, bounded overall by `max(30m, command_timeout)`. Negative values fail startup validation. |
 
 ### A note on credentials
@@ -84,6 +89,7 @@ grpc:
   enabled: true
   listen: ":8080"
   command_timeout: "60s"
+  cors_allowed_origins: []
   tls:
     enabled: false
     self_signed: false
@@ -95,11 +101,14 @@ grpc:
 | ------------------ | -------- | ------- | -------------------------------------------------------------------------------------------------- |
 | `enabled`          | bool     | `false` | When false, the gRPC service handlers are not mounted. The WebUI can still serve, but it will be useless. |
 | `listen`           | string   | —       | Bind address. `:8080` for "all interfaces, port 8080".                                              |
-| `command_timeout`  | duration | `60s` (SSH) / `10m` (NETCONF) | Default Go [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration) string copied at startup onto any device that omits `command_timeout` (so setting a non-zero `grpc.command_timeout` also overrides NETCONF's `10m` default). Bounds unary command execution (64 MiB output cap; per sequence for SSH, per RPC for NETCONF); on streaming RPCs (`SSHExecStream` and `NetconfExecStream`), output size is uncapped and `command_timeout` acts as a sliding idle-read timeout bounded overall by `max(30m, command_timeout)`. Operators behind a reverse proxy with a 60s upstream timeout can set a lower value (e.g. `45s`) or raise the proxy timeout so slow unary or stalled commands surface as `deadline_exceeded` instead of an upstream HTTP 504. Negative values fail startup validation. |
-| `tls.enabled`      | bool     | `false` | When false the listener runs h2c (HTTP/2 cleartext). Required for gRPC clients that won't downgrade. |
+| `command_timeout`  | duration | `60s` (SSH) / `10m` (NETCONF) | Default Go [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration) string copied at startup onto any device that omits `command_timeout` (so setting a non-zero `grpc.command_timeout` also overrides NETCONF's `10m` default). Bounds unary command execution (64 MiB output cap; per sequence for SSH, per RPC for NETCONF); on streaming RPCs (`SSHExecStream` and `NetconfExecStream`), output size is uncapped and `command_timeout` acts as a sliding idle-read timeout bounded overall by `max(30m, command_timeout)`. Negative values fail startup validation. |
+| `cors_allowed_origins` | []string | `[]`  | Cross-origin CORS allowlist. When empty, cross-origin browser requests are denied by default (same-origin WebUI and CLI/gRPC clients still work). Set explicit origins (or `["*"]`) when WebUI and gRPC run on separate origins. |
+| `tls.enabled`      | bool     | `false` | When false the listener runs h2c (HTTP/2 cleartext). Required for gRPC clients that won't downgrade. When true, responses also include `Strict-Transport-Security: max-age=31536000; includeSubDomains`. |
 | `tls.self_signed`  | bool   | `false` | Generate an in-memory cert at startup via `utils.GenerateSelfSignedPair`. Useful behind an ingress that re-terminates TLS. |
 | `tls.cert`         | string | —       | PEM-encoded chain. Ignored when `self_signed` is true.                                              |
 | `tls.key`          | string | —       | PEM-encoded private key. Ignored when `self_signed` is true.                                        |
+
+Every HTTP response also carries baseline security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, and a `Content-Security-Policy` dynamically allowing `web.grpc_url` and `web.sentry.dsn` origins in `connect-src`).
 
 The listener serves *all* HTTP surfaces from this one port:
 
@@ -185,24 +194,28 @@ When `redis.enabled` is true, Redis backs four subsystems:
 
 RPC payloads are cached inside the ConnectRPC layer (under `pkg/http/grpc/`). The cache keys are method-specific and structured as follows:
 
-* `Ping` / `PingStream`: `lg:rpc:<version>:ping:<router_id>:<target>`
-* `Traceroute` / `TracerouteStream`: `lg:rpc:<version>:traceroute:<router_id>:<target>`
+* `Ping` / `PingStream`: `lg:rpc:<version>:ping:<router_id>:<canonical_ip>` (CIDR suffix stripped, e.g. `1.1.1.1`)
+* `Traceroute` / `TracerouteStream`: `lg:rpc:<version>:traceroute:<router_id>:<canonical_ip>`
 * `BGPSummary` / `BGPSummaryStream`: `lg:rpc:<version>:bgpsummary:<router_id>`
-* `BGPRoute` / `BGPRouteStream`: `lg:rpc:<version>:bgproute:<router_id>:<target>`
+* `BGPRoute` / `BGPRouteStream`: `lg:rpc:<version>:bgproute:<router_id>:<canonical_target>`
 * `BGPCommunity` / `BGPCommunityStream`: `lg:rpc:<version>:bgpcommunity:<router_id>:<community>`
 * `BGPLargeCommunity` / `BGPLargeCommunityStream`: `lg:rpc:<version>:bgplargecommunity:<router_id>:<community>`
 * `BGPASPath` / `BGPASPathStream`: `lg:rpc:<version>:bgpaspath:<router_id>:<md5(pattern)>`
-* `BGPPeerRoutes` / `BGPPeerRoutesStream` (when `limit > 0`): `lg:rpc:<version>:peerroutes:<router_id>:<peer_ip>:<peer_name>:<query_type>:<cursor>:<limit>`
+* `BGPPeerRoutes` / `BGPPeerRoutesStream` (BMP): `lg:rpc:<version>:peerroutes:<router_id>:<peer_ip>:<peer_name>:<query_type>:<cursor>:<limit>`
+* `BGPPeerRoutes` / `BGPPeerRoutesStream` (SSH): `lg:rpc:<version>:peerroutes:<router_id>:<peer_ip>:<peer_name>:<query_type>:ssh`
+* `STREAM_MODE_RAW_ONLY` stream responses are cached under `<key>:raw` without overwriting parsed keys.
 
-Hits serve the cached protobuf message and set the `X-Cache: HIT` response header so the structured access log shows cache effectiveness:
+Hits serve the cached protobuf message and set the `X-Cache: HIT` response header so the structured access log shows cache effectiveness (logging both the TCP peer address in `remote` and any `X-Forwarded-For` header in `xff`):
 
 ```json
-{"time":"2026-05-16T06:00:00Z","level":"INFO","msg":"http access","component":"httpaccess","remote":"192.0.2.42","method":"POST","proto":"HTTP/2.0","uri":"/lookingglass.v0.LookingGlassService/Ping","status":200,"duration":12400000,"content_length":18,"referer":"","user_agent":"lg-cli/1.0","cache":"HIT"}
+{"time":"2026-05-16T06:00:00Z","level":"INFO","msg":"http access","component":"httpaccess","remote":"10.0.0.5:51234","xff":"192.0.2.42","method":"POST","proto":"HTTP/2.0","uri":"/lookingglass.v0.LookingGlassService/Ping","status":200,"duration":12400000,"content_length":18,"referer":"","user_agent":"lg-cli/1.0","cache":"HIT"}
 ```
 
 There is no manual invalidation API. Wait for the TTL or flush the Redis database.
 
 ## `bmp` (optional BGP Monitoring Protocol collector)
+
+> ⚠️ **Security Note — Privileged Interface**: The BMP TCP listener (`bmp.listen`, default `:11019`) is a privileged, unauthenticated telemetry port. Operators must restrict access at the network/host firewall level (and/or use `bmp.allowed_cidrs` and `bmp.strict_router_match: true`) so untrusted sources cannot inject arbitrary RIB telemetry.
 
 The server integrates a vendor-agnostic BGP Monitoring Protocol (BMP, RFC 7854 / RFC 8671 / RFC 9069) collector that ingests real-time routing tables (Adj-RIB-In, Adj-RIB-Out, and Loc-RIB) and peer notifications, caching them in Redis to serve queries in `< 1ms` with zero router CPU overhead.
 
@@ -359,8 +372,8 @@ communities:
 | `refresh_interval` | duration | `0` | Periodic reload interval for local files. |
 | `well_known_iana` | bool | `true` | Built-in RFC/IANA well-known communities (`BLACKHOLE`, `NO_EXPORT`, `GRACEFUL_SHUTDOWN`, etc.). |
 | `rpki_cdr.enabled` | bool | `false` | Enables RPKI Community Definition Reference (CDR) discovery. |
-| `rpki_cdr.feed_url` / `feed_file` | string | `""` | HTTPS Relying Party JSON CDR export URL (`http://` URLs and private/loopback/link-local IPs are rejected in production) or local JSON file. |
-| `rpki_cdr.cdr_dir` | string | `""` | Directory of signed `.cdr` DER/CMS files. |
+| `rpki_cdr.feed_url` / `feed_file` | string | `""` | HTTPS Relying Party JSON CDR export URL (`http://` URLs, non-443 ports, and private/loopback/link-local/CGNAT/multicast/broadcast/unspecified IPs are rejected in production) or local JSON file. |
+| `rpki_cdr.cdr_dir` | string | `""` | Directory of signed `.cdr` DER/CMS files. Looking Glass extracts the CMS `encapContentInfo` payload without performing full RPKI X.509/ROA chain validation, so point this at a Relying-Party-validated directory. |
 | `rpki_cdr.refresh_interval` | duration | `0` | Periodic refresh interval for CDR feed/dir (negative values fail validation). |
 | `well_known_http.enabled` | bool | `false` | Enables HTTPS `/.well-known/bgp-communities.json` probing for public ASNs. |
 | `well_known_http.domains` | map | `{}` | Explicit `ASN -> hostname/URL` overrides. |
@@ -441,8 +454,8 @@ security.txt:
 
 In case it saves you time grepping:
 
-* SSH **host-key verification** is currently `InsecureIgnoreHostKey`. There is no `known_hosts` mode yet.
-* SSH **connections are pooled** if `ssh_pool_size` is configured on the device to a value greater than `0`. When configured, at most that many SSH connections are open at a time. Each request checks out one connection exclusively. SSH exec keeps idle connections open for the next request and validates or reestablishes them if stale. NETCONF uses `ssh_pool_size` only as a limit on open connections and closes each connection after the request. When a client disconnects, the server closes the connection of its request, so the request does not keep its slot.
+* SSH **host-key verification** is optional via `host_key` or `known_hosts` on each device; when neither is set, Looking Glass falls back to `InsecureIgnoreHostKey` for backward compatibility.
+* SSH **connections are pooled** by default (`ssh_pool_size` defaults to `5` when omitted or `0`; set a negative value such as `-1` to disable pooling). When enabled, at most that many SSH connections are open at a time. Each request checks out one connection exclusively. SSH exec keeps idle connections open for the next request and validates or reestablishes them if stale. NETCONF uses `ssh_pool_size` only as a limit on open connections and closes each connection after the request. When a client disconnects, the server closes the connection of its request, so the request does not keep its slot.
 * The **health check interval** is hardcoded to 60 seconds (see `pkg/http/grpc/grpc.go:healthcheck`).
 * The **WebUI router-list refresh** is hardcoded to 5 minutes (see `webui/src/lib/stores/routers.ts`).
 * Build-time **`-ldflags "-X .../utils.release=…"`** is the only way to set the version string shown in `GetInfo` / WebUI footer / ETag / Sentry release. The Makefile and Dockerfile both handle this automatically.

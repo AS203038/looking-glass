@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -295,5 +298,74 @@ func TestFmtRelativeTimeAndElapsed(t *testing.T) {
 	}
 	if got := fmtElapsed(75 * time.Second); got != "1m15s" {
 		t.Errorf("75s = %q", got)
+	}
+}
+
+func TestTerminalSanitizationAndIndexSizeCap(t *testing.T) {
+	// 1. Strip CSI, OSC 52, C1 controls, and color sentinels in terminal/table sanitization.
+	dirty := "\x1b[31mevil\x1b[0m\x1b]52;c;dGVzdA==\x07\u009b2J<c:red>spoof<c:reset>"
+	if got := sanitizeTerminalRaw(dirty); strings.ContainsAny(got, "\x1b\x07\u009b") || strings.Contains(got, "dGVzdA==") {
+		t.Errorf("sanitizeTerminalRaw did not strip escapes/OSC: %q", got)
+	}
+	if got := sanitizeTableCell(dirty + "\nnext"); strings.Contains(got, "<c:") || strings.Contains(got, "\n") || strings.ContainsAny(got, "\x1b\u009b") {
+		t.Errorf("sanitizeTableCell did not neutralize sentinels/newlines: %q", got)
+	}
+
+	oldNoColor := opts.NoColor
+	opts.NoColor = true
+	defer func() { opts.NoColor = oldNoColor }()
+
+	// Pretty formatters strip injected escape sequences from router/peer/community/hop fields.
+	outSummary := captureStdout(t, func() {
+		printBGPSummaryPretty(&pb.BGPSummaryParsed{
+			Peers: []*pb.BGPPeer{{
+				PeerIp:      "192.0.2.1",
+				Description: "\x1b]0;pwned\x07Transit\x1b[31mA",
+				State:       "established",
+			}},
+		})
+	})
+	if strings.ContainsAny(outSummary, "\x1b\x07") || strings.Contains(outSummary, "pwned") {
+		t.Errorf("printBGPSummaryPretty leaked escape/OSC: %q", outSummary)
+	}
+	if !strings.Contains(outSummary, "TransitA") {
+		t.Errorf("printBGPSummaryPretty lost visible text: %q", outSummary)
+	}
+
+	outTrace := captureStdout(t, func() {
+		printTraceroutePretty(&pb.TracerouteParsed{
+			Hops: []*pb.TracerouteHop{{
+				Ttl: 1,
+				Probes: []*pb.TracerouteProbe{{
+					Hostname: "\u009b31mhop-a\x1b[0m",
+					Ip:       "192.0.2.1",
+					RttMs:    1.2,
+				}},
+			}},
+		})
+	})
+	if strings.ContainsAny(outTrace, "\x1b\u009b") || !strings.Contains(outTrace, "hop-a") {
+		t.Errorf("printTraceroutePretty unexpected output: %q", outTrace)
+	}
+
+	// 2. Oversized public_index.yaml body is rejected by fetchIndex.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(strings.Repeat("a", maxIndexBytes+64)))
+	}))
+	defer srv.Close()
+
+	oldIndexURL := opts.IndexURL
+	oldUpdate := opts.Update
+	opts.IndexURL = srv.URL
+	opts.Update = true
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	defer func() {
+		opts.IndexURL = oldIndexURL
+		opts.Update = oldUpdate
+	}()
+
+	if _, err := fetchIndex(context.Background()); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Errorf("oversized fetchIndex err = %v, want size cap error", err)
 	}
 }

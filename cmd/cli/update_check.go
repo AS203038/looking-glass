@@ -46,7 +46,14 @@ type updateCheckState struct {
 type pendingUpdateCheck struct {
 	cached *updateCheckState
 	ch     <-chan *updateCheckState
+	done   chan struct{}
 	cancel context.CancelFunc
+}
+
+func (p *pendingUpdateCheck) wait() {
+	if p != nil && p.done != nil {
+		<-p.done
+	}
 }
 
 // normalizeTag trims whitespace and ensures a leading "v" prefix when non-empty.
@@ -272,16 +279,19 @@ func noRedirectHTTPClient() *http.Client {
 // fetchLatestReleaseTag discovers the latest stable release tag by inspecting
 // the redirect Location from <releaseBaseURL>/latest without hitting API quotas.
 func fetchLatestReleaseTag(ctx context.Context) (string, string, error) {
-	base := strings.TrimRight(releaseBaseURL, "/")
+	return fetchLatestReleaseTagWith(ctx, releaseBaseURL, "lg-cli/"+Version, noRedirectHTTPClient())
+}
+
+func fetchLatestReleaseTagWith(ctx context.Context, baseURL, userAgent string, client *http.Client) (string, string, error) {
+	base := strings.TrimRight(baseURL, "/")
 	latestURL := base + "/latest"
-	client := noRedirectHTTPClient()
 
 	doReq := func(method string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, method, latestURL, nil)
 		if err != nil {
 			return nil, fmt.Errorf("build release check request: %w", err)
 		}
-		req.Header.Set("User-Agent", "lg-cli/"+Version)
+		req.Header.Set("User-Agent", userAgent)
 		return client.Do(req)
 	}
 
@@ -363,7 +373,11 @@ func readUpdateCheckCache() (*updateCheckState, error) {
 }
 
 func writeUpdateCheckCache(st updateCheckState) error {
-	dir := getCacheDir()
+	return writeUpdateCheckCacheAt(updateCheckCachePath(), st)
+}
+
+func writeUpdateCheckCacheAt(cachePath string, st updateCheckState) error {
+	dir := filepath.Dir(cachePath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -396,7 +410,7 @@ func writeUpdateCheckCache(st updateCheckState) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, updateCheckCachePath()); err != nil {
+	if err := os.Rename(tmpPath, cachePath); err != nil {
 		return err
 	}
 	cleanup = false
@@ -450,22 +464,35 @@ func startBackgroundUpdateCheck(cmd *cobra.Command) *pendingUpdateCheck {
 		return &pendingUpdateCheck{cached: cached}
 	}
 
+	// Snapshot package globals synchronously before spawning so background work
+	// never races with subsequent configuration changes or test cleanup.
+	baseURL := releaseBaseURL
+	userAgent := "lg-cli/" + Version
+	client := noRedirectHTTPClient()
+	nowFn := updateCheckNow
+	verbose := opts.Verbose
+	cachePath := updateCheckCachePath()
+
 	ch := make(chan *updateCheckState, 1)
+	done := make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	go func() {
+		defer close(done)
 		defer close(ch)
-		tag, relURL, err := fetchLatestReleaseTag(ctx)
+		tag, relURL, err := fetchLatestReleaseTagWith(ctx, baseURL, userAgent, client)
 		if err != nil {
-			verbosef("update check failed: %v", err)
+			if verbose {
+				fmt.Fprintf(os.Stderr, "lg-cli: update check failed: %v\n", err)
+			}
 			return
 		}
 		st := updateCheckState{
-			CheckedAt:     updateCheckNow().UTC(),
+			CheckedAt:     nowFn().UTC(),
 			LatestVersion: tag,
 			ReleaseURL:    relURL,
 		}
-		if err := writeUpdateCheckCache(st); err != nil {
-			verbosef("write update check cache failed: %v", err)
+		if err := writeUpdateCheckCacheAt(cachePath, st); err != nil && verbose {
+			fmt.Fprintf(os.Stderr, "lg-cli: write update check cache failed: %v\n", err)
 		}
 		ch <- &st
 	}()
@@ -473,6 +500,7 @@ func startBackgroundUpdateCheck(cmd *cobra.Command) *pendingUpdateCheck {
 	return &pendingUpdateCheck{
 		cached: cached,
 		ch:     ch,
+		done:   done,
 		cancel: cancel,
 	}
 }

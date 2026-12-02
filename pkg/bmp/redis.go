@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -1254,27 +1253,28 @@ func uint32SlicesEqual(a, b []uint32) bool {
 }
 
 // generateIPPrefixes generates the possible enclosing CIDR candidates for a given IP address or prefix,
-// ordered from longest (most specific) to shortest (/0).
+// ordered from longest (most specific) to shortest (/0). Address family is preserved strictly via netip
+// so IPv4-mapped IPv6 inputs stay IPv6 and never cross-encode to IPv4 candidates.
 func generateIPPrefixes(target string) []string {
 	var addr netip.Addr
 	var startBits int
 
 	if strings.Contains(target, "/") {
 		pfx, err := netip.ParsePrefix(target)
-		if err != nil {
+		if err != nil || pfx.Addr().Zone() != "" {
 			return nil
 		}
-		addr = pfx.Addr().Unmap()
+		addr = pfx.Addr()
 		startBits = pfx.Bits()
 		if startBits < 0 || startBits > addr.BitLen() {
 			return nil
 		}
 	} else {
 		parsed, err := netip.ParseAddr(target)
-		if err != nil {
+		if err != nil || parsed.Zone() != "" {
 			return nil
 		}
-		addr = parsed.Unmap()
+		addr = parsed
 		startBits = addr.BitLen()
 	}
 
@@ -1299,23 +1299,19 @@ func IsBMPActive(ctx context.Context, rdb *redis.Client, router string) bool {
 	return false
 }
 
-// ipContains reports whether cidr prefix contains target ip/prefix.
+// ipContains reports whether cidr prefix contains target ip/prefix using strict address-family matching.
 func ipContains(cidr string, target string) bool {
-	_, ipnet, err := net.ParseCIDR(cidr)
+	pfx, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		return false
 	}
-	ip := net.ParseIP(target)
-	if ip == nil {
-		targetIP, _, err := net.ParseCIDR(target)
-		if err == nil {
-			ip = targetIP
-		}
+	if addr, err := netip.ParseAddr(target); err == nil {
+		return pfx.Contains(addr)
 	}
-	if ip != nil {
-		return ipnet.Contains(ip)
+	if targetPfx, err := netip.ParsePrefix(target); err == nil {
+		return pfx.Bits() <= targetPfx.Bits() && pfx.Contains(targetPfx.Masked().Addr())
 	}
-	return strings.HasPrefix(cidr, target) || strings.HasPrefix(target, cidr)
+	return false
 }
 
 func cleanPeerAllTables(ctx context.Context, rdb *redis.Client, router, peerKey string) {

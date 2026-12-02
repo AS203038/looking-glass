@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 	yaml "gopkg.in/yaml.v2"
 )
 
@@ -145,6 +147,10 @@ type BMPConfig struct {
 	StrictRouterMatch bool `yaml:"strict_router_match"`
 }
 
+// DefaultSSHPoolSize is applied to devices that omit ssh_pool_size (or set it to 0).
+// Set a negative value (e.g. -1) to explicitly disable SSH connection pooling.
+const DefaultSSHPoolSize = 5
+
 // RouterConfig describes a single managed device.
 type RouterConfig struct {
 	// Name is the human-readable identifier shown in the UI.
@@ -161,6 +167,11 @@ type RouterConfig struct {
 	SSHKey string `yaml:"ssh_key"`
 	// SSHCert is the path to an OpenSSH user certificate for SSHKey.
 	SSHCert string `yaml:"ssh_cert"`
+	// HostKey is an optional SSH host public key in OpenSSH authorized-key format
+	// (e.g. "ssh-ed25519 AAAA..."). When set, the server verifies the router's host key against it.
+	HostKey string `yaml:"host_key"`
+	// KnownHosts is an optional path to an OpenSSH known_hosts file used to verify the router's host key.
+	KnownHosts string `yaml:"known_hosts"`
 	// VRF is the routing instance interpolated into vendor templates.
 	VRF string `yaml:"vrf"`
 	// Location is the free-form site label.
@@ -171,7 +182,8 @@ type RouterConfig struct {
 	Source6 *IPNet `yaml:"source6"`
 	// Type is the registered router-template name.
 	Type string `yaml:"type"`
-	// SSHPoolSize is the maximum number of open SSH connections to this device. A value <= 0 disables pooling.
+	// SSHPoolSize is the maximum number of open SSH connections to this device.
+	// Zero (omitted) defaults to DefaultSSHPoolSize; negative values disable pooling.
 	SSHPoolSize int `yaml:"ssh_pool_size"`
 	// CommandTimeout bounds command execution for this device. Zero inherits grpc.command_timeout or the transport default.
 	CommandTimeout time.Duration `yaml:"command_timeout"`
@@ -200,6 +212,9 @@ type GrpcConfig struct {
 	TLS TLSConfig `yaml:"tls"`
 	// CommandTimeout sets the default per-request command timeout for devices that omit command_timeout.
 	CommandTimeout time.Duration `yaml:"command_timeout"`
+	// CORSAllowedOrigins restricts cross-origin browser requests. When empty, cross-origin
+	// CORS headers are withheld (same-origin requests remain unaffected).
+	CORSAllowedOrigins []string `yaml:"cors_allowed_origins"`
 }
 
 // TLSConfig configures TLS termination.
@@ -401,6 +416,22 @@ func ValidateConfig(c *Config) error {
 		}
 		if v.SSHCert != "" && v.SSHKey == "" {
 			return fmt.Errorf("device %q: ssh_cert requires ssh_key", v.Name)
+		}
+		if v.HostKey != "" && v.KnownHosts != "" {
+			return fmt.Errorf("device %q: host_key and known_hosts are mutually exclusive", v.Name)
+		}
+		if v.HostKey != "" {
+			if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(v.HostKey)); err != nil {
+				return fmt.Errorf("device %q: invalid host_key: %w", v.Name, err)
+			}
+		}
+		if v.KnownHosts != "" {
+			if _, err := knownhosts.New(v.KnownHosts); err != nil {
+				return fmt.Errorf("device %q: invalid known_hosts %q: %w", v.Name, v.KnownHosts, err)
+			}
+		}
+		if v.SSHPoolSize == 0 {
+			v.SSHPoolSize = DefaultSSHPoolSize
 		}
 		if v.Source4 == nil {
 			v.Source4, _ = NewIPNET("127.0.0.1")

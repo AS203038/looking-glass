@@ -323,7 +323,7 @@ func execBGPSummaryFiltered(
 				if c := msg.GetChunk(); len(c) > 0 {
 					if opts.Output == "raw" {
 						spin.Stop()
-						if _, werr := os.Stdout.Write(c); werr != nil {
+						if werr := writeRawToStdout(c); werr != nil {
 							return gotAny, werr
 						}
 					} else {
@@ -534,7 +534,7 @@ func execBGPPathsStreamFiltered[S bgpPathsStreamClient[M], M bgpPathsStreamMsg](
 			if c := msg.GetChunk(); len(c) > 0 {
 				if opts.Output == "raw" {
 					spin.Stop()
-					if _, werr := os.Stdout.Write(c); werr != nil {
+					if werr := writeRawToStdout(c); werr != nil {
 						return gotAny, werr
 					}
 				} else {

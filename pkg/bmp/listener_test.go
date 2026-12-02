@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -551,7 +552,7 @@ func TestBMPCollectorAccessControlStrictAndReconnectFencing(t *testing.T) {
 	}
 
 	// 4. findRouterByRemoteIP supports BMPAddress CIDR and IPv4-mapped IPv6 addresses.
-	mappedAddr := &net.TCPAddr{IP: net.ParseIP("::ffff:198.51.100.42"), Port: 12345}
+	mappedAddr := net.TCPAddrFromAddrPort(netip.MustParseAddrPort("[::ffff:198.51.100.42]:12345"))
 	rmMapped := utils.RouterMap{
 		&utils.RouterInstance{Config: &utils.RouterConfig{Name: "cidr-rt", BMPAddress: "198.51.100.0/24"}},
 	}
@@ -570,7 +571,7 @@ func TestBMPCollectorAccessControlStrictAndReconnectFencing(t *testing.T) {
 	rmSrc := utils.RouterMap{
 		&utils.RouterInstance{Config: &utils.RouterConfig{Name: "src-rt", Hostname: "edge.example.invalid:22", Source4: src4}},
 	}
-	if got := findRouterByRemoteIP(&net.TCPAddr{IP: net.ParseIP("192.0.2.77"), Port: 1}, rmSrc); got != "src-rt" {
+	if got := findRouterByRemoteIP(net.TCPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.77:1")), rmSrc); got != "src-rt" {
 		t.Errorf("findRouterByRemoteIP Source4 = %q, want src-rt", got)
 	}
 	if got := findRouterBySysName("edge.example.invalid", rmSrc); got != "src-rt" {
