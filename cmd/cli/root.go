@@ -45,6 +45,7 @@ func envOr(env, def string) string {
 
 // newRootCmd builds the top-level cobra command.
 func newRootCmd() *cobra.Command {
+	var pendingUpdate *pendingUpdateCheck
 	root := &cobra.Command{
 		Use:   "lg-cli",
 		Short: "Command-line client for Looking Glass (BGP/network looking-glass) instances",
@@ -82,7 +83,11 @@ Router argument accepts:
 			if opts.Quiet && opts.Verbose {
 				return fmt.Errorf("--quiet and --verbose are mutually exclusive")
 			}
+			pendingUpdate = startBackgroundUpdateCheck(cmd)
 			return nil
+		},
+		PersistentPostRun: func(cmd *cobra.Command, args []string) {
+			finishUpdateCheckNotice(pendingUpdate, os.Stderr)
 		},
 	}
 
@@ -134,6 +139,7 @@ Router argument accepts:
 		newTracerouteCmd(),
 		newBGPCmd(),
 		newVersionCmd(),
+		newUpdateCmd(),
 		newCompletionCmd(),
 	)
 	return root

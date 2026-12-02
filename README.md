@@ -29,6 +29,12 @@ $EDITOR config.yaml
 
 Or build from source / Docker — full walk-through in [**Getting Started**](./docs/getting-started.md).
 
+Install the `lg-cli` client directly on Linux / macOS:
+
+```bash
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sh
+```
+
 ## Documentation
 
 All documentation lives in [`docs/`](./docs/). Start with the [index](./docs/README.md) or jump straight to:

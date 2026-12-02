@@ -4,6 +4,29 @@
 
 The binary is built from `cmd/cli/` and released alongside the server. Build locally with `make build-cli`.
 
+## Installation
+
+Install the latest release on Linux or macOS (`amd64` / `arm64`) using the static installer script (verifies SHA-256 against `checksums.txt` and installs to `~/.local/bin` by default, or `/usr/local/bin` as root):
+
+```bash
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sh
+```
+
+Common installer options:
+
+```bash
+# Pin a specific release tag
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sh -s -- --version v1.2.3
+
+# Install system-wide into /usr/local/bin
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sudo sh -s -- --system
+
+# Custom directory
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sh -s -- --dir ~/bin
+```
+
+For Windows (`.zip`) or manual downloads on any platform, grab the archive and `checksums.txt` from [GitHub Releases](https://github.com/AS203038/looking-glass/releases).
+
 ## Synopsis
 
 ```
@@ -64,6 +87,7 @@ To optimize performance and avoid excessive network requests, `lg-cli` caches da
 
 * **Public Index Cache**: Cached at `~/.cache/looking-glass/public_index.yaml` for **30 days**. If a network error occurs while fetching the remote public index, `lg-cli` will gracefully fall back to this stale local cache.
 * **Router Catalogue Cache**: Cached at `~/.cache/looking-glass/routers_<hash>.json` for **1 hour** per Looking Glass instance. This caches the router list returned by `GetRouters` so that resolving router names to IDs does not require a round-trip on every command execution.
+* **Update Check Cache**: Cached at `~/.cache/looking-glass/update_check.json` for **24 hours**. Stores the latest discovered release tag so interactive commands can show an upgrade hint without adding latency.
 
 To bypass the cache and force an immediate update of both the public index and router list, use the `-u` / `--update` global flag.
 
@@ -182,6 +206,23 @@ lg-cli version
 ```
 
 Prints the CLI version (from build-time `-X main.Version`). Note this is the *client* version; use `lg-cli info <instance>` to read the server version.
+
+### `update`
+
+```
+lg-cli update [--check] [--version <tag>] [--force]
+```
+
+Checks GitHub Releases for a newer `lg-cli` release or replaces the running binary in place after verifying its SHA-256 checksum against `checksums.txt`.
+
+Supported flags:
+* `--check`: Check whether a newer version is available without modifying the binary.
+* `--version <tag>`: Install a specific release tag (supports pinning or rollback, e.g. `v1.2.3`).
+* `--force`: Reinstall even if already on the target version, running a `dev` build, or installed in a package-managed path.
+
+Supports `-o json`, `-o ndjson`, and `-o raw` (prints the resolved target tag).
+
+**Periodic update notice:** When running release builds interactively (`pretty` output on a TTY stderr), `lg-cli` checks for newer releases in the background at most once every 24 hours (2-second timeout, zero added latency for fast/offline commands) and prints a short upgrade hint to stderr when a newer version is available. This check is automatically suppressed when `LG_NO_UPDATE_CHECK` or `CI` is set, when `--quiet` is passed, when `-o` is not `pretty`, when stderr is not a TTY, on non-release (`dev` / dirty) builds, and on `update` / `completion` / `help` subcommands.
 
 ### `completion <shell>`
 
@@ -331,8 +372,9 @@ LG_INSTANCE       default --instance (allows omitting positional <instance>)
 LG_OUTPUT         override --output (pretty|json|ndjson|raw)
 LG_TIMEOUT        override --timeout (Go duration)
 LG_API_VERSION    override --api-version
-LG_NO_COLOR       any non-empty value disables ANSI
-NO_COLOR          standard https://no-color.org/ — same effect
+LG_NO_COLOR        any non-empty value disables ANSI
+NO_COLOR           standard https://no-color.org/ — same effect
+LG_NO_UPDATE_CHECK disable automatic background CLI update checks (when non-empty and not 0/false)
 ```
 
 Set `LG_INSTANCE` (or pass `-i`/`--instance`) to target a default Looking Glass without repeating the instance on every invocation:
@@ -367,5 +409,7 @@ The CLI is structured as one file per concern:
 | `cmd/cli/cmd_pingtrace.go` | `ping` / `traceroute` subcommands.                          |
 | `cmd/cli/cmd_bgp.go`     | `bgp summary` / `route` / `community` / `aspath` / `peer-routes`. |
 | `cmd/cli/cmd_meta.go`    | `version`, `completion`.                                      |
+| `cmd/cli/cmd_update.go`  | `update` subcommand; checksum verification and atomic binary swap. |
+| `cmd/cli/update_check.go` | Semver comparison, release discovery, and 24h background update check. |
 
 When adding a new subcommand, mirror the structure: one file named `cmd_<verb>.go` exposing `new<Verb>Cmd() *cobra.Command`, called from `newRootCmd()` in `root.go`.
