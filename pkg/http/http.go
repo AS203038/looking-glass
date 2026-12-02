@@ -87,12 +87,9 @@ func loggingHandler(h http.Handler) http.Handler {
 			h.ServeHTTP(wr, r)
 		}
 
-		remote := r.Header.Get("X-Forwarded-For")
-		if remote == "" {
-			remote = r.RemoteAddr
-		}
 		log.Info("http access",
-			slog.String("remote", remote),
+			slog.String("remote", r.RemoteAddr),
+			slog.String("xff", r.Header.Get("X-Forwarded-For")),
 			slog.String("method", r.Method),
 			slog.String("uri", r.RequestURI),
 			slog.String("proto", r.Proto),
@@ -106,15 +103,74 @@ func loggingHandler(h http.Handler) http.Handler {
 	})
 }
 
-// securityHeadersHandler wraps h and sets baseline HTTP security headers
-// on every response.
-func securityHeadersHandler(h http.Handler) http.Handler {
+// parseOrigin extracts a sanitized "scheme://host" origin from rawURL when it is a
+// valid HTTP or HTTPS URL. Returns "" otherwise.
+func parseOrigin(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	if strings.ContainsAny(u.Host, "; \t\r\n") {
+		return ""
+	}
+	return scheme + "://" + u.Host
+}
+
+// buildCSP constructs the Content-Security-Policy header value for the server,
+// dynamically permitting configured gRPC-Web and Sentry origins in connect-src.
+func buildCSP(cfg *utils.Config) string {
+	connectSources := []string{"'self'"}
+	seen := map[string]struct{}{"'self'": {}}
+	addConnect := func(raw string) {
+		if origin := parseOrigin(raw); origin != "" {
+			if _, ok := seen[origin]; !ok {
+				seen[origin] = struct{}{}
+				connectSources = append(connectSources, origin)
+			}
+		}
+	}
+	if cfg != nil {
+		addConnect(cfg.Web.GrpcURL)
+		if cfg.Web.Sentry.Enabled {
+			addConnect(cfg.Web.Sentry.DSN)
+		}
+	}
+	return "default-src 'self'; " +
+		"script-src 'self' 'unsafe-inline'; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: https:; " +
+		"font-src 'self' data:; " +
+		"worker-src 'self' blob:; " +
+		"connect-src " + strings.Join(connectSources, " ") + "; " +
+		"object-src 'none'; " +
+		"base-uri 'self'; " +
+		"frame-ancestors 'none'"
+}
+
+// securityHeadersHandlerWithConfig wraps h and sets HTTP security headers
+// (including CSP derived from cfg and HSTS when serving over TLS).
+func securityHeadersHandlerWithConfig(cfg *utils.Config, h http.Handler) http.Handler {
+	csp := buildCSP(cfg)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", csp)
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// securityHeadersHandler wraps h and sets baseline HTTP security headers
+// on every response.
+func securityHeadersHandler(h http.Handler) http.Handler {
+	return securityHeadersHandlerWithConfig(nil, h)
 }
 
 // SecurityTxtInjector returns an [http.Handler] that serves cfg as a
@@ -178,6 +234,53 @@ func sanitizeRedisParseErr(err error) error {
 		URL: redactRedisURI(urlErr.URL),
 		Err: cause,
 	}
+}
+
+// newCORSHandler constructs the CORS middleware using grpc.cors_allowed_origins
+// when set, or denies cross-origin requests by default while leaving same-origin
+// WebUI and CLI/gRPC traffic unaffected.
+func newCORSHandler(cfg *utils.Config) *cors.Cors {
+	opts := cors.Options{
+		Debug: false,
+		AllowedMethods: []string{
+			http.MethodGet,
+			http.MethodPost,
+		},
+		AllowedHeaders: []string{
+			"Api-Version",
+			"Authorization",
+			"Accept-Encoding",
+			"Content-Encoding",
+			"Content-Type",
+			"Connect-Protocol-Version",
+			"Connect-Timeout-Ms",
+			"Connect-Accept-Encoding",  // Unused in web browsers, but added for future-proofing.
+			"Connect-Content-Encoding", // Unused in web browsers, but added for future-proofing.
+			"Grpc-Timeout",             // Used for gRPC-web.
+			"X-Grpc-Web",               // Used for gRPC-web.
+			"X-User-Agent",             // Used for gRPC-web.
+			"baggage",                  // Used for Sentry distributed tracing.
+			"sentry-trace",             // Used for Sentry distributed tracing.
+		},
+		ExposedHeaders: []string{
+			"Api-Version",
+			"Api-Min-Version",
+			"Api-Max-Version",
+			"Deprecation",
+			"Content-Encoding",         // Unused in web browsers, but added for future-proofing.
+			"Connect-Content-Encoding", // Unused in web browsers, but added for future-proofing.
+			"Grpc-Status",              // Required for gRPC-web.
+			"Grpc-Message",             // Required for gRPC-web.
+			"X-Cache",                  // Cache hit indicator emitted by RPC handlers.
+		},
+	}
+	if cfg != nil && len(cfg.Grpc.CORSAllowedOrigins) > 0 {
+		opts.AllowedOrigins = cfg.Grpc.CORSAllowedOrigins
+	} else {
+		// Default deny cross-origin browser requests; same-origin WebUI and CLI/gRPC clients omit or match Origin.
+		opts.AllowOriginFunc = func(string) bool { return false }
+	}
+	return cors.New(opts)
 }
 
 // ListenAndServe builds the middleware stack and starts the HTTP/2
@@ -261,42 +364,9 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 		mux.Handle("/site.webmanifest", webui.ManifestInjector(cfg.Web))
 		mux.Handle("/", http.FileServerFS(webfs))
 	}
-	corsHandler := cors.New(cors.Options{
-		Debug: false,
-		AllowedMethods: []string{
-			http.MethodGet,
-			http.MethodPost,
-		},
-		AllowedHeaders: []string{
-			"Api-Version",
-			"Authorization",
-			"Accept-Encoding",
-			"Content-Encoding",
-			"Content-Type",
-			"Connect-Protocol-Version",
-			"Connect-Timeout-Ms",
-			"Connect-Accept-Encoding",  // Unused in web browsers, but added for future-proofing.
-			"Connect-Content-Encoding", // Unused in web browsers, but added for future-proofing.
-			"Grpc-Timeout",             // Used for gRPC-web.
-			"X-Grpc-Web",               // Used for gRPC-web.
-			"X-User-Agent",             // Used for gRPC-web.
-			"baggage",                  // Used for Sentry distributed tracing.
-			"sentry-trace",             // Used for Sentry distributed tracing.
-		},
-		ExposedHeaders: []string{
-			"Api-Version",
-			"Api-Min-Version",
-			"Api-Max-Version",
-			"Deprecation",
-			"Content-Encoding",         // Unused in web browsers, but added for future-proofing.
-			"Connect-Content-Encoding", // Unused in web browsers, but added for future-proofing.
-			"Grpc-Status",              // Required for gRPC-web.
-			"Grpc-Message",             // Required for gRPC-web.
-			"X-Cache",                  // Cache hit indicator emitted by RPC handlers.
-		},
-	})
 
-	handler := loggingHandler(securityHeadersHandler(corsHandler.Handler(mux)))
+	corsHandler := newCORSHandler(cfg)
+	handler := loggingHandler(securityHeadersHandlerWithConfig(cfg, corsHandler.Handler(mux)))
 
 	if cfg.Web.Sentry.Enabled {
 		err := sentry.Init(sentry.ClientOptions{

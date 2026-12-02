@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/AS203038/looking-glass/pkg/utils"
 )
 
 const (
@@ -49,17 +51,27 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 			if err != nil {
 				return nil, err
 			}
+			if literal, perr := netip.ParseAddr(host); perr == nil {
+				if isBlockedIP(literal) {
+					return nil, fmt.Errorf("blocked non-public destination IP %s for host %s", literal, host)
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(literal.String(), port))
+			}
 			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 			if err != nil {
 				return nil, err
 			}
-			for _, ip := range ips {
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no IP addresses resolved for host %s", host)
+			}
+			for i, ip := range ips {
+				// Go's LookupNetIP wraps LookupIP ([]net.IP) with AddrFromSlice, which
+				// leaves cgo-resolved IPv4 addresses as 4-in-6 (::ffff:a.b.c.d).
+				ip = ip.Unmap()
 				if isBlockedIP(ip) {
 					return nil, fmt.Errorf("blocked non-public destination IP %s for host %s", ip, host)
 				}
-			}
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("no IP addresses resolved for host %s", host)
+				ips[i] = ip
 			}
 			// Dial the verified public IP directly to prevent DNS rebinding.
 			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
@@ -78,21 +90,26 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 			if !f.allowInsecureForTests && !strings.EqualFold(req.URL.Scheme, "https") {
 				return fmt.Errorf("redirect to non-https scheme %q rejected", req.URL.Scheme)
 			}
+			if !f.allowInsecureForTests {
+				if err := checkAllowedPort(req.URL); err != nil {
+					return err
+				}
+			}
 			return nil
 		},
 	}
 	return f
 }
 
+func checkAllowedPort(u *url.URL) error {
+	if p := u.Port(); p != "" && p != "443" {
+		return fmt.Errorf("non-443 port %q rejected", p)
+	}
+	return nil
+}
+
 func isBlockedIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return !ip.IsValid() ||
-		ip.IsLoopback() ||
-		ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() ||
-		ip.IsUnspecified()
+	return utils.IsNonPublicIP(ip)
 }
 
 // FetchBytes retrieves raw bytes from rawURL enforcing HTTPS (unless test mode),
@@ -110,6 +127,11 @@ func (f *Fetcher) FetchBytes(ctx context.Context, rawURL string) ([]byte, error)
 	}
 	if u.Hostname() == "" {
 		return nil, fmt.Errorf("URL %q missing hostname", rawURL)
+	}
+	if !f.allowInsecureForTests {
+		if err := checkAllowedPort(u); err != nil {
+			return nil, fmt.Errorf("URL %q: %w", rawURL, err)
+		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)

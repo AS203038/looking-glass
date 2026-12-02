@@ -634,6 +634,7 @@ func TestPeriodicUpdateCheckAndSuppression(t *testing.T) {
 		pending := startBackgroundUpdateCheck(&cobra.Command{Use: "version"})
 		var stderr bytes.Buffer
 		finishUpdateCheckNotice(pending, &stderr)
+		pending.wait()
 		if stderr.Len() != 0 {
 			t.Fatalf("expected empty notice when up to date, got %q", stderr.String())
 		}
@@ -660,6 +661,7 @@ func TestPeriodicUpdateCheckAndSuppression(t *testing.T) {
 		}
 		var stderr bytes.Buffer
 		finishUpdateCheckNotice(pending, &stderr)
+		pending.wait()
 
 		if reqCount.Load() == 0 {
 			t.Fatal("expected background HTTP fetch on stale cache")
@@ -679,6 +681,7 @@ func TestPeriodicUpdateCheckAndSuppression(t *testing.T) {
 		pending := startBackgroundUpdateCheck(&cobra.Command{Use: "version"})
 		var stderr bytes.Buffer
 		finishUpdateCheckNotice(pending, &stderr)
+		pending.wait()
 		if stderr.Len() != 0 {
 			t.Fatalf("expected silent degradation on error, got %q", stderr.String())
 		}

@@ -291,6 +291,7 @@ main() {
 	need_cmd tar
 	need_cmd awk
 	need_cmd tr
+	need_cmd mktemp
 
 	OS="$(detect_os)"
 	ARCH="$(detect_arch)"
@@ -327,8 +328,7 @@ main() {
 		exit 1
 	fi
 
-	WRITE_PROBE="${LG_INSTALL_DIR%/}/.lg-cli-write-check.$$"
-	if ! : >"$WRITE_PROBE" 2>/dev/null; then
+	if ! WRITE_PROBE="$(mktemp "${LG_INSTALL_DIR%/}/.lg-cli-write-check.XXXXXX" 2>/dev/null)"; then
 		err "cannot write to ${LG_INSTALL_DIR} (try --dir \"\$HOME/.local/bin\" or re-run with sudo / --system)"
 		exit 1
 	fi
@@ -365,7 +365,7 @@ main() {
 		exit 1
 	fi
 
-	TMP_BIN="${LG_INSTALL_DIR%/}/.lg-cli.tmp.$$"
+	TMP_BIN="$(mktemp "${LG_INSTALL_DIR%/}/.lg-cli.tmp.XXXXXX")"
 	cp "${TMP_DIR}/lg-cli" "$TMP_BIN"
 	chmod 0755 "$TMP_BIN"
 	mv -f "$TMP_BIN" "$TARGET_BIN"

@@ -140,10 +140,11 @@ func newRoutersCmd() *cobra.Command {
 						ts = fmtRelativeTime(h.GetTimestamp().AsTime())
 					}
 
-					loc := rt.GetLocation()
+					loc := sanitizeTableCell(rt.GetLocation())
 					if loc == "" {
 						loc = "—"
 					}
+					rtName := sanitizeTableCell(rt.GetName())
 
 					if hasAnyBMP {
 						bmpCol := cDim + "—" + cReset
@@ -151,11 +152,11 @@ func newRoutersCmd() *cobra.Command {
 							bmpCol = cCyan + "BMP" + cReset
 						}
 						fmt.Fprintf(tw, "%d\t%s\t%s\t%s%s%s\t%s\t%s\n",
-							rt.GetId(), rt.GetName(), loc,
+							rt.GetId(), rtName, loc,
 							sColor, healthMsg, cReset, bmpCol, ts)
 					} else {
 						fmt.Fprintf(tw, "%d\t%s\t%s\t%s%s%s\t%s\n",
-							rt.GetId(), rt.GetName(), loc,
+							rt.GetId(), rtName, loc,
 							sColor, healthMsg, cReset, ts)
 					}
 				}

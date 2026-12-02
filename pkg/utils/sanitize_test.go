@@ -92,6 +92,11 @@ func TestSanitizeASPathRegexRejectsExploits(t *testing.T) {
 		`^203^038`,
 		`^`,
 		`^^1`,
+		`_`,
+		`__`,
+		`^_`,
+		`_$`,
+		`^_$`,
 	}
 	for _, in := range exploits {
 		got, err := SanitizeASPathRegex(in)
@@ -181,7 +186,7 @@ func TestSanitizeBGPLargeCommunity(t *testing.T) {
 
 // TestSanitizeBGPPeerName verifies validation of BGP Peer Names.
 func TestSanitizeBGPPeerName(t *testing.T) {
-	valid := []string{"peer_1", "pb-member-100", "BIRD_RS_1", "123"}
+	valid := []string{"peer_1", "pb-member-100", "BIRD_RS_1", "123", "p", "peer-1"}
 	for _, in := range valid {
 		got, err := SanitizeBGPPeerName(in)
 		if err != nil {
@@ -192,7 +197,7 @@ func TestSanitizeBGPPeerName(t *testing.T) {
 		}
 	}
 
-	invalid := []string{"", "peer name with spaces", "peer;reload", "too-long-peer-name-12345678901234567890123456789012345678901234567890123456789012345"}
+	invalid := []string{"", "-", "-peer", "--help", "peer name with spaces", "peer;reload", "too-long-peer-name-12345678901234567890123456789012345678901234567890123456789012345"}
 	for _, in := range invalid {
 		_, err := SanitizeBGPPeerName(in)
 		if err == nil {

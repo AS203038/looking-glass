@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -250,6 +251,33 @@ func TestGenerateIPPrefixes(t *testing.T) {
 	if invalid != nil {
 		t.Errorf("expected nil candidates for invalid IP, got %v", invalid)
 	}
+
+	// Cross-family guard (golang/go#37921): IPv4-mapped IPv6 addresses must remain IPv6 and never emit IPv4 candidates.
+	mappedCandidates := generateIPPrefixes("::ffff:1.1.1.1")
+	if len(mappedCandidates) != 129 {
+		t.Fatalf("expected 129 candidates for ::ffff:1.1.1.1, got %d", len(mappedCandidates))
+	}
+	if mappedCandidates[0] != "::ffff:1.1.1.1/128" || mappedCandidates[128] != "::/0" {
+		t.Errorf("unexpected ::ffff:1.1.1.1 bounds: [0]=%s, [128]=%s", mappedCandidates[0], mappedCandidates[128])
+	}
+	for _, c := range mappedCandidates {
+		if !strings.Contains(c, ":") {
+			t.Errorf("candidate %q cross-encoded as IPv4 for ::ffff:1.1.1.1", c)
+		}
+	}
+
+	mappedSlash24 := generateIPPrefixes("::ffff:1.1.1.1/24")
+	if len(mappedSlash24) != 25 {
+		t.Fatalf("expected 25 candidates for ::ffff:1.1.1.1/24, got %d", len(mappedSlash24))
+	}
+	if mappedSlash24[0] != "::/24" || mappedSlash24[24] != "::/0" {
+		t.Errorf("unexpected ::ffff:1.1.1.1/24 bounds: [0]=%s, [24]=%s", mappedSlash24[0], mappedSlash24[24])
+	}
+	for _, c := range mappedSlash24 {
+		if !strings.Contains(c, ":") || c == "1.1.1.0/24" || c == "0.0.0.0/0" {
+			t.Errorf("candidate %q cross-encoded as IPv4 for ::ffff:1.1.1.1/24", c)
+		}
+	}
 }
 
 // TestFindRouterByRemoteIP verifies findRouterByRemoteIP matches remote address hostname or resolved DNS address with configuration.
@@ -274,19 +302,19 @@ func TestFindRouterByRemoteIP(t *testing.T) {
 			},
 		},
 	}
-	matched := findRouterByRemoteIP(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 11019}, rts)
+	matched := findRouterByRemoteIP(net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:11019")), rts)
 	if matched != "localhost-test" {
 		t.Errorf("expected IP match to find 'localhost-test', got %q", matched)
 	}
 
 	rtsDns := utils.RouterMap{rts[1], rts[2]}
-	matchedDns := findRouterByRemoteIP(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 11019}, rtsDns)
+	matchedDns := findRouterByRemoteIP(net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:11019")), rtsDns)
 	if matchedDns != "dns-test" {
 		t.Errorf("expected DNS match to find 'dns-test', got %q", matchedDns)
 	}
 
 	rtsMismatch := utils.RouterMap{rts[2]}
-	matchedMismatch := findRouterByRemoteIP(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 11019}, rtsMismatch)
+	matchedMismatch := findRouterByRemoteIP(net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:11019")), rtsMismatch)
 	if matchedMismatch != "" {
 		t.Errorf("expected no match, got %q", matchedMismatch)
 	}

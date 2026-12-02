@@ -60,7 +60,7 @@ func newInstancesCmd() *cobra.Command {
 				tw := newTabWriter(os.Stdout)
 				fmt.Fprintln(tw, cBold+"ASN\tNAME\tURL"+cReset)
 				for _, lg := range entries {
-					fmt.Fprintf(tw, "%s\t%s\t%s\n", lg.ASN, lg.Name, lg.URL)
+					fmt.Fprintf(tw, "%s\t%s\t%s\n", sanitizeTableCell(lg.ASN), sanitizeTableCell(lg.Name), sanitizeTableCell(lg.URL))
 				}
 				if err := tw.Flush(); err != nil {
 					return err

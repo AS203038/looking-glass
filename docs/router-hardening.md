@@ -11,7 +11,7 @@ Each section gives you:
 3. **Verification steps** — positive (LG operations work) and negative (`configure`, `reload`, etc. are denied).
 4. **Caveats specific to the vendor**.
 
-> **Operand safety is handled by the LG, not by the device role.** Every user-supplied operand is validated and re-rendered before reaching the SSH channel: IP/CIDR via `net.ParseIP` / `net.ParseCIDR`, communities from integer protobuf fields, AS-path regexes via [`utils.SanitizeASPathRegex`][san] (which whitelists `^\^?[0-9_]+\$?$`), peer IPs via `utils.SanitizePeerIP` (including optional IPv6 link-local zone IDs matching `[a-zA-Z0-9._:/-]{1,64}`), and peer names via `utils.SanitizeBGPPeerName` (`^[a-zA-Z0-9_-]{1,64}$`). The role definitions below therefore don't need to guard against shell-metacharacter injection at the command-line level — they only need to bound *which commands* are permitted.
+> **Operand safety is handled by the LG, not by the device role.** Every user-supplied operand is validated and re-rendered before reaching the SSH channel: IP/CIDR via `netip.ParseAddr` / `netip.ParsePrefix` (and `Ping`/`Traceroute` reject non-public networks including RFC 1918, ULA, loopback, link-local, CGNAT, multicast, broadcast, and unspecified targets), communities from integer protobuf fields, AS-path regexes via [`utils.SanitizeASPathRegex`][san] (which whitelists `^\^?[0-9_]+\$?$` and requires at least one ASCII digit), peer IPs via `utils.SanitizePeerIP` (including optional IPv6 link-local zone IDs matching `[a-zA-Z0-9._:/-]{1,64}`), and peer names via `utils.SanitizeBGPPeerName` (`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`). The role definitions below therefore don't need to guard against shell-metacharacter injection at the command-line level — they only need to bound *which commands* are permitted.
 
 [san]: ../pkg/utils/sanitize.go
 
@@ -62,6 +62,8 @@ That is the *complete* surface from [`pkg/routers/arista_eos.yml`](../pkg/router
 ! Looking Glass automation user — minimum command surface
 !
 role lg-readonly
+   5 deny mode exec command .*\|.*(redirect|tee|append).*
+   6 deny mode exec command (bash|sudo)( |$).*
    10 permit mode exec command (ping|traceroute)( |$).*
    20 permit mode exec command show (ip|ipv6) bgp( |$).*
    100 deny mode exec command .*
@@ -228,7 +230,7 @@ system {
         class lg-readonly {
             permissions [ network ];
             allow-commands "^(show route (protocol|receive-protocol|advertising-protocol) bgp|show bgp summary|ping|traceroute)( |$)";
-            deny-commands "^(configure|edit|set|delete|clear|file|request|start|restart|test|monitor|op|load|save|copy)( |$)";
+            deny-commands "^(configure|edit|set|delete|clear|file|request|start|restart|test|monitor|op|load|save|copy)( |$)|\|\s*save( |$)";
         }
         user lookingglass {
             class lg-readonly;
@@ -285,8 +287,9 @@ That is the *complete* surface from [`pkg/routers/nokia_sros.yml`](../pkg/router
 configure system security
     profile "lg-readonly"
         default-action deny-all
+        # Substitute your configured VRF for "Base" (or add one entry per VRF).
         entry 10
-            match "show router"
+            match "show router Base bgp"
             action permit
         exit
         entry 20
@@ -327,7 +330,7 @@ ssh lookingglass@rt 'show system version'         # denied
 
 ### Caveats
 
-* SR OS profile entries are evaluated in numeric order; the first match wins. `default-action deny-all` is essential — without it unmatched commands fall through to a permissive default.
+* SR OS profile entries are evaluated in numeric order; the first match wins. `default-action deny-all` is essential — without it unmatched commands fall through to a permissive default. Narrow `match` to `show router <vrf> bgp` (rather than broad `show router`) so non-BGP operational info under `show router` remains denied.
 * Match the SR OS `public-keys` sub-block to your key algorithm (for example `ecdsa` / `ecdsa-key` expects an `ecdsa-sha2-nistp256` key; do not place an `ssh-ed25519` key inside an `ecdsa` block).
 * The snippet above is for the **classic CLI** (`access console`), which the bundled [`nokia_sros.yml`](../pkg/routers/nokia_sros.yml) template targets. For MD-CLI templates using `transport: netconf` (see [router-templates.md § Transport](./router-templates.md#transport)), also configure `access netconf` and the corresponding MD-CLI authorization profile.
 * `no member "default"` is critical. The implicit `default` profile grants broad operational access; strip it explicitly when the user should be confined to `lg-readonly`.
@@ -443,10 +446,10 @@ case "$cmd" in
         ;;
 esac
 
-if [[ "$cmd" =~ ^ping\ -n\ -(4|6)\ -c5\ -I\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+if [[ "$cmd" =~ ^ping\ -n\ -(4|6)\ -c5\ -I\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:]+$ ]]; then
     read -r -a args <<< "$cmd"
     exec /bin/ping "${args[@]:1}"
-elif [[ "$cmd" =~ ^traceroute\ -(4|6)\ -w\ 1\ -q1\ -I\ --back\ --mtu\ -e\ -s\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+elif [[ "$cmd" =~ ^traceroute\ -(4|6)\ -w\ 1\ -q1\ -I\ --back\ --mtu\ -e\ -s\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:]+$ ]]; then
     read -r -a args <<< "$cmd"
     exec /usr/bin/traceroute "${args[@]:1}"
 elif [[ "$cmd" =~ ^vtysh\ -c\ \'show\ bgp\ ([^\'\"\\]+)\'$ ]]; then
@@ -561,10 +564,10 @@ case "$cmd" in
         ;;
 esac
 
-if [[ "$cmd" =~ ^ping\ -n\ -(4|6)\ -c5\ -I\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+if [[ "$cmd" =~ ^ping\ -n\ -(4|6)\ -c5\ -I\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:]+$ ]]; then
     read -r -a args <<< "$cmd"
     exec /bin/ping "${args[@]:1}"
-elif [[ "$cmd" =~ ^traceroute\ -(4|6)\ -w\ 1\ -q1\ -I\ -s\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+elif [[ "$cmd" =~ ^traceroute\ -(4|6)\ -w\ 1\ -q1\ -I\ -s\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:]+$ ]]; then
     read -r -a args <<< "$cmd"
     exec /usr/bin/traceroute "${args[@]:1}"
 elif [[ "$cmd" == "birdc show protocols all" ]]; then

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"time"
@@ -235,36 +236,43 @@ func (s *LookingGlassService) GetInfo(ctx context.Context, req *emptypb.Empty) (
 	}, nil
 }
 
+// maxRoutersPageSize caps the maximum page size accepted by GetRouters.
+// Matches cmd/cli/client.go's pageSize (1024).
+const maxRoutersPageSize uint32 = 1024
+
 // GetRouters returns one page of the router catalogue. Defaults: limit=10, page=1.
 func (s *LookingGlassService) GetRouters(ctx context.Context, req *pb.GetRoutersRequest) (*pb.GetRoutersResponse, error) {
 	tStart := time.Now()
 	var ret []*pb.Router
 	lim := req.GetLimit()
 	page := req.GetPageToken()
-	total := uint32(len(s.rts))
+	total := uint64(len(s.rts))
 	logRPCMetaStart("GetRouters",
 		slog.Uint64("limit", uint64(lim)),
 		slog.Uint64("page", uint64(page)),
-		slog.Uint64("total", uint64(total)))
+		slog.Uint64("total", total))
 	if lim == 0 {
 		lim = 10
+	}
+	if lim > maxRoutersPageSize {
+		lim = maxRoutersPageSize
 	}
 	if page == 0 {
 		page = 1
 	}
-	start := (page - 1) * lim
-	end := start + lim
-	if end > total {
-		end = total
-	}
-	if start > total {
+	start := (uint64(page) - 1) * uint64(lim)
+	if start >= total {
 		logRPCMetaOK("GetRouters", tStart,
 			slog.Int("returned", 0),
-			slog.Uint64("total", uint64(total)),
+			slog.Uint64("total", total),
 			slog.Uint64("next_page", 0))
 		return &pb.GetRoutersResponse{}, nil
 	}
-	ret = make([]*pb.Router, 0, end-start)
+	end := start + uint64(lim)
+	if end > total {
+		end = total
+	}
+	ret = make([]*pb.Router, 0, int(end-start))
 	for k, v := range s.rts[start:end] {
 		healthy, checked := v.HealthCheck.Snapshot()
 		ret = append(ret, &pb.Router{
@@ -282,13 +290,12 @@ func (s *LookingGlassService) GetRouters(ctx context.Context, req *pb.GetRouters
 		})
 	}
 	var nextPage uint32
-	if end < total {
-		np := page + 1
-		nextPage = np
+	if end < total && page < math.MaxUint32 {
+		nextPage = page + 1
 	}
 	logRPCMetaOK("GetRouters", tStart,
 		slog.Int("returned", len(ret)),
-		slog.Uint64("total", uint64(total)),
+		slog.Uint64("total", total),
 		slog.Uint64("next_page", uint64(nextPage)))
 	return &pb.GetRoutersResponse{
 		Routers:  ret,
@@ -307,12 +314,12 @@ func (s *LookingGlassService) Ping(ctx context.Context, req *pb.PingRequest) (*p
 	tag := rpcLogTag("Ping", rt, ri)
 	start := time.Now()
 	logRPCStart(tag)
-	target, err := utils.NewIPNetFromProtobuf(req.GetTarget())
+	target, err := utils.NewIPNetFromProtobufContext(ctx, req.GetTarget(), true)
 	if err != nil {
 		logRPCError(tag, "parse_target", err)
 		return nil, errs.IPInvalid
 	}
-	key := pingCacheKey(rt, target.String())
+	key := pingCacheKey(rt, target.IP)
 	var cached pb.PingResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
@@ -351,12 +358,12 @@ func (s *LookingGlassService) Traceroute(ctx context.Context, req *pb.Traceroute
 	tag := rpcLogTag("Traceroute", rt, ri)
 	start := time.Now()
 	logRPCStart(tag)
-	target, err := utils.NewIPNetFromProtobuf(req.GetTarget())
+	target, err := utils.NewIPNetFromProtobufContext(ctx, req.GetTarget(), true)
 	if err != nil {
 		logRPCError(tag, "parse_target", err)
 		return nil, errs.IPInvalid
 	}
-	key := tracerouteCacheKey(rt, target.String())
+	key := tracerouteCacheKey(rt, target.IP)
 	var cached pb.TracerouteResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
@@ -465,7 +472,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 	tag := rpcLogTag("BGPRoute", rt, ri)
 	start := time.Now()
 	logRPCStart(tag)
-	target, err := utils.NewIPNetFromProtobuf(req.GetTarget())
+	target, err := utils.NewIPNetFromProtobufContext(ctx, req.GetTarget(), false)
 	if err != nil {
 		logRPCError(tag, "parse_target", err)
 		return nil, errs.IPInvalid
@@ -585,7 +592,13 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 		}
 	}
 
-	key := rpcCacheKeyPrefix() + "peerroutes:" + strconv.FormatInt(rt, 10) + ":" + peerIP + ":" + peerName + ":" + qTypeStr + ":" + strconv.FormatUint(cursor, 10) + ":" + strconv.FormatInt(limit, 10)
+	useBMP := !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name)
+	var key string
+	if useBMP {
+		key = bgpPeerRoutesBMPCacheKey(rt, peerIP, peerName, qTypeStr, cursor, limit)
+	} else {
+		key = bgpPeerRoutesSSHCacheKey(rt, peerIP, peerName, qTypeStr)
+	}
 	var cached pb.BGPPeerRoutesResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
@@ -595,7 +608,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 	}
 
 	// Try BMP first. BMP keys a peer by its address only, so it cannot select the interface of a scoped peer.
-	if !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
+	if useBMP {
 		resolvedIP := bmp.ResolveBMPPeerKey(ctx, rpcCacheClient, ri.Config.Name, peerIP, peerName)
 
 		if resolvedIP == "" {
@@ -999,6 +1012,30 @@ func shouldSendCachedStructured(mode pb.StreamMode) bool {
 	return mode != pb.StreamMode_STREAM_MODE_RAW_ONLY
 }
 
+func streamCacheGet(ctx context.Context, key string, mode pb.StreamMode, dst proto.Message) bool {
+	if key == "" {
+		return false
+	}
+	if rpcCacheGet(ctx, key, dst) {
+		return true
+	}
+	if mode == pb.StreamMode_STREAM_MODE_RAW_ONLY {
+		return rpcCacheGet(ctx, key+":raw", dst)
+	}
+	return false
+}
+
+func streamCacheSet(ctx context.Context, key string, mode pb.StreamMode, msg proto.Message) {
+	if key == "" {
+		return
+	}
+	if mode == pb.StreamMode_STREAM_MODE_RAW_ONLY {
+		rpcCacheSet(ctx, key+":raw", msg)
+		return
+	}
+	rpcCacheSet(ctx, key, msg)
+}
+
 func streamExecParsed(
 	ri *utils.RouterInstance,
 	op parse.Op,
@@ -1011,7 +1048,6 @@ func streamExecParsed(
 	cacheBuf := streamCacheBuf{enabled: rpcCacheClient != nil}
 	if mode == pb.StreamMode_STREAM_MODE_RAW_ONLY {
 		needsParse = false
-		cacheBuf.enabled = false
 	}
 	preferStructured := mode == pb.StreamMode_STREAM_MODE_PREFER_STRUCTURED && needsParse
 	var fallbackBuf []byte
@@ -1134,7 +1170,7 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 	tag := rpcLogTag("PingStream", rt, ri)
 	start := time.Now()
 	logRPCStart(tag)
-	target, err := utils.NewIPNetFromProtobuf(req.GetTarget())
+	target, err := utils.NewIPNetFromProtobufContext(ctx, req.GetTarget(), true)
 	if err != nil {
 		logRPCError(tag, "parse_target", err)
 		return errs.IPInvalid
@@ -1142,9 +1178,9 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
-	key := pingCacheKey(rt, target.String())
+	key := pingCacheKey(rt, target.IP)
 	var cached pb.PingResponse
-	if rpcCacheGet(ctx, key, &cached) {
+	if streamCacheGet(ctx, key, mode, &cached) {
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(chunk []byte) error {
@@ -1229,7 +1265,7 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 		return err
 	}
 	if cacheable {
-		rpcCacheSet(ctx, key, &pb.PingResponse{
+		streamCacheSet(ctx, key, mode, &pb.PingResponse{
 			Result:      raw,
 			Timestamp:   ts,
 			Parsed:      stats,
@@ -1252,7 +1288,7 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 	tag := rpcLogTag("TracerouteStream", rt, ri)
 	start := time.Now()
 	logRPCStart(tag)
-	target, err := utils.NewIPNetFromProtobuf(req.GetTarget())
+	target, err := utils.NewIPNetFromProtobufContext(ctx, req.GetTarget(), true)
 	if err != nil {
 		logRPCError(tag, "parse_target", err)
 		return errs.IPInvalid
@@ -1260,9 +1296,9 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
-	key := tracerouteCacheKey(rt, target.String())
+	key := tracerouteCacheKey(rt, target.IP)
 	var cached pb.TracerouteResponse
-	if rpcCacheGet(ctx, key, &cached) {
+	if streamCacheGet(ctx, key, mode, &cached) {
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(chunk []byte) error {
@@ -1356,7 +1392,7 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 		return err
 	}
 	if cacheable {
-		rpcCacheSet(ctx, key, &pb.TracerouteResponse{
+		streamCacheSet(ctx, key, mode, &pb.TracerouteResponse{
 			Result:      raw,
 			Timestamp:   ts,
 			Parsed:      parsed,
@@ -1384,7 +1420,7 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 	mode := req.GetMode()
 	key := bgpSummaryCacheKey(rt)
 	var cached pb.BGPSummaryResponse
-	if rpcCacheGet(ctx, key, &cached) {
+	if streamCacheGet(ctx, key, mode, &cached) {
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(chunk []byte) error {
@@ -1586,7 +1622,7 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 				Peers:    cachedPeers,
 			}
 		}
-		rpcCacheSet(ctx, key, &pb.BGPSummaryResponse{
+		streamCacheSet(ctx, key, mode, &pb.BGPSummaryResponse{
 			Result:      raw,
 			Timestamp:   ts,
 			Parsed:      parsed,
@@ -1624,7 +1660,7 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 	seenMeta := make(map[string]struct{})
 	if sp.cacheKey != "" && sp.newCached != nil {
 		cached := sp.newCached()
-		if rpcCacheGet(ctx, sp.cacheKey, cached) {
+		if streamCacheGet(ctx, sp.cacheKey, sp.mode, cached) {
 			markCacheHit(ctx)
 			raw, ts, parsed, kind, status := sp.readCached(cached)
 			if shouldSendCachedRaw(sp.mode, status) {
@@ -1757,7 +1793,7 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 		if status == pb.ParseStatus_PARSE_STATUS_OK {
 			parsed = &pb.BGPPaths{Paths: allPaths}
 		}
-		rpcCacheSet(ctx, sp.cacheKey, sp.makeCached(raw, ts, parsed, kind, status))
+		streamCacheSet(ctx, sp.cacheKey, sp.mode, sp.makeCached(raw, ts, parsed, kind, status))
 	}
 	logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
 	return nil
@@ -1771,7 +1807,7 @@ func (s *LookingGlassService) BGPRouteStream(ctx context.Context, req *pb.BGPRou
 		logRPCError(rpcLogTag("BGPRouteStream", rt, nil), "router_lookup", errs.UnknownRouter)
 		return errs.UnknownRouter
 	}
-	target, err := utils.NewIPNetFromProtobuf(req.GetTarget())
+	target, err := utils.NewIPNetFromProtobufContext(ctx, req.GetTarget(), false)
 	if err != nil {
 		logRPCError(rpcLogTag("BGPRouteStream", rt, ri), "parse_target", err)
 		return errs.IPInvalid
@@ -2017,54 +2053,57 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
 	seenMeta := make(map[string]struct{})
+	useBMP := !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name)
 	var cacheKey string
-	if limit > 0 {
-		cacheKey = rpcCacheKeyPrefix() + "peerroutes:" + strconv.FormatInt(rt, 10) + ":" + peerIP + ":" + peerName + ":" + qTypeStr + ":" + strconv.FormatUint(cursor, 10) + ":" + strconv.FormatInt(limit, 10)
-		var cached pb.BGPPeerRoutesResponse
-		if rpcCacheGet(ctx, cacheKey, &cached) {
-			markCacheHit(ctx)
-			if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
-				if err := sendRawChunked(cached.GetResult(), func(b []byte) error {
-					return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: b}})
-				}); err != nil {
-					return err
-				}
-			}
-			var (
-				outKind   pb.ParserKind
-				outStatus = pb.ParseStatus_PARSE_STATUS_DISABLED
-			)
-			if shouldSendCachedStructured(mode) {
-				if err := sendBGPPathBatches(ctx, cached.GetParsed().GetPaths(), seenMeta, func(p *pb.BGPPaths) error {
-					return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}})
-				}); err != nil {
-					return err
-				}
-				outKind = cached.GetParserKind()
-				outStatus = cached.GetParseStatus()
-			}
-			ts := cached.GetTimestamp()
-			if ts == nil {
-				ts = nowPB()
-			}
-			if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{
-				Event: &pb.BGPPeerRoutesStreamResponse_Complete{
-					Complete: &pb.StreamComplete{
-						Timestamp:     ts,
-						ParserKind:    outKind,
-						ParseStatus:   outStatus,
-						NextPageToken: cached.GetNextPageToken(),
-					},
-				},
+	if useBMP {
+		cacheKey = bgpPeerRoutesBMPCacheKey(rt, peerIP, peerName, qTypeStr, cursor, limit)
+	} else {
+		cacheKey = bgpPeerRoutesSSHCacheKey(rt, peerIP, peerName, qTypeStr)
+	}
+	var cached pb.BGPPeerRoutesResponse
+	if streamCacheGet(ctx, cacheKey, mode, &cached) {
+		markCacheHit(ctx)
+		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
+			if err := sendRawChunked(cached.GetResult(), func(b []byte) error {
+				return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: b}})
 			}); err != nil {
 				return err
 			}
-			logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
-			return nil
 		}
+		var (
+			outKind   pb.ParserKind
+			outStatus = pb.ParseStatus_PARSE_STATUS_DISABLED
+		)
+		if shouldSendCachedStructured(mode) {
+			if err := sendBGPPathBatches(ctx, cached.GetParsed().GetPaths(), seenMeta, func(p *pb.BGPPaths) error {
+				return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}})
+			}); err != nil {
+				return err
+			}
+			outKind = cached.GetParserKind()
+			outStatus = cached.GetParseStatus()
+		}
+		ts := cached.GetTimestamp()
+		if ts == nil {
+			ts = nowPB()
+		}
+		if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{
+			Event: &pb.BGPPeerRoutesStreamResponse_Complete{
+				Complete: &pb.StreamComplete{
+					Timestamp:     ts,
+					ParserKind:    outKind,
+					ParseStatus:   outStatus,
+					NextPageToken: cached.GetNextPageToken(),
+				},
+			},
+		}); err != nil {
+			return err
+		}
+		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		return nil
 	}
 
-	if !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
+	if useBMP {
 		resolvedIP := bmp.ResolveBMPPeerKey(ctx, rpcCacheClient, ri.Config.Name, peerIP, peerName)
 		if resolvedIP == "" {
 			logRPCError(tag, "peer_routes_bmp_no_ip", errors.New("unresolved peer IP under BMP mode"))
@@ -2206,7 +2245,7 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 		if status == pb.ParseStatus_PARSE_STATUS_OK {
 			parsed = &pb.BGPPaths{Paths: allPaths}
 		}
-		rpcCacheSet(ctx, cacheKey, &pb.BGPPeerRoutesResponse{
+		streamCacheSet(ctx, cacheKey, mode, &pb.BGPPeerRoutesResponse{
 			Result:      raw,
 			Timestamp:   ts,
 			Parsed:      parsed,

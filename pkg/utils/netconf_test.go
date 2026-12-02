@@ -806,7 +806,7 @@ func TestNetconfCommandAfterExpiredDeadline(t *testing.T) {
 	spec := netconfTestSpec(t, netconfTestSROSRPC, "md-cli-output-block")
 	router := netconfTestRouter("nc-expired", srv.addr, 1)
 
-	_, err := withSSHClient(router, 1, false, func(client *ssh.Client) ([]string, error) {
+	_, err := withSSHClient(context.Background(), router, 1, false, func(client *ssh.Client) ([]string, error) {
 		tr, err := ncssh.NewTransport(client)
 		if err != nil {
 			return nil, err

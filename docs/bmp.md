@@ -83,6 +83,8 @@ flowchart TD
 
 ## 5. Configuration Reference & Operational Quirks
 
+> ⚠️ **Security Note — Privileged Interface**: The BMP TCP listener (`bmp.listen`, default `:11019`) is a **privileged, unauthenticated telemetry interface**. Operators **must** protect it at the network/host firewall layer (or private management VRF/VPN) so only trusted routers can connect. Use `bmp.allowed_cidrs` and `bmp.strict_router_match: true` for defence in depth; exposed unauthenticated BMP ports allow attackers to inject spoofed BGP telemetry into Redis.
+
 ### Enabling BMP
 
 To enable the BMP collector, configure the top-level `bmp` block in `config.yaml` (alongside `redis`):

@@ -5,19 +5,22 @@ devices:                                                                  # List
       hostname: "rt.example.com:22"                                       #   hostname or IP as well as SSH Port
       bmp_address: "192.168.1.1"                                          #   optional BMP source IP/CIDR/hostname (if different from hostname)
       username: "rouser"                                                  #   username
-      password: "password123"                                             #   password (optional) or
+      password: "password123"                                             #   password (optional; ignored when ssh_key is set)
       ssh_key: "/path/to/ssh_key"                                         #   SSH private key path (optional)
       ssh_cert: "/path/to/ssh_key-cert.pub"                               #   OpenSSH certificate for ssh_key (optional, requires ssh_key)
+      host_key: ""                                                        #   optional SSH host public key ("ssh-ed25519 AAAA...", mutually exclusive with known_hosts)
+      known_hosts: ""                                                     #   optional OpenSSH known_hosts path (mutually exclusive with host_key)
       source4: "192.168.1.1"                                              #   IPv4 source, such as your rt's loopback (defaults to 127.0.0.1 if omitted)
       source6: "2001:db8::1"                                              #   IPv6 source, such as your rt's loopback (defaults to ::1 if omitted)
       vrf: "vrf1"                                                         #   VRF name, e.g. 'default'/'main'/'Base' for VRF-aware templates (not used by bird)
-      ssh_pool_size: 5                                                    #   maximum open SSH connections to this device, idle ones are pooled, 0 disables pooling (optional)
+      ssh_pool_size: 5                                                    #   maximum open SSH connections to this device (defaults to 5 when omitted/0; negative disables pooling)
       command_timeout: "60s"                                              #   per-device unary timeout / streaming idle-read timeout override (optional; inherits grpc.command_timeout)
 
 grpc:                                                                     # gRPC Server Settings
     enabled: true                                                         #   Enable or disable GRPC endpoints
     listen: ":8080"                                                       #   gRPC listener
     command_timeout: "60s"                                                #   default unary timeout / streaming idle-read timeout (optional; when omitted/0: 60s SSH, 10m NETCONF; non-zero overrides all devices without command_timeout)
+    cors_allowed_origins: []                                              #   allowed cross-origin browser origins (empty denies cross-origin CORS; set explicit origins or ["*"] if needed)
     tls:                                                                  #   TLS Settings (when enabled: false, listener runs h2c cleartext HTTP/2)
         enabled: false                                                    #     Enable or disable TLS
         self_signed: true                                                 #     Generate self-signed dummy certificate on-the-fly, this usually suffices for most ingress/proxy setups
@@ -57,7 +60,7 @@ communities:                                                              # BGP 
         enabled: false                                                    #     Enable RPKI CDR ingestion
         feed_url: ""                                                      #     HTTPS Relying Party JSON CDR export URL (optional)
         feed_file: ""                                                     #     Local Relying Party JSON CDR export file (optional)
-        cdr_dir: ""                                                       #     Directory of signed .cdr DER/CMS files (optional)
+        cdr_dir: ""                                                       #     Directory of Relying-Party-validated .cdr DER/CMS files (optional)
         refresh_interval: "30m"                                           #     Periodic refresh interval for CDR feed/dir
     well_known_http:                                                      #   HTTP /.well-known/bgp-communities.json discovery (optional)
         enabled: false                                                    #     Enable HTTPS /.well-known/bgp-communities.json discovery

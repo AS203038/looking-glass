@@ -781,7 +781,7 @@ func netconfCommand(dl *netconfDeadlines, sess *netconf.Session, router *RouterC
 // are returned as the coarse [errs] sentinels. When ctx ends, the connection
 // closes and the request ends with [errs.ExecCanceled] or [errs.ExecTimeout].
 func NetconfExec(ctx context.Context, router *RouterConfig, spec *NetconfSpec, cmd []string) ([]string, error) {
-	return withSSHClient(router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
+	return withSSHClient(ctx, router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
 		return netconfOnClient(ctx, client, router, spec, cmd)
 	})
 }
@@ -792,7 +792,7 @@ func NetconfExec(ctx context.Context, router *RouterConfig, spec *NetconfSpec, c
 // sliding idle-read timeout bounded overall by streamMaxDuration or caller
 // cancellation.
 func NetconfExecStream(ctx context.Context, router *RouterConfig, spec *NetconfSpec, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
-	_, err := withSSHClient(router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
+	_, err := withSSHClient(ctx, router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
 		return nil, netconfOnClientStream(ctx, client, router, spec, cmd, true, onChunk)
 	})
 	return err

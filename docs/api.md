@@ -76,7 +76,7 @@ Request:
 
 | Field        | Type     | Default | Description                              |
 | ------------ | -------- | ------- | ---------------------------------------- |
-| `limit`      | uint32   | `10`    | Maximum rows on this page.               |
+| `limit`      | uint32   | `10`    | Maximum rows on this page (server caps at `1024`). |
 | `page_token` | uint32   | `1`     | 1-based page index. Zero is treated as 1. |
 
 Response:
@@ -150,7 +150,7 @@ Ping(PingRequest) → PingResponse
 | Request field | Type   | Description                                                                |
 | ------------- | ------ | -------------------------------------------------------------------------- |
 | `router_id`   | int64  | 1-based router ID from `GetRouters`.                                       |
-| `target`      | string | Destination. IPv4, IPv6, CIDR, or hostname. Hostnames are resolved to the first DNS answer. |
+| `target`      | string | Destination. IPv4, IPv6, CIDR, or hostname. Hostnames are resolved server-side (bounded timeout); `Ping` and `Traceroute` reject non-public targets (RFC 1918, ULA, loopback, link-local, CGNAT, multicast, broadcast, unspecified, etc.). |
 
 | Response field | Type            | Description                                                                                            |
 | -------------- | --------------- | ------------------------------------------------------------------------------------------------------ |
@@ -229,7 +229,7 @@ Lists every route whose AS-path matches the supplied regex.
 | Request field | Type   | Description                                                                                            |
 | ------------- | ------ | ------------------------------------------------------------------------------------------------------ |
 | `router_id`   | int64  | 1-based router ID.                                                                                     |
-| `pattern`     | string | AS-path regex. Server-side `SanitizeASPathRegex` allow-lists digits, `_`, optional leading `^`, optional trailing `$`; ≤30 chars. |
+| `pattern`     | string | AS-path regex. Server-side `SanitizeASPathRegex` allow-lists digits, `_`, optional leading `^`, optional trailing `$`; requires at least one digit `[0-9]`; ≤30 chars. |
 
 The sanitiser also prepends a leading `_` (unless `^` is present at the start) and appends a trailing `_`/`$` if absent, so `203038` becomes `_203038$` and `^203038` becomes `^203038$` before hitting the router. Patterns failing the allow-list return `ASPathMalformed`; empty patterns return `ASPathEmpty`; >30 chars returns `ASPathTooLong`.
 
@@ -247,7 +247,7 @@ Lists per-peer BGP paths (received, accepted, rejected, or advertised) for route
 | `peer_ip`     | string               | BGP neighbour IP address (optional when the vendor template accepts `peer_name`). Supports IPv6 link-local zone suffixes (e.g. `fe80::1%et-0/0/1:0.0`), which bypass BMP and execute on the router. |
 | `query_type`  | `PeerRouteQueryType` | `RECEIVED`, `ACCEPTED`, `REJECTED`, or `ADVERTISED` (`UNSPECIFIED` or unknown returns `invalid_argument`). |
 | `peer_name`   | string               | Protocol / session name (used by name-based templates such as BIRD).                                    |
-| `limit`       | uint32               | Page size for BMP Redis `HScan` pagination. On unary `BGPPeerRoutes`, `0` defaults to `50` (BMP caps at `50000`). On `BGPPeerRoutesStream`, `0` streams all matching paths unpaginated and bypasses the Redis RPC cache. |
+| `limit`       | uint32               | Page size for BMP Redis `HScan` pagination. On unary `BGPPeerRoutes`, `0` defaults to `50` (BMP caps at `50000`). On `BGPPeerRoutesStream`, `0` streams all matching paths unpaginated and still caches responses up to the 8 MiB size limit (SSH-backed `BGPPeerRoutes` cache keys ignore `limit` and `page_token`). |
 | `page_token`  | string               | Opaque cursor returned by the previous page when BMP pagination is active.                              |
 
 The response carries `result`, `timestamp`, `parsed` (`BGPPaths`), `parser_kind`, `parse_status`, and `next_page_token` (empty when complete).
@@ -269,14 +269,14 @@ The complete sentinel list:
 | `UnknownRouter`        | `not_found`          | RouterMap lookup                    | `router_id` not in `[1, len(RouterMap)]`.                          |
 | `RouterUnavailable`    | `unavailable`        | (reserved; not currently returned)  | Future use for explicit "router unhealthy" responses.              |
 | `OperationUnknown`     | `unimplemented`      | Missing `community` message         | Returned when `req.GetCommunity() == nil` in `BGPCommunity*` / `BGPLargeCommunity*` (template-level `OperationUnknown` is mapped to `ExecFailed`). |
-| `IPInvalid`            | `invalid_argument`   | IP/CIDR parsing                     | Target is empty, malformed IP/CIDR, or DNS lookup returned nothing. |
+| `IPInvalid`            | `invalid_argument`   | IP/CIDR parsing                     | Target is empty, malformed IP/CIDR, DNS lookup returned nothing, or `Ping`/`Traceroute` targeted a non-public IP. |
 | `NetInvalid`           | `invalid_argument`   | (internal `ipnet` helper)           | Mapped to `IPInvalid` by RPC handlers; never returned directly on the wire. |
 | `FamilyInvalid`        | `invalid_argument`   | (unused)                            | Defined in `pkg/errs/ipnet.go`, not currently returned.            |
 | `ASPathMalformed`      | `invalid_argument`   | `SanitizeASPathRegex`               | Pattern contains characters outside the allow-list.                |
 | `ASPathEmpty`          | `invalid_argument`   | `SanitizeASPathRegex`               | Pattern is empty.                                                  |
 | `ASPathTooLong`        | `invalid_argument`   | `SanitizeASPathRegex`               | Pattern is longer than 30 characters.                              |
 | `CommunityMalformed`   | `invalid_argument`   | Community validation                | Community ASN or value exceeds range / malformed string.           |
-| `PeerNameMalformed`    | `invalid_argument`   | Peer-name sanitisation              | BGP peer/protocol name contains disallowed characters.             |
+| `PeerNameMalformed`    | `invalid_argument`   | Peer-name sanitisation              | BGP peer/protocol name does not match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`. |
 | `PeerIPRequired`       | `invalid_argument`   | Template command selection          | Selected `peer_routes` template requires `peer_ip`.                |
 | `PeerNameRequired`     | `invalid_argument`   | Template command selection          | Selected `peer_routes` template requires `peer_name`.              |
 | `ConnectionFailed`     | `unavailable`        | `ssh.Dial` (internal)               | Logged server-side; mapped by `execError` to `ExecFailed` on the wire. |
@@ -375,7 +375,7 @@ Microversion `1.1` introduces server-streaming counterparts for every operationa
 2. **`stats` (`PingStats`) / `hop` (`TracerouteHop`) / `paths` (`BGPPaths`) / `peers` (`BGPPeers`)** — structured records emitted incrementally as router output arrives. TextFSM (`gotextfsm` line-by-line incremental mode, automatically falling back to end-of-command only for templates using `Fillup`), FRR `native_json` (`encoding/json.Decoder` token streaming), and `builtin` Linux ping/traceroute parsers all emit structured frames mid-command (`PingStream` emits live `PingStats` snapshots as replies arrive, `TracerouteStream` emits `TracerouteHop` frames per hop, and BGP streams emit `paths`/`peers` in batches of up to 500 items); BMP Redis queries stream directly from `HScan` / 500-key `HMGet` pipelines. (Note that some NETCONF devices buffer an entire command reply before flushing XML elements, and RouterOS `as-value` traceroutes still emit once complete due to vendor formatting.)
 3. **`complete` (`StreamComplete` / `PingStreamComplete` / `TracerouteStreamComplete` / `BGPSummaryStreamComplete`)** — terminal frame carrying `timestamp`, `parser_kind`, `parse_status`, plus `parsed` (`PingStats` / `TracerouteParsed` on ping/traceroute, router `local_asn` / `router_id` on `BGPSummaryStream`) and `next_page_token` (on paginated BMP `BGPPeerRoutesStream`).
 
-Stream responses set `X-Accel-Buffering: no` and `Cache-Control: no-cache` so reverse proxies do not buffer chunks before forwarding. Redis cache hits share the same keys as their unary equivalents (except `BGPPeerRoutesStream`, which only reads/writes the RPC cache when `limit > 0`) and replay cached `chunk` frames, batched structured rows, and `complete` (on `PingStream` cache hits, only `chunk` and `complete` carrying `parsed: PingStats` are emitted) with `X-Cache: HIT`.
+Stream responses set `X-Accel-Buffering: no` and `Cache-Control: no-cache` so reverse proxies do not buffer chunks before forwarding. Redis cache hits share the same keys as their unary equivalents (`STREAM_MODE_RAW_ONLY` caches raw responses separately under `<key>:raw` so they do not overwrite parsed cache entries; `BGPPeerRoutesStream` also caches `limit == 0` under the 8 MiB cap) and replay cached `chunk` frames, batched structured rows, and `complete` (on `PingStream` cache hits, only `chunk` and `complete` carrying `parsed: PingStats` are emitted) with `X-Cache: HIT`.
 
 ### Stream wire modes (`StreamMode`)
 
@@ -404,14 +404,16 @@ When Redis is enabled (`redis.enabled: true`), the 8 operational RPC handlers in
 
 The cache keys are built using granular, method-specific parameters and the current server version:
 
-* `Ping` / `PingStream`: `lg:rpc:<version>:ping:<router_id>:<target>` (canonical CIDR via `target.String()`, e.g. `1.1.1.1/32`)
-* `Traceroute` / `TracerouteStream`: `lg:rpc:<version>:traceroute:<router_id>:<target>`
+* `Ping` / `PingStream`: `lg:rpc:<version>:ping:<router_id>:<canonical_ip>` (CIDR suffix stripped, e.g. `1.1.1.1`)
+* `Traceroute` / `TracerouteStream`: `lg:rpc:<version>:traceroute:<router_id>:<canonical_ip>`
 * `BGPSummary` / `BGPSummaryStream`: `lg:rpc:<version>:bgpsummary:<router_id>`
-* `BGPRoute` / `BGPRouteStream`: `lg:rpc:<version>:bgproute:<router_id>:<target>`
+* `BGPRoute` / `BGPRouteStream`: `lg:rpc:<version>:bgproute:<router_id>:<canonical_target>`
 * `BGPCommunity` / `BGPCommunityStream`: `lg:rpc:<version>:bgpcommunity:<router_id>:<community>`
 * `BGPLargeCommunity` / `BGPLargeCommunityStream`: `lg:rpc:<version>:bgplargecommunity:<router_id>:<community>`
 * `BGPASPath` / `BGPASPathStream`: `lg:rpc:<version>:bgpaspath:<router_id>:<md5(pattern)>` (`pattern` is the sanitised regex)
-* `BGPPeerRoutes` / `BGPPeerRoutesStream` (when `limit > 0`): `lg:rpc:<version>:peerroutes:<router_id>:<peer_ip>:<peer_name>:<query_type>:<cursor>:<limit>`
+* `BGPPeerRoutes` / `BGPPeerRoutesStream` (BMP): `lg:rpc:<version>:peerroutes:<router_id>:<peer_ip>:<peer_name>:<query_type>:<cursor>:<limit>`
+* `BGPPeerRoutes` / `BGPPeerRoutesStream` (SSH): `lg:rpc:<version>:peerroutes:<router_id>:<peer_ip>:<peer_name>:<query_type>:ssh`
+* `STREAM_MODE_RAW_ONLY` stream responses are stored under `<key>:raw`.
 
 This method-specific key structure offers several key benefits:
 
@@ -420,10 +422,10 @@ This method-specific key structure offers several key benefits:
 * **Size Guard**: Serialized responses larger than 8 MiB are skipped when writing to Redis to avoid large cache-marshal spikes.
 * **TTL Configuration**: Cache TTL is configured globally via `redis.ttl` (e.g. `5m`; defaults to `60s` when omitted or invalid). There is no manual invalidation API.
 
-Cache hits set the `X-Cache: HIT` response header and appear in the structured access log:
+Cache hits set the `X-Cache: HIT` response header and appear in the structured access log (recording both the TCP peer in `remote` and any `X-Forwarded-For` header in `xff`):
 
 ```json
-{"time":"2026-05-16T06:00:00Z","level":"INFO","msg":"http access","component":"httpaccess","remote":"192.0.2.1","method":"POST","proto":"HTTP/2.0","uri":"/lookingglass.v0.LookingGlassService/Ping","status":200,"duration":12000000,"content_length":18,"referer":"","user_agent":"lg-cli/1.0","cache":"HIT"}
+{"time":"2026-05-16T06:00:00Z","level":"INFO","msg":"http access","component":"httpaccess","remote":"10.0.0.5:51234","xff":"192.0.2.1","method":"POST","proto":"HTTP/2.0","uri":"/lookingglass.v0.LookingGlassService/Ping","status":200,"duration":12000000,"content_length":18,"referer":"","user_agent":"lg-cli/1.0","cache":"HIT"}
 ```
 
 ## ETag & HTTP endpoints (browser cache)

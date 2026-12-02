@@ -80,6 +80,9 @@ func templateUsesFillup(tpl gotextfsm.TextFSM) bool {
 // (operator overlay) or the embedded asset set, trying `.textfsm` then
 // `.tfsm`. Returns errTemplateMissing when neither source resolves.
 func readTemplateBody(name string) (string, error) {
+	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
+		return "", fmt.Errorf("textfsm template %q: invalid template name", name)
+	}
 	rd := os.Getenv("ROUTER_DIR")
 	if rd != "" {
 		for _, ext := range []string{".textfsm", ".tfsm"} {

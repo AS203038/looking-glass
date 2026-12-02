@@ -59,10 +59,10 @@ func newInfoCmd() *cobra.Command {
 				return nil
 			default:
 				tw := newTabWriter(os.Stdout)
-				fmt.Fprintf(tw, "%sInstance:%s\t%s\n", cBold, cReset, lg.Name)
-				fmt.Fprintf(tw, "%sURL:%s\t%s\n", cBold, cReset, lg.URL)
-				fmt.Fprintf(tw, "%sHostname:%s\t%s\n", cBold, cReset, info.GetHostname())
-				fmt.Fprintf(tw, "%sVersion:%s\t%s\n", cBold, cReset, info.GetVersion())
+				fmt.Fprintf(tw, "%sInstance:%s\t%s\n", cBold, cReset, sanitizeTableCell(lg.Name))
+				fmt.Fprintf(tw, "%sURL:%s\t%s\n", cBold, cReset, sanitizeTableCell(lg.URL))
+				fmt.Fprintf(tw, "%sHostname:%s\t%s\n", cBold, cReset, sanitizeTableCell(info.GetHostname()))
+				fmt.Fprintf(tw, "%sVersion:%s\t%s\n", cBold, cReset, sanitizeTableCell(info.GetVersion()))
 				return tw.Flush()
 			}
 		},

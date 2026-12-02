@@ -2,7 +2,7 @@ package utils
 
 import (
 	"errors"
-	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -126,25 +126,43 @@ func FuzzSanitizeBGPLargeCommunity(f *testing.F) {
 	})
 }
 
-// FuzzNewIPNET verifies that NewIPNET never panics and asserts strict output correctness.
+// FuzzNewIPNET verifies that NewIPNET never panics and asserts strict output correctness
+// and address-family preservation (preventing IPv4<->IPv6 cross-encoding).
 func FuzzNewIPNET(f *testing.F) {
 	f.Add("1.1.1.1")
 	f.Add("192.168.0.1/24")
 	f.Add("2001:db8::1")
 	f.Add("2001:db8::1/64")
+	f.Add("2001:0db8:0000::0001/64")
+	f.Add("::ffff:1.1.1.1")
+	f.Add("::ffff:0101:0101")
+	f.Add("::ffff:192.0.2.1/128")
+	f.Add("::1.1.1.1")
+	f.Add("0:0:0:0:0:0:0:0")
 	f.Add("invalid")
 	f.Add("")
 
 	f.Fuzz(func(t *testing.T, input string) {
 		got, err := NewIPNET(input)
 		if err == nil {
-			// Assert struct correctness on successful parses
-			parsedIP := net.ParseIP(got.IP)
-			if parsedIP == nil {
-				t.Fatalf("NewIPNET(%q) returned unparseable IP: %q", input, got.IP)
+			// Assert struct correctness on successful parses via netip
+			addr, perr := netip.ParseAddr(got.IP)
+			if perr != nil {
+				t.Fatalf("NewIPNET(%q) returned unparseable netip IP %q: %v", input, got.IP, perr)
 			}
 
-			if got.Family != IPv4 && got.Family != IPv6 {
+			inputHost, _, _ := strings.Cut(input, "/")
+			inputHasColon := strings.Contains(inputHost, ":")
+
+			if got.Family == IPv4 {
+				if !addr.Is4() || addr.Is6() || strings.Contains(got.IP, ":") || inputHasColon {
+					t.Errorf("NewIPNET(%q) cross-encoded IPv6 as IPv4: %+v", input, got)
+				}
+			} else if got.Family == IPv6 {
+				if !addr.Is6() || addr.Is4() || !strings.Contains(got.IP, ":") || !inputHasColon {
+					t.Errorf("NewIPNET(%q) cross-encoded IPv4 as IPv6: %+v", input, got)
+				}
+			} else {
 				t.Fatalf("unexpected IP family: %q", got.Family)
 			}
 
@@ -171,6 +189,15 @@ func FuzzNewIPNET(f *testing.F) {
 				if got.Family == IPv6 && got.CIDR != "128" {
 					t.Errorf("expected CIDR 128 for IPv6 input without slash, got %q", got.CIDR)
 				}
+			}
+
+			// Ensure canonical round-trip is idempotent.
+			again, rerr := NewIPNET(got.String())
+			if rerr != nil {
+				t.Fatalf("round-trip NewIPNET(%q) failed: %v", got.String(), rerr)
+			}
+			if again.IP != got.IP || again.CIDR != got.CIDR || again.Family != got.Family {
+				t.Errorf("round-trip mismatch for %q: %+v != %+v", input, again, got)
 			}
 		}
 	})

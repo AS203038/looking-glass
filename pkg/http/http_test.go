@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -233,6 +234,12 @@ func TestSecurityHeadersHandler(t *testing.T) {
 	}
 	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
 		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("Content-Security-Policy = %q, want default-src 'self' and frame-ancestors 'none'", csp)
+	}
+	if hsts := rec.Header().Get("Strict-Transport-Security"); hsts != "" {
+		t.Errorf("Strict-Transport-Security on plaintext request = %q, want empty", hsts)
 	}
 }
 
@@ -580,5 +587,67 @@ func TestListenAndServeRedactsRedisPassword(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCORSCSPAndFullAccessLog(t *testing.T) {
+	// 1. Logging handler records both remote (RemoteAddr) and xff (X-Forwarded-For).
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+	buf := &syncLogBuffer{}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, nil)))
+
+	logged := loggingHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+	req.RemoteAddr = "198.51.100.10:54321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.5, 198.51.100.10")
+	logged.ServeHTTP(httptest.NewRecorder(), req)
+	logLine := buf.String()
+	if !strings.Contains(logLine, `"remote":"198.51.100.10:54321"`) || !strings.Contains(logLine, `"xff":"203.0.113.5, 198.51.100.10"`) {
+		t.Errorf("expected both remote and xff in log, got:\n%s", logLine)
+	}
+
+	// 2. securityHeadersHandlerWithConfig includes dynamic connect-src and emits HSTS over TLS.
+	cfg := &utils.Config{}
+	cfg.Web.GrpcURL = "https://api.lg.example.net/rpc"
+	cfg.Web.Sentry.Enabled = true
+	cfg.Web.Sentry.DSN = "https://abc@sentry.example.net/1"
+	secHandler := securityHeadersHandlerWithConfig(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	tlsReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	tlsReq.TLS = &tls.ConnectionState{}
+	tlsRec := httptest.NewRecorder()
+	secHandler.ServeHTTP(tlsRec, tlsReq)
+	csp := tlsRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "https://api.lg.example.net") || !strings.Contains(csp, "https://sentry.example.net") {
+		t.Errorf("CSP missing configured connect-src origins: %q", csp)
+	}
+	if hsts := tlsRec.Header().Get("Strict-Transport-Security"); !strings.Contains(hsts, "max-age=31536000") {
+		t.Errorf("Strict-Transport-Security on TLS = %q, want max-age=31536000", hsts)
+	}
+
+	// 3. CORS blocks arbitrary cross-origin by default and allows explicit origins when configured.
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	defaultCORS := newCORSHandler(nil).Handler(okHandler)
+	corsReq := httptest.NewRequest(http.MethodPost, "/", nil)
+	corsReq.Header.Set("Origin", "https://evil.example")
+	corsRec := httptest.NewRecorder()
+	defaultCORS.ServeHTTP(corsRec, corsReq)
+	if acao := corsRec.Header().Get("Access-Control-Allow-Origin"); acao != "" {
+		t.Errorf("default CORS returned Access-Control-Allow-Origin = %q, want empty", acao)
+	}
+
+	cfgCORS := &utils.Config{}
+	cfgCORS.Grpc.CORSAllowedOrigins = []string{"https://ui.example.net"}
+	customCORS := newCORSHandler(cfgCORS).Handler(okHandler)
+	allowedReq := httptest.NewRequest(http.MethodPost, "/", nil)
+	allowedReq.Header.Set("Origin", "https://ui.example.net")
+	allowedRec := httptest.NewRecorder()
+	customCORS.ServeHTTP(allowedRec, allowedReq)
+	if acao := allowedRec.Header().Get("Access-Control-Allow-Origin"); acao != "https://ui.example.net" {
+		t.Errorf("configured CORS Access-Control-Allow-Origin = %q, want https://ui.example.net", acao)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -2791,5 +2792,303 @@ large:
 	_ = st.Close()
 	if gotMeta["65535:666"].GetDisplayLabel() != "BLACKHOLE" || gotMeta["203038:1:100"].GetDisplayLabel() != "IX · Frankfurt" {
 		t.Fatalf("BGPRouteStream missing community metadata: %+v", gotMeta)
+	}
+}
+
+// TestGetRoutersPaginationAndOverflow verifies pagination boundaries and guards
+// against uint32 wraparound OOM/panic on extreme Limit/PageToken inputs.
+func TestGetRoutersPaginationAndOverflow(t *testing.T) {
+	rts := make(utils.RouterMap, 4)
+	for i := range rts {
+		rts[i] = &utils.RouterInstance{
+			Config:      &utils.RouterConfig{Name: "rt-" + strconv.Itoa(i+1)},
+			HealthCheck: &utils.HealthCheck{Healthy: true},
+		}
+	}
+	svc := NewLookingGlassService(context.Background(), rts)
+	ctx := context.Background()
+
+	// 1. uint32 overflow inputs must return empty cleanly without panic or OOM.
+	resp, err := svc.GetRouters(ctx, &pb.GetRoutersRequest{
+		Limit:     math.MaxUint32,
+		PageToken: math.MaxUint32,
+	})
+	if err != nil {
+		t.Fatalf("GetRouters overflow inputs: %v", err)
+	}
+	if len(resp.GetRouters()) != 0 || resp.GetNextPage() != 0 {
+		t.Errorf("overflow GetRouters = (%d routers, next=%d), want (0, 0)", len(resp.GetRouters()), resp.GetNextPage())
+	}
+
+	// 2. Limit exceeding maxRoutersPageSize clamps cleanly and returns all routers on page 1.
+	resp, err = svc.GetRouters(ctx, &pb.GetRoutersRequest{
+		Limit:     math.MaxUint32,
+		PageToken: 1,
+	})
+	if err != nil {
+		t.Fatalf("GetRouters huge limit: %v", err)
+	}
+	if len(resp.GetRouters()) != 4 || resp.GetNextPage() != 0 {
+		t.Errorf("huge limit page 1 = (%d routers, next=%d), want (4, 0)", len(resp.GetRouters()), resp.GetNextPage())
+	}
+
+	// 3. Exact pagination boundaries (start < total and start == total).
+	resp, err = svc.GetRouters(ctx, &pb.GetRoutersRequest{Limit: 2, PageToken: 2})
+	if err != nil {
+		t.Fatalf("GetRouters page 2: %v", err)
+	}
+	if len(resp.GetRouters()) != 2 || resp.GetNextPage() != 0 || resp.GetRouters()[0].GetId() != 3 {
+		t.Errorf("page 2 = (%d routers, next=%d), want (2, 0, first id 3)", len(resp.GetRouters()), resp.GetNextPage())
+	}
+
+	resp, err = svc.GetRouters(ctx, &pb.GetRoutersRequest{Limit: 2, PageToken: 3})
+	if err != nil {
+		t.Fatalf("GetRouters page 3 (start == total): %v", err)
+	}
+	if len(resp.GetRouters()) != 0 || resp.GetNextPage() != 0 {
+		t.Errorf("page 3 (start == total) = (%d routers, next=%d), want (0, 0)", len(resp.GetRouters()), resp.GetNextPage())
+	}
+}
+
+// TestPingTracerouteRejectsNonPublicTargets verifies H-1 blocking across unary
+// and streaming Ping/Traceroute while allowing private prefixes in BGPRoute.
+func TestPingTracerouteRejectsNonPublicTargets(t *testing.T) {
+	sshAddr := startExecRecorder(t, make(chan string, 4))
+	ri := &utils.RouterInstance{
+		Config:      &utils.RouterConfig{Name: "rt1", Hostname: sshAddr, Username: "u", SSHPoolSize: 0},
+		Router:      mockGrpcRouter{},
+		HealthCheck: &utils.HealthCheck{Healthy: true},
+	}
+	srv := NewLookingGlassService(context.Background(), utils.RouterMap{ri})
+	c := newServer(srv)
+	cli := lookingglassconnect.NewLookingGlassServiceClient(connect.NewClient(connectinprocess.New(c)))
+	ctx := context.Background()
+
+	nonPublic := []string{
+		"10.0.0.1", "172.16.0.1", "192.168.1.1", "127.0.0.1",
+		"169.254.169.254", "100.64.0.1", "224.0.0.1", "255.255.255.255",
+		"0.0.0.0", "fe80::1", "fc00::1", "::1", "::", "localhost",
+	}
+	for _, target := range nonPublic {
+		if _, err := cli.Ping(ctx, &pb.PingRequest{RouterId: 1, Target: target}); err == nil {
+			t.Errorf("Ping(%q) succeeded, want invalid target error", target)
+		}
+		if _, err := cli.Traceroute(ctx, &pb.TracerouteRequest{RouterId: 1, Target: target}); err == nil {
+			t.Errorf("Traceroute(%q) succeeded, want invalid target error", target)
+		}
+		stP, err := cli.PingStream(ctx, &pb.PingStreamRequest{RouterId: 1, Target: target})
+		if err == nil {
+			_, err = stP.Receive()
+			_ = stP.Close()
+		}
+		if err == nil {
+			t.Errorf("PingStream(%q) succeeded, want invalid target error", target)
+		}
+		stT, err := cli.TracerouteStream(ctx, &pb.TracerouteStreamRequest{RouterId: 1, Target: target})
+		if err == nil {
+			_, err = stT.Receive()
+			_ = stT.Close()
+		}
+		if err == nil {
+			t.Errorf("TracerouteStream(%q) succeeded, want invalid target error", target)
+		}
+	}
+
+	// BGPRoute continues to accept RFC 1918 / internal prefixes.
+	if _, err := cli.BGPRoute(ctx, &pb.BGPRouteRequest{RouterId: 1, Target: "10.0.0.0/8"}); err != nil {
+		t.Errorf("BGPRoute(10.0.0.0/8) failed: %v", err)
+	}
+}
+
+// TestCacheKeyNormalizationAndRawOnlyCaching verifies H-5 protections:
+// canonical IP/CIDR keys, Ping/Traceroute ignoring CIDR masks, SSH BGPPeerRoutes
+// ignoring pagination args, Limit=0 stream caching, and RAW_ONLY non-poisoning caching.
+func TestCacheKeyNormalizationAndRawOnlyCaching(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+
+	var mu sync.Mutex
+	store := make(map[string]string)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 65536)
+				for {
+					n, err := conn.Read(buf)
+					if err != nil {
+						return
+					}
+					req := string(buf[:n])
+					lower := strings.ToLower(req)
+					switch {
+					case strings.Contains(lower, "hello"):
+						conn.Write([]byte("-ERR unknown command\r\n"))
+					case strings.Contains(lower, "setinfo"):
+						conn.Write([]byte("+OK\r\n+OK\r\n"))
+					case strings.Contains(lower, "hlen") || strings.Contains(lower, "hgetall"):
+						conn.Write([]byte(":0\r\n"))
+					case strings.Contains(lower, "get"):
+						parts := strings.Split(req, "\r\n")
+						key := ""
+						for idx, p := range parts {
+							if strings.ToLower(p) == "get" && idx+2 < len(parts) {
+								key = parts[idx+2]
+								break
+							}
+						}
+						mu.Lock()
+						val, ok := store[key]
+						mu.Unlock()
+						if !ok {
+							conn.Write([]byte("$-1\r\n"))
+						} else {
+							conn.Write([]byte("$" + strconv.Itoa(len(val)) + "\r\n" + val + "\r\n"))
+						}
+					case strings.Contains(lower, "set"):
+						parts := strings.Split(req, "\r\n")
+						key, val := "", ""
+						for idx, p := range parts {
+							if strings.ToLower(p) == "set" && idx+4 < len(parts) {
+								key = parts[idx+2]
+								val = parts[idx+4]
+								break
+							}
+						}
+						mu.Lock()
+						store[key] = val
+						mu.Unlock()
+						conn.Write([]byte("+OK\r\n"))
+					default:
+						conn.Write([]byte("+OK\r\n"))
+					}
+				}
+			}(c)
+		}
+	}()
+
+	rc := redis.NewClient(&redis.Options{Addr: ln.Addr().String(), Protocol: 2})
+	defer rc.Close()
+	SetRedis(rc)
+	SetRPCCache(rc, time.Minute)
+	defer SetRedis(nil)
+	defer SetRPCCache(nil, 0)
+
+	sshAddr := startExecRecorder(t, make(chan string, 32))
+	ri := &utils.RouterInstance{
+		Config:      &utils.RouterConfig{Name: "ssh-norm", Hostname: sshAddr, Username: "test", SSHPoolSize: 2},
+		Router:      mockGrpcRouter{},
+		HealthCheck: &utils.HealthCheck{Healthy: true},
+	}
+	srv := NewLookingGlassService(context.Background(), utils.RouterMap{ri})
+	cli := lookingglassconnect.NewLookingGlassServiceClient(connect.NewClient(connectinprocess.New(newServer(srv))))
+	ctx := context.Background()
+
+	// 1. Ping("1.1.1.1") -> Ping("1.1.1.1/24") -> HIT.
+	if _, err := cli.Ping(ctx, &pb.PingRequest{RouterId: 1, Target: "1.1.1.1"}); err != nil {
+		t.Fatalf("Ping 1: %v", err)
+	}
+	cCtx, info := connect.NewClientContext(ctx)
+	if _, err := cli.Ping(cCtx, &pb.PingRequest{RouterId: 1, Target: "1.1.1.1/24"}); err != nil {
+		t.Fatalf("Ping 2: %v", err)
+	}
+	if info.ResponseHeader().Get("X-Cache") != "HIT" {
+		t.Errorf("Ping CIDR variant X-Cache = %q, want HIT", info.ResponseHeader().Get("X-Cache"))
+	}
+
+	// 2. BGPRoute("2001:0db8::0001/64") -> BGPRoute("2001:db8::1/64") -> HIT.
+	if _, err := cli.BGPRoute(ctx, &pb.BGPRouteRequest{RouterId: 1, Target: "2001:0db8::0001/64"}); err != nil {
+		t.Fatalf("BGPRoute 1: %v", err)
+	}
+	cCtx2, info2 := connect.NewClientContext(ctx)
+	if _, err := cli.BGPRoute(cCtx2, &pb.BGPRouteRequest{RouterId: 1, Target: "2001:db8::1/64"}); err != nil {
+		t.Fatalf("BGPRoute 2: %v", err)
+	}
+	if info2.ResponseHeader().Get("X-Cache") != "HIT" {
+		t.Errorf("BGPRoute canonical IPv6 X-Cache = %q, want HIT", info2.ResponseHeader().Get("X-Cache"))
+	}
+
+	// 3. SSH BGPPeerRoutes ignores limit/page_token for cache key.
+	if _, err := cli.BGPPeerRoutes(ctx, &pb.BGPPeerRoutesRequest{
+		RouterId: 1, PeerIp: "192.0.2.1", QueryType: pb.PeerRouteQueryType_PEER_ROUTE_QUERY_TYPE_RECEIVED, Limit: 10, PageToken: "1",
+	}); err != nil {
+		t.Fatalf("BGPPeerRoutes 1: %v", err)
+	}
+	cCtx3, info3 := connect.NewClientContext(ctx)
+	if _, err := cli.BGPPeerRoutes(cCtx3, &pb.BGPPeerRoutesRequest{
+		RouterId: 1, PeerIp: "192.0.2.1", QueryType: pb.PeerRouteQueryType_PEER_ROUTE_QUERY_TYPE_RECEIVED, Limit: 99, PageToken: "42",
+	}); err != nil {
+		t.Fatalf("BGPPeerRoutes 2: %v", err)
+	}
+	if info3.ResponseHeader().Get("X-Cache") != "HIT" {
+		t.Errorf("SSH BGPPeerRoutes different pagination X-Cache = %q, want HIT", info3.ResponseHeader().Get("X-Cache"))
+	}
+
+	// 4. BGPPeerRoutesStream with Limit: 0 caches cleanly.
+	drainPeerStream := func(c context.Context) error {
+		st, err := cli.BGPPeerRoutesStream(c, &pb.BGPPeerRoutesStreamRequest{
+			RouterId: 1, PeerIp: "192.0.2.2", QueryType: pb.PeerRouteQueryType_PEER_ROUTE_QUERY_TYPE_ACCEPTED, Limit: 0,
+		})
+		if err != nil {
+			return err
+		}
+		for {
+			if _, rerr := st.Receive(); errors.Is(rerr, io.EOF) {
+				break
+			} else if rerr != nil {
+				return rerr
+			}
+		}
+		return st.Close()
+	}
+	if err := drainPeerStream(ctx); err != nil {
+		t.Fatalf("BGPPeerRoutesStream limit=0 (1): %v", err)
+	}
+	cCtx4, info4 := connect.NewClientContext(ctx)
+	if err := drainPeerStream(cCtx4); err != nil {
+		t.Fatalf("BGPPeerRoutesStream limit=0 (2): %v", err)
+	}
+	if info4.ResponseHeader().Get("X-Cache") != "HIT" {
+		t.Errorf("BGPPeerRoutesStream Limit=0 X-Cache = %q, want HIT", info4.ResponseHeader().Get("X-Cache"))
+	}
+
+	// 5. Two consecutive RAW_ONLY PingStream calls hit :raw cache, without poisoning UNSPECIFIED.
+	runPingStream := func(c context.Context, target string, mode pb.StreamMode) error {
+		st, err := cli.PingStream(c, &pb.PingStreamRequest{RouterId: 1, Target: target, Mode: mode})
+		if err != nil {
+			return err
+		}
+		for {
+			if _, rerr := st.Receive(); errors.Is(rerr, io.EOF) {
+				break
+			} else if rerr != nil {
+				return rerr
+			}
+		}
+		return st.Close()
+	}
+	if err := runPingStream(ctx, "8.8.4.4", pb.StreamMode_STREAM_MODE_RAW_ONLY); err != nil {
+		t.Fatalf("RAW_ONLY 1: %v", err)
+	}
+	cCtx5, info5 := connect.NewClientContext(ctx)
+	if err := runPingStream(cCtx5, "8.8.4.4", pb.StreamMode_STREAM_MODE_RAW_ONLY); err != nil {
+		t.Fatalf("RAW_ONLY 2: %v", err)
+	}
+	if info5.ResponseHeader().Get("X-Cache") != "HIT" {
+		t.Errorf("second RAW_ONLY call X-Cache = %q, want HIT", info5.ResponseHeader().Get("X-Cache"))
+	}
+	cCtx6, info6 := connect.NewClientContext(ctx)
+	if err := runPingStream(cCtx6, "8.8.4.4", pb.StreamMode_STREAM_MODE_UNSPECIFIED); err != nil {
+		t.Fatalf("UNSPECIFIED after RAW_ONLY: %v", err)
+	}
+	if info6.ResponseHeader().Get("X-Cache") == "HIT" {
+		t.Errorf("RAW_ONLY poisoned primary cache for UNSPECIFIED mode")
 	}
 }
