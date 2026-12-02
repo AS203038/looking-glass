@@ -17,12 +17,12 @@ Built to replace the abandoned/ancient looking glass projects most of us are sti
 ## Quick start
 
 ```bash
-# Run a released binary
-curl -L -o looking-glass \
-  https://github.com/AS203038/looking-glass/releases/latest/download/looking-glass-linux-amd64
-chmod +x looking-glass
-curl -L -o config.yaml \
-  https://raw.githubusercontent.com/AS203038/looking-glass/next/example.config.yaml
+# Download the latest release archive (adjust OS/arch as needed) from:
+# https://github.com/AS203038/looking-glass/releases/latest
+VERSION="$(curl -fsSL https://api.github.com/repos/AS203038/looking-glass/releases/latest | sed -n 's/.*"tag_name": "\([^"]*\)".*/\1/p')"
+curl -fLO "https://github.com/AS203038/looking-glass/releases/download/${VERSION}/looking-glass-${VERSION}-linux-amd64.tar.gz"
+tar -xzf "looking-glass-${VERSION}-linux-amd64.tar.gz"
+cp example.config.yaml config.yaml
 $EDITOR config.yaml
 ./looking-glass
 ```
@@ -43,9 +43,11 @@ All documentation lives in [`docs/`](./docs/). Start with the [index](./docs/REA
 | --------------------------------------------------------- | -------------------------------------------------------------------- |
 | [Getting Started](./docs/getting-started.md)              | You want a running server in five minutes.                            |
 | [Configuration](./docs/configuration.md)                  | You need the authoritative `config.yaml` reference.                   |
+| [BMP Support](./docs/bmp.md)                              | You're ingesting BGP telemetry over BMP into Redis.                  |
 | [Deployment](./docs/deployment.md)                        | You're shipping to production (systemd / Docker / Kubernetes).        |
 | [Architecture](./docs/architecture.md)                    | You want to understand how the pieces fit together.                   |
 | [Router Templates](./docs/router-templates.md)            | You need to add a vendor / write or override a router template.       |
+| [Router Hardening](./docs/router-hardening.md)            | You want least-privilege SSH roles/profiles on your routers.          |
 | [API Reference](./docs/api.md)                            | You're integrating with the gRPC / ConnectRPC API.                    |
 | [CLI Reference](./docs/cli.md)                            | You're using or scripting against `lg-cli`.                           |
 | [Development](./docs/development.md)                      | You're contributing — local dev loop, codegen, conventions.           |

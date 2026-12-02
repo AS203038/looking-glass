@@ -11,7 +11,7 @@ Each section gives you:
 3. **Verification steps** — positive (LG operations work) and negative (`configure`, `reload`, etc. are denied).
 4. **Caveats specific to the vendor**.
 
-> **Operand safety is handled by the LG, not by the device role.** Every user-supplied operand is validated and re-rendered before reaching the SSH channel: IP/CIDR via `net.ParseIP` / `net.ParseCIDR`, communities from integer protobuf fields, AS-path regexes via [`utils.SanitizeASPathRegex`][san] which whitelists `\^?[0-9_]+\$?`. The role definitions below therefore don't need to guard against shell-metacharacter injection at the command-line level — they only need to bound *which commands* are permitted.
+> **Operand safety is handled by the LG, not by the device role.** Every user-supplied operand is validated and re-rendered before reaching the SSH channel: IP/CIDR via `net.ParseIP` / `net.ParseCIDR`, communities from integer protobuf fields, AS-path regexes via [`utils.SanitizeASPathRegex`][san] (which whitelists `^\^?[0-9_]+\$?$`), peer IPs via `utils.SanitizePeerIP` (including optional IPv6 link-local zone IDs matching `[a-zA-Z0-9._:/-]{1,64}`), and peer names via `utils.SanitizeBGPPeerName` (`^[a-zA-Z0-9_-]{1,64}$`). The role definitions below therefore don't need to guard against shell-metacharacter injection at the command-line level — they only need to bound *which commands* are permitted.
 
 [san]: ../pkg/utils/sanitize.go
 
@@ -32,7 +32,8 @@ Most vendors split their CLI into two privilege strata:
 | Juniper JunOS   | login class permissions          | `network` permission for ping/traceroute  |
 | Nokia SR OS     | profile match rules              | `permit` entries                          |
 | MikroTik 7      | per-policy boolean grants        | `test` policy for ping/traceroute         |
-| FRRouting       | Linux user                       | shell access                              |
+| FRRouting       | Linux user                       | shell access (`frrvty` group)             |
+| BIRD 2          | Linux user                       | shell access (`bird` group)               |
 
 A naive "just run the LG as admin" deployment hands the upper stratum *and* everything else (configure, copy, reload, file operations) to whoever owns the LG's SSH key. The roles below give the LG **upper-stratum diagnostic access** (ping, traceroute, BGP show) and *nothing else*.
 
@@ -94,9 +95,6 @@ aaa authorization commands all default group tacacs+ local
 
 ```bash
 # Positive checks
-ssh lookingglass@arn01-border-a 'show privilege'
-# → Current privilege level is 15
-
 ssh lookingglass@arn01-border-a 'ping vrf default ip 1.1.1.1 repeat 1'
 # → normal ping output
 
@@ -104,6 +102,9 @@ ssh lookingglass@arn01-border-a 'show ip bgp summary'
 # → normal BGP summary
 
 # Negative checks — must all be denied
+ssh lookingglass@arn01-border-a 'show privilege'
+# → % Authorization denied for command 'show privilege'
+
 ssh lookingglass@arn01-border-a 'configure'
 # → % Authorization denied for command 'configure'
 
@@ -153,11 +154,9 @@ aaa authorization commands 15 default local if-authenticated
 !
 parser view LG-READONLY
    secret 0 LG-READONLY-secret-unused
-   commands exec include ping
-   commands exec include traceroute
-   commands exec include show bgp
-   commands exec include show ip bgp
-   commands exec include show ipv6 bgp
+   commands exec include all ping
+   commands exec include all traceroute
+   commands exec include all show bgp
 !
 username lookingglass view LG-READONLY privilege 15 secret 0 <strong-random>
 ip ssh pubkey-chain
@@ -174,11 +173,9 @@ exit
 
 ```text
 !
-privilege exec level 5 show bgp
-privilege exec level 5 show ip bgp
-privilege exec level 5 show ipv6 bgp
-privilege exec level 5 ping
-privilege exec level 5 traceroute
+privilege exec all level 5 show bgp
+privilege exec all level 5 ping
+privilege exec all level 5 traceroute
 !
 username lookingglass privilege 5 secret 0 <strong-random>
 ! plus pubkey config as above
@@ -188,10 +185,11 @@ username lookingglass privilege 5 secret 0 <strong-random>
 ### Verification
 
 ```bash
-ssh lookingglass@rt 'show privilege'         # → 15  (Option 1) or 5 (Option 2)
-ssh lookingglass@rt 'show bgp ipv4 unicast summary'  # works
-ssh lookingglass@rt 'configure terminal'     # denied
-ssh lookingglass@rt 'show running-config'    # denied
+ssh lookingglass@rt 'show bgp vrf default ipv4 unicast summary'  # works
+ssh lookingglass@rt 'ping vrf default 1.1.1.1 repeat 1'          # works
+ssh lookingglass@rt 'show privilege'                             # denied in Option 1 view; → 5 in Option 2
+ssh lookingglass@rt 'configure terminal'                         # denied
+ssh lookingglass@rt 'show running-config'                        # denied
 ```
 
 ### Caveats
@@ -245,9 +243,9 @@ system {
 ### Verification
 
 ```bash
-ssh lookingglass@rt 'show system users'           # → user shown with class lg-readonly
 ssh lookingglass@rt 'ping 1.1.1.1 count 1 rapid'  # works
 ssh lookingglass@rt 'show bgp summary'            # works
+ssh lookingglass@rt 'show system users'           # denied (not in allow-commands)
 ssh lookingglass@rt 'configure'                   # → error: permission denied
 ssh lookingglass@rt 'request system reboot'       # denied
 ssh lookingglass@rt 'show configuration'          # denied (no view-configuration permission)
@@ -309,7 +307,7 @@ configure system security
         public-keys
             ecdsa
                 ecdsa-key 1 create
-                    key-value "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5..."
+                    key-value "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY..."
                 exit
             exit
         exit
@@ -330,7 +328,8 @@ ssh lookingglass@rt 'show system version'         # denied
 ### Caveats
 
 * SR OS profile entries are evaluated in numeric order; the first match wins. `default-action deny-all` is essential — without it unmatched commands fall through to a permissive default.
-* The MD-CLI variant uses a different config grammar; the snippet above is for the **classic CLI**, which the [`nokia_sros.yml`](../pkg/routers/nokia_sros.yml) template targets.
+* Match the SR OS `public-keys` sub-block to your key algorithm (for example `ecdsa` / `ecdsa-key` expects an `ecdsa-sha2-nistp256` key; do not place an `ssh-ed25519` key inside an `ecdsa` block).
+* The snippet above is for the **classic CLI** (`access console`), which the bundled [`nokia_sros.yml`](../pkg/routers/nokia_sros.yml) template targets. For MD-CLI templates using `transport: netconf` (see [router-templates.md § Transport](./router-templates.md#transport)), also configure `access netconf` and the corresponding MD-CLI authorization profile.
 * `no member "default"` is critical. The implicit `default` profile grants broad operational access; strip it explicitly when the user should be confined to `lg-readonly`.
 
 ---
@@ -340,14 +339,17 @@ ssh lookingglass@rt 'show system version'         # denied
 ### Command surface
 
 ```
-/ping <addr> src-address=<src> count=5 routing-table=<vrf>
-/tool traceroute <addr> src-address=<src> routing-table=<vrf> count=1 duration=10s
+/ping <addr> src-address=<src> count=5 vrf=<vrf>
+:put "target=<addr>"; :local i 1; :foreach h in=[/tool traceroute <addr> src-address=<src> vrf=<vrf> count=1 duration=10s as-value] do={ ... }
 /routing bgp session print detail without-paging
-/routing bgp advertisements print detail where …
-/routing route print detail where peer="<peer>"
-/routing route print detail where peer="<peer>" and !filtered
-/routing route print detail where peer="<peer>" and filtered
-/routing bgp advertisements print detail where peer="<peer>"
+/routing route print detail where bgp and dst-address~"<addr>"
+/routing route print detail where bgp.communities~"<comm>"
+/routing route print detail where bgp.large-communities~"<lcomm>"
+/routing route print detail where bgp.as-path~"<aspath>"
+/routing route print detail where bgp and belongs-to~"<peer_ip>"
+/routing route print detail where bgp and belongs-to~"<peer_ip>" and !filtered
+/routing route print detail where bgp and belongs-to~"<peer_ip>" and filtered
+/routing bgp advertisements print detail where peer~"<peer_name>"
 ```
 
 That is the *complete* surface from [`pkg/routers/mikrotik_routeros.yml`](../pkg/routers/mikrotik_routeros.yml).
@@ -378,8 +380,7 @@ Everything else is **explicitly negated** with `!policy`. RouterOS defaults are 
 ssh lookingglass@rt '/ping 1.1.1.1 count=1'                       # works
 ssh lookingglass@rt '/routing/bgp/session/print detail'           # works
 ssh lookingglass@rt '/system reboot'                              # denied
-ssh lookingglass@rt '/file print'                                 # denied
-ssh lookingglass@rt '/user print'                                 # denied
+ssh lookingglass@rt '/user print'                                 # denied (requires policy)
 ```
 
 ### Caveats
@@ -427,38 +428,33 @@ sudo tee /usr/local/sbin/lg-shell <<'EOF' >/dev/null
 #!/bin/bash
 # /usr/local/sbin/lg-shell — Looking Glass command whitelist.
 # Invoked by sshd ForceCommand; the original SSH client command is
-# in $SSH_ORIGINAL_COMMAND. Only commands matching the patterns
-# below are executed; everything else is rejected with exit 126.
+# in $SSH_ORIGINAL_COMMAND. Only commands matching the strict patterns
+# below are executed directly via exec (without bash -c).
 set -eu
 cmd="${SSH_ORIGINAL_COMMAND:-}"
 
-# Reject any command containing shell metacharacters as defence in
-# depth. The LG renders all operands through strict validators
-# (pkg/utils/sanitize.go, net.ParseIP / net.ParseCIDR) so these
-# bytes can never legitimately appear; their presence indicates
-# either a misconfigured LG or active tampering.
+# Reject shell metacharacters, quotes, expansions, and newlines.
+# For vtysh we allow single quotes only in the exact outer wrapper below,
+# and literal '$' (AS-path regex anchor) while blocking '$(' / '${'.
 case "$cmd" in
-    *';'*|*'|'*|*'&'*|*'`'*|*'$('*|*'>'*|*'<'*|*$'\n'*|*$'\r'*)
+    *';'*|*'|'*|*'&'*|*'`'*|*'$('*|*'${'*|*'\'*|*'>'*|*'<'*|*'"'*|*$'\n'*|*$'\r'*)
         echo "lg-shell: rejected metacharacters" >&2
         exit 126
         ;;
 esac
 
-case "$cmd" in
-    "ping -n -4 -c5 -I "*\ *|"ping -n -6 -c5 -I "*\ *)
-        exec /bin/bash -c -- "$cmd"
-        ;;
-    "traceroute -4 "*|"traceroute -6 "*)
-        exec /bin/bash -c -- "$cmd"
-        ;;
-    "vtysh -c 'show bgp "*"'")
-        exec /bin/bash -c -- "$cmd"
-        ;;
-    *)
-        echo "lg-shell: command not in whitelist: $cmd" >&2
-        exit 126
-        ;;
-esac
+if [[ "$cmd" =~ ^ping\ -n\ -(4|6)\ -c5\ -I\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+    read -r -a args <<< "$cmd"
+    exec /bin/ping "${args[@]:1}"
+elif [[ "$cmd" =~ ^traceroute\ -(4|6)\ -w\ 1\ -q1\ -I\ --back\ --mtu\ -e\ -s\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+    read -r -a args <<< "$cmd"
+    exec /usr/bin/traceroute "${args[@]:1}"
+elif [[ "$cmd" =~ ^vtysh\ -c\ \'show\ bgp\ ([^\'\"\\]+)\'$ ]]; then
+    exec /usr/bin/vtysh -c "show bgp ${BASH_REMATCH[1]}"
+else
+    echo "lg-shell: command not in whitelist: $cmd" >&2
+    exit 126
+fi
 EOF
 sudo chmod 0755 /usr/local/sbin/lg-shell
 ```
@@ -509,10 +505,115 @@ ssh lookingglass@rt -t                        # → no PTY (sshd PermitTTY no)
 
 ### Caveats
 
-* The wrapper deliberately re-invokes `bash -c -- "$cmd"` *after* the case-pattern accepts the command. The metacharacter check earlier in the script makes injection through the whitelisted prefixes structurally impossible. **Do not** modify the metachar reject without thinking through how the LG renders operands.
-* `usermod -a -G frrvty lookingglass` is mandatory — without it `vtysh` falls back to read-only mode that can't talk to bgpd.
+* Never pass `"$cmd"` to `bash -c` or allow embedded single quotes inside the `vtysh -c 'show bgp ...'` payload — an unguarded wildcard like `"vtysh -c 'show bgp "*"'"` would let an attacker append `' -c 'configure terminal'`! Matching with `[^\'\"\\]+` and invoking `exec /usr/bin/vtysh -c ...` directly eliminates shell and argument injection.
+* `usermod -a -G frrvty lookingglass` is mandatory — without it `vtysh` cannot access the FRR control sockets (and verify `/bin/ping` / `/usr/bin/traceroute` paths match your distro, e.g. `/usr/bin/ping`).
 * `traceroute` requires raw-socket privileges. On most distros the binary is setuid or has `cap_net_raw=ep`; the LG-side user does not need additional capabilities, but verify with `getcap $(command -v traceroute)`.
 * If you also want to harden against a key reuse for unintended hosts, use the `from="ip,ip"` and `restrict` directives in `authorized_keys` instead of (or in addition to) `Match User …`.
+
+---
+
+## BIRD 2 (Linux)
+
+Like FRRouting, BIRD 2 runs on Linux without built-in SSH user RBAC. Enforce read-only command execution at the OpenSSH layer with `ForceCommand` and a strict wrapper script, while granting socket access via the `bird` group.
+
+### Command surface
+
+```
+ping -n -4 -c5 -I <src> <addr>                 | ping -n -6 -c5 -I <src> <addr>
+traceroute -4 -w 1 -q1 -I -s <src> <addr>      | traceroute -6 -w 1 -q1 -I -s <src> <addr>
+birdc show protocols all
+birdc "show route for <addr> all"
+birdc "show route where (<asn>, <val>) ~ bgp_community all"
+birdc "show route where (<g>, <l1>, <l2>) ~ bgp_large_community all"
+birdc "show route where bgp_path ~ [= * <aspath> * =] all"
+birdc "show route protocol <peer_name> all"
+birdc "show route filtered protocol <peer_name> all"
+birdc "show route export <peer_name> all"
+```
+
+That is the *complete* surface from [`pkg/routers/bird.yml`](../pkg/routers/bird.yml).
+
+### Configuration
+
+**1. Create the Linux user and grant access to the BIRD control socket:**
+
+```bash
+sudo adduser --system --group --home /var/lib/lookingglass --shell /usr/sbin/nologin lookingglass
+sudo usermod -a -G bird lookingglass               # required to access /run/bird/bird.ctl
+sudo install -d -o lookingglass -g lookingglass -m 700 /var/lib/lookingglass/.ssh
+```
+
+**2. Install the whitelist wrapper as `/usr/local/sbin/lg-bird-shell`:**
+
+```bash
+sudo tee /usr/local/sbin/lg-bird-shell <<'EOF' >/dev/null
+#!/bin/bash
+# /usr/local/sbin/lg-bird-shell — Looking Glass BIRD 2 command whitelist.
+# Invoked by sshd ForceCommand; executes only whitelisted read-only
+# ping, traceroute, and birdc show commands directly via exec.
+set -eu
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+
+case "$cmd" in
+    *';'*|*'|'*|*'&'*|*'`'*|*'$('*|*'${'*|*'\'*|*'>'*|*'<'*|*"'"*|*$'\n'*|*$'\r'*)
+        echo "lg-bird-shell: rejected metacharacters" >&2
+        exit 126
+        ;;
+esac
+
+if [[ "$cmd" =~ ^ping\ -n\ -(4|6)\ -c5\ -I\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+    read -r -a args <<< "$cmd"
+    exec /bin/ping "${args[@]:1}"
+elif [[ "$cmd" =~ ^traceroute\ -(4|6)\ -w\ 1\ -q1\ -I\ -s\ [0-9a-fA-F:.]+\ [0-9a-fA-F.:/]+$ ]]; then
+    read -r -a args <<< "$cmd"
+    exec /usr/bin/traceroute "${args[@]:1}"
+elif [[ "$cmd" == "birdc show protocols all" ]]; then
+    exec /usr/sbin/birdc show protocols all
+elif [[ "$cmd" =~ ^birdc\ \"show\ route\ ([^\"]+)\"$ ]]; then
+    exec /usr/sbin/birdc "show route ${BASH_REMATCH[1]}"
+else
+    echo "lg-bird-shell: command not in whitelist: $cmd" >&2
+    exit 126
+fi
+EOF
+sudo chmod 0755 /usr/local/sbin/lg-bird-shell
+```
+
+**3. Constrain the SSH session in `sshd_config`:**
+
+```text
+# /etc/ssh/sshd_config.d/40-lookingglass-bird.conf
+Match User lookingglass
+    ForceCommand /usr/local/sbin/lg-bird-shell
+    PermitTTY no
+    AllowTcpForwarding no
+    AllowAgentForwarding no
+    X11Forwarding no
+    PermitTunnel no
+    PermitUserRC no
+    AuthenticationMethods publickey
+```
+
+Reload `sshd` (`sudo sshd -t && sudo systemctl reload ssh`) and install the LG public key in `/var/lib/lookingglass/.ssh/authorized_keys` (`chmod 600`).
+
+### Verification
+
+```bash
+# Positive checks
+ssh lookingglass@rs 'ping -n -4 -c5 -I 192.0.2.1 1.1.1.1'     # works
+ssh lookingglass@rs 'birdc show protocols all'                  # works
+ssh lookingglass@rs 'birdc "show route for 1.1.1.1 all"'        # works
+
+# Negative checks
+ssh lookingglass@rs 'birdc configure'                           # → exit 126, "not in whitelist"
+ssh lookingglass@rs 'birdc "show protocols; configure"'         # → exit 126, "rejected metacharacters"
+ssh lookingglass@rs 'whoami'                                    # → exit 126
+```
+
+### Caveats
+
+* Check the exact binary paths on your host (`command -v ping traceroute birdc`; on Debian/Ubuntu `ping` may be `/usr/bin/ping`).
+* Adding `lookingglass` to the `bird` group grants access to `/run/bird/bird.ctl`, so `/usr/local/sbin/lg-bird-shell` is the security boundary preventing `birdc configure` / `restart` / `down`. For defence in depth, you can also configure BIRD's `listen control "/run/bird/bird-ro.ctl" restricted;` socket if you want BIRD itself to enforce read-only commands.
 
 ---
 
@@ -527,7 +628,9 @@ lg-cli traceroute <instance> <router> 1.1.1.1
 lg-cli bgp summary <instance> <router>
 lg-cli bgp route <instance> <router> 1.1.1.1
 lg-cli bgp community <instance> <router> 64500:100
+lg-cli bgp community <instance> <router> 64500:100:200
 lg-cli bgp aspath <instance> <router> 64500
+lg-cli bgp peer-routes <instance> <router> <peer_ip>   # or --name <peer_name> on BIRD
 
 # Confirm escalation is denied (this should *fail*):
 ssh lookingglass@<router>-host '<vendor-specific-write-command>'
