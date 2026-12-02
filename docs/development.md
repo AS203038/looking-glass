@@ -258,14 +258,14 @@ The CLI's `lg-cli version` subcommand reads `main.Version`, set via `-X main.Ver
 
 ## Releasing
 
-This project uses GitHub Actions and GoReleaser for releases. Read [`.goreleaser.yaml`](../.goreleaser.yaml), [`.github/workflows/release.yaml`](../.github/workflows/release.yaml), and [`.github/workflows/next.yaml`](../.github/workflows/next.yaml) for the authoritative configuration:
+This project uses GitHub Actions and GoReleaser for immutable releases. Read [`.goreleaser.yaml`](../.goreleaser.yaml), [`.github/workflows/release.yaml`](../.github/workflows/release.yaml), and [`.github/workflows/next.yaml`](../.github/workflows/next.yaml) for the authoritative configuration:
 
-1. Tag and publish a GitHub Release (or pre-release): `git tag -a v1.2.3 -m "1.2.3"` and push, then publish the release on GitHub.
-2. The `release.yaml` workflow runs on `release: types: [published]` (covering both stable releases and pre-releases, including pre-releases published from drafts):
-   * `package-release` runs GoReleaser (`goreleaser release --clean`), which generates protobuf bindings (`make generate`), builds the WebUI (`make build-webui`), cross-compiles `looking-glass` and `lg-cli` across supported `GOOS/GOARCH` targets with `{{ .Tag }}` baked in via `-ldflags`, packages archives with `LICENSE` (and `example.config.yaml` for the server), generates Syft SPDX JSON SBOMs (`*.spdx.json`) and `checksums.txt`, and uploads all assets to the GitHub Release.
-   * `docker-release` builds and pushes multi-arch `ghcr.io/as203038/looking-glass:<release-tag>` images with `VERSION=<release-tag>` (plus SBOM and provenance attestations), `:latest` for stable releases, or `:next` for pre-releases.
-3. Rolling `next` branch builds in `next.yaml` publish `ghcr.io/as203038/looking-glass:next` with `VERSION=next-<short-sha>` on pushes to `next` (and via `workflow_dispatch`).
-4. To dry-run a release build locally (requires `goreleaser` and `syft`), run `goreleaser release --snapshot --clean`.
+1. Tag and push a semver tag (e.g. `git tag -a 2.0.0-rc.5 -m "2.0.0-rc.5" && git push origin 2.0.0-rc.5`).
+2. On the tag push, `release.yaml`'s `package-release` job runs GoReleaser (`goreleaser release --clean`), which generates protobuf bindings (`make generate`), builds the WebUI (`make build-webui`), cross-compiles `looking-glass` and `lg-cli` across supported `GOOS/GOARCH` targets with `{{ .Tag }}` baked in via `-ldflags`, packages archives with `LICENSE` (and `example.config.yaml` for the server), generates Syft SPDX JSON SBOMs (`*.spdx.json`) and `checksums.txt`, and creates a **draft** GitHub Release pre-filled via GitHub's native release notes API (with `prerelease: auto`).
+3. Review/edit the draft release notes in the GitHub UI (adjusting the **Previous tag** dropdown and clicking **Generate release notes** if needed for RCs or major releases), then click **Publish release**. Publishing locks the immutable release with all assets attached.
+4. Publishing the release triggers `release.yaml`'s `docker-release` job (`release: types: [published]`), which builds and pushes multi-arch `ghcr.io/as203038/looking-glass:<release-tag>` images with `VERSION=<release-tag>` (plus SBOM and provenance attestations), `:latest` for stable releases, or `:next` for pre-releases.
+5. Rolling `next` branch builds in `next.yaml` publish `ghcr.io/as203038/looking-glass:next` with `VERSION=next-<short-sha>` on pushes to `next` (and via `workflow_dispatch`).
+6. To dry-run a release build locally (requires `goreleaser` and `syft`), run `goreleaser release --snapshot --clean`.
 
 There is no separate npm publish for the protobuf package — it's workspace-linked from the WebUI and bundled into the static build.
 

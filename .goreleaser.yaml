@@ -22,12 +22,8 @@ builds:
       - darwin
       - windows
     goarch:
-      - "386"
       - amd64
       - arm64
-    ignore:
-      - goos: darwin
-        goarch: "386"
 
   - id: lg-cli
     main: ./cmd/cli
@@ -43,12 +39,8 @@ builds:
       - darwin
       - windows
     goarch:
-      - "386"
       - amd64
       - arm64
-    ignore:
-      - goos: darwin
-        goarch: "386"
 
 archives:
   - id: looking-glass
@@ -97,9 +89,11 @@ snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
 changelog:
-  disable: true
+  use: github-native
 
 release:
+  draft: true
+  use_existing_draft: true
   mode: keep-existing
   prerelease: auto
   replace_existing_artifacts: true
