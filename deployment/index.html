@@ -1177,21 +1177,27 @@
 </span></code></pre></div>
 <p>The <code>WorkingDirectory</code> is critical: the server loads <code>config.yaml</code> from CWD.</p>
 <h2 id="container-docker-podman">Container (Docker / Podman)<a class="headerlink" href="#container-docker-podman" title="Permanent link">&para;</a></h2>
-<p>The bundled <code>Dockerfile</code> builds three isolated stages (<code>buf</code> → <code>pnpm</code> → <code>go</code>) and ships a <code>scratch</code> image. The final image contains exactly:</p>
+<p>The bundled <code>Dockerfile</code> builds three isolated stages (<code>buf</code> → <code>pnpm</code> → <code>go</code>) and ships a <code>scratch</code> image (<code>EXPOSE 8080</code>). The final image contains:</p>
 <ul>
 <li><code>/looking-glass</code>        — the static binary, ENTRYPOINT</li>
 <li><code>/etc/ssl/certs/ca-certificates.crt</code> — Mozilla CA bundle</li>
+<li>Pre-created volume mountpoints (owned by <code>65532:65532</code> and declared via <code>VOLUME</code>):</li>
+<li><code>/etc/looking-glass/communities</code> — local YAML/JSON <code>draft-ietf-grow-yang-bgp-communities-10</code> definitions (<code>communities.local_dir</code>)</li>
+<li><code>/etc/looking-glass/routers</code> — custom router templates and TextFSM assets when <code>ROUTER_DIR=/etc/looking-glass/routers</code></li>
+<li><code>/etc/looking-glass/rpki</code> — RPKI CDR <code>.cdr</code> cache or Relying Party JSON feed (<code>communities.rpki_cdr</code>)</li>
+<li><code>/run/secrets</code> — SSH private keys and OpenSSH certificates referenced from <code>config.yaml</code></li>
 </ul>
 <p>There is no shell, no package manager, no other binaries.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Run, mounting your config read-only</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Run, mounting your config and optional data directories read-only</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>lg<span class="w"> </span><span class="se">\</span>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--restart<span class="o">=</span>unless-stopped<span class="w"> </span><span class="se">\</span>
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span>-p<span class="w"> </span><span class="m">8080</span>:8080<span class="w"> </span><span class="se">\</span>
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>-v<span class="w"> </span>/etc/looking-glass/config.yaml:/config.yaml:ro<span class="w"> </span><span class="se">\</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span>-v<span class="w"> </span>/etc/looking-glass/ssh-key:/ssh-key:ro<span class="w"> </span><span class="se">\</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span>ghcr.io/as203038/looking-glass:latest
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span>-v<span class="w"> </span>/etc/looking-glass/communities:/etc/looking-glass/communities:ro<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span>-v<span class="w"> </span>/etc/looking-glass/ssh-key:/run/secrets/lg-key:ro<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">  </span>ghcr.io/as203038/looking-glass:latest
 </span></code></pre></div>
-<p>If you reference router credentials via <code>ssh_key:</code>, the path inside the container must match the volume mount path (<code>/ssh-key</code> in the example above). Use Docker <code>secrets</code> or Podman <code>--secret</code> for the key file in production.</p>
+<p>If you reference router credentials via <code>ssh_key:</code>, the path inside the container must match the volume mount path (<code>/run/secrets/lg-key</code> in the example above). Use Docker <code>secrets</code> or Podman <code>--secret</code> for the key file in production.</p>
 <p>At startup, the server automatically aligns <code>GOMAXPROCS</code> (via <code>go.uber.org/automaxprocs</code>) and <code>GOMEMLIMIT</code> (via <code>github.com/KimMachineGun/automemlimit</code>, defaulting to <code>90%</code> of the cgroup memory limit) with container CPU and memory limits. Set <code>GOMAXPROCS</code>, <code>GOMEMLIMIT</code>, or <code>AUTOMEMLIMIT</code> (<code>0.0</code>–<code>1.0</code> or <code>off</code>) in the container environment to override or disable these defaults.</p>
 <h2 id="kubernetes">Kubernetes<a class="headerlink" href="#kubernetes" title="Permanent link">&para;</a></h2>
 <p>Looking Glass scales horizontally; deploy it as a regular <code>Deployment</code> with <code>replicas &gt; 1</code> and a <code>Service</code> in front. The manifest below uses a <code>Secret</code> for sensitive material and a <code>ConfigMap</code> for the rest of <code>config.yaml</code>.</p>

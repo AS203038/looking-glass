@@ -1299,7 +1299,7 @@
 <tr>
 <td>Go</td>
 <td>Backend</td>
-<td>1.25+</td>
+<td>1.26+</td>
 </tr>
 <tr>
 <td>Node.js</td>
@@ -1361,7 +1361,7 @@
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>air<span class="w"> </span>-c<span class="w"> </span>.air.toml<span class="w">     </span><span class="c1"># if you write one; the project doesn't ship a default</span>
 </span></code></pre></div>
 <h3 id="frontend-only">Frontend only<a class="headerlink" href="#frontend-only" title="Permanent link">&para;</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>make<span class="w"> </span>dev-webui<span class="w">       </span><span class="c1"># cd webui &amp;&amp; pnpm run dev</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>make<span class="w"> </span>dev-webui<span class="w">       </span><span class="c1"># pnpm --dir webui run dev</span>
 </span></code></pre></div>
 <p>Vite serves the UI on <a href="http://localhost:5173/">http://localhost:5173/</a> with HMR. To make it talk to your local backend, add to <code>config.yaml</code>:</p>
 <div class="language-yaml highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">web</span><span class="p">:</span>
@@ -1410,7 +1410,7 @@
 <h2 id="testing">Testing<a class="headerlink" href="#testing" title="Permanent link">&para;</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>make<span class="w"> </span><span class="nb">test</span><span class="w">            </span><span class="c1"># Runs Go standard tests, all fuzzers sequentially and the webui tests</span>
 </span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>make<span class="w"> </span>test-fuzz<span class="w">       </span><span class="c1"># Runs all Go fuzzers sequentially</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>make<span class="w"> </span>test-cover<span class="w">      </span><span class="c1"># Runs Go standard tests with coverage</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>make<span class="w"> </span>test-cover<span class="w">      </span><span class="c1"># Runs Go standard tests with coverage (writes coverage.out)</span>
 </span></code></pre></div>
 <p>By default, each Go fuzzer runs for <code>250000x</code> executions during <code>make test</code> or <code>make test-fuzz</code>. You can customize this budget using an execution count or duration by setting the <code>FUZZTIME</code> variable (e.g., <code>make test FUZZTIME=50000x</code> or <code>make test-fuzz FUZZTIME=5s</code>). In CI, PR checks cache the generated fuzz corpus (<code>$(go env GOCACHE)/fuzz</code>) across runs and <a href="../.github/workflows/fuzz.yaml"><code>.github/workflows/fuzz.yaml</code></a> runs a nightly deep-fuzz sweep at <code>2000000x</code> per target.</p>
 <p>There aren't many tests today; this is a known shortcoming and contributions are extremely welcome. When adding tests:</p>
@@ -1429,8 +1429,8 @@
 <p>Keep a component test next to the component (<code>Foo.svelte</code> → <code>Foo.test.ts</code>). Mount the component with <code>@testing-library/svelte</code> and give it real protobuf messages made with <code>fromJson</code>.</p>
 <p><code>pnpm check</code> returns <code>0 errors, 0 warnings</code> on a clean tree. The build itself (<code>make build-webui</code>) is the final source of truth: if adapter-static can't render the routes, the tree is broken.</p>
 <h3 id="ci-parity">CI parity<a class="headerlink" href="#ci-parity" title="Permanent link">&para;</a></h3>
-<p>The full pre-push sequence is <code>make check</code>, which runs <code>make lint test</code>. Match what CI runs locally by sticking with <code>make</code> targets.</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>make<span class="w"> </span>check<span class="w">           </span><span class="c1"># lint + test</span>
+<p>The full pre-push sequence is <code>make check</code>, which runs <code>make fmt-check lint test</code> (<code>gofmt</code>/<code>buf format</code> checks, <code>go vet</code>, WebUI lint + <code>svelte-check</code>, <code>buf lint</code>, and all Go, fuzz, and WebUI tests). Match what CI runs locally by sticking with <code>make</code> targets.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>make<span class="w"> </span>check<span class="w">           </span><span class="c1"># fmt-check + lint + test</span>
 </span></code></pre></div>
 <h2 id="project-layout">Project layout<a class="headerlink" href="#project-layout" title="Permanent link">&para;</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>cmd/
@@ -1502,7 +1502,7 @@
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>go<span class="w"> </span>build<span class="w"> </span>-ldflags<span class="w"> </span><span class="s2">"-X github.com/AS203038/looking-glass/pkg/utils.release=v1.2.3"</span><span class="w"> </span><span class="se">\</span>
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span>-o<span class="w"> </span>looking-glass<span class="w"> </span>./cmd/server
 </span></code></pre></div>
-<p>The Makefile does this automatically using <code>git describe</code> output; override with <code>make build VERSION=v1.2.3</code>. The Dockerfile takes the version as a build arg.</p>
+<p>The Makefile does this automatically using <code>git describe</code> output (<code>-trimpath</code> and <code>-ldflags="-s -w …"</code>, override <code>GO_LDFLAGS=""</code> for debug symbols); override the version with <code>make build VERSION=v1.2.3</code>. The Dockerfile takes the version as a build arg.</p>
 <p>The CLI's <code>lg-cli version</code> subcommand reads <code>main.Version</code>, set via <code>-X main.Version=v1.2.3</code>. The Makefile handles both.</p>
 <h2 id="releasing">Releasing<a class="headerlink" href="#releasing" title="Permanent link">&para;</a></h2>
 <p>This project uses GitHub Actions for releases. The shape (subject to change — read <code>.github/workflows/release.yaml</code> for the truth):</p>
