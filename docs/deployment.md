@@ -302,13 +302,13 @@ Concretely, for `N` replicas and `M` routers:
 | N replicas, no Redis      | **N every 60 s**       |
 | N replicas, shared Redis  | 1 every 60 s           |
 
-The startup behaviour matches: there is no boot-time per-router probe goroutine. The first probe for a given router fires on the first 60-second tick after the leader-of-the-moment elects itself via Redis, which prevents an N×M login storm during rolling updates.
+The startup behaviour matches: on startup each replica immediately runs one coordinated sweep across all routers with bounded concurrency (instead of waiting 60 seconds for the first ticker). When uncoordinated (`redis.enabled: false`), every replica probes right away. When coordinated (`redis.enabled: true`), the replica that wins a router's `SETNX` lease probes that router immediately and publishes the outcome, while losing replicas skip probing and immediately adopt already-published peer state from Redis — eliminating the 60-second warmup without triggering an N×M login storm during rolling updates.
 
 Operational implications:
 
 * **Always point all replicas at the same Redis instance / DB.** Different `/N` slot per *deployment*, but the same slot within one deployment.
 * **Redis outages degrade gracefully.** A lease-acquire or state-read error is logged at `WARN` on the `health` component and the replica probes locally for that tick. Health is never wrong; it can only fall back to "every replica probes every router" for the duration of the Redis outage.
-* **gRPC health status is still per-process.** Each replica answers `/grpc.health.v1.Health/Check` from its own in-memory state, which is updated by the loop above. A replica that has only just started will report `NOT_SERVING` for each router until it has either won a lease or read a peer's state — typically within one 60-second tick.
+* **gRPC health status is still per-process.** Each replica answers `/grpc.health.v1.Health/Check` from its own in-memory state, which is updated by the loop above. On startup it immediately runs a coordinated sweep: an uncoordinated replica or lease winner probes right away, while a follower adopts any peer state already published in Redis (or waits up to one 60-second tick if no peer has published yet).
 * **Kubernetes `livenessProbe` and `readinessProbe` are unaffected.** The service-level health endpoint goes `SERVING` immediately at startup; only the per-router sub-statuses depend on the coordination loop.
 
 If you need leader-election semantics stronger than a SETNX lease (e.g. fencing, leader monitoring, fairness), put a different prober binary in front and have the looking-glass replicas read state only. For the typical "N stateless replicas behind a Service" topology the Redis lease is sufficient.

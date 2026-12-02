@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -29,6 +30,8 @@ var Health = grpchealth.NewStaticChecker(lookingglassconnect.LookingGlassService
 const maxRequestBytes = 1 << 20
 
 var healthcheckInterval = time.Minute
+
+const maxConcurrentProbes = 16
 
 // Mux mounts the microversioned LookingGlassService and the unversioned gRPC
 // health endpoint onto mux, marks the service as Serving, and launches the
@@ -70,8 +73,35 @@ func newServer(svc lookingglassconnect.LookingGlassServiceHandler) *connect.Serv
 	return server
 }
 
-// healthcheck runs one [probeRouterOnce] sweep per minute over rts
-// and returns when ctx is cancelled.
+// sweepRouters runs one [probeRouterOnce] pass over rts with bounded concurrency.
+func sweepRouters(ctx context.Context, log *slog.Logger, rts utils.RouterMap) {
+	if len(rts) == 0 || ctx.Err() != nil {
+		return
+	}
+	sem := make(chan struct{}, maxConcurrentProbes)
+	var wg sync.WaitGroup
+	for _, r := range rts {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case sem <- struct{}{}:
+		}
+		wg.Add(1)
+		go func(ri *utils.RouterInstance) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			probeRouterOnce(ctx, log, ri)
+		}(r)
+	}
+	wg.Wait()
+}
+
+// healthcheck immediately runs a coordinated startup sweep over rts and then
+// sweeps once per [healthcheckInterval] until ctx is cancelled.
 func healthcheck(ctx context.Context, rts utils.RouterMap) {
 	log := logging.Component("health")
 	if healthRedis != nil {
@@ -82,6 +112,14 @@ func healthcheck(ctx context.Context, rts utils.RouterMap) {
 	} else {
 		log.Info("healthcheck uncoordinated; every replica probes every router")
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	log.Debug("healthcheck startup sweep", slog.Int("routers", len(rts)))
+	sweepRouters(ctx, log, rts)
+	if ctx.Err() != nil {
+		return
+	}
 	ticker := time.NewTicker(healthcheckInterval)
 	defer ticker.Stop()
 	for {
@@ -90,33 +128,30 @@ func healthcheck(ctx context.Context, rts utils.RouterMap) {
 			return
 		case <-ticker.C:
 			log.Debug("healthcheck tick", slog.Int("routers", len(rts)))
-			for _, r := range rts {
-				probeRouterOnce(ctx, log, r)
-			}
+			sweepRouters(ctx, log, rts)
 		}
 	}
 }
 
 // probeLocal performs a single local probe on r. It returns whether the probe succeeded (is healthy) and any associated error.
 func probeLocal(ctx context.Context, r *utils.RouterInstance) (bool, error) {
-	r.HealthCheck.Checked = time.Now()
 	if r.Config.HasSSHCredentials() {
 		probeErr := r.Healthcheck(ctx)
 		healthy := probeErr == nil
 		if !healthy && bmp.IsBMPActive(ctx, healthRedis, r.Config.Name) {
-			r.HealthCheck.Healthy = true
+			r.HealthCheck.Set(true, time.Now())
 			return true, nil
 		}
-		// r.HealthCheck.Healthy is already set by r.Healthcheck()
+		// r.HealthCheck is already updated by r.Healthcheck()
 		return healthy, probeErr
 	}
 
 	// No SSH credentials configured. We rely solely on BMP activity.
 	if bmp.IsBMPActive(ctx, healthRedis, r.Config.Name) {
-		r.HealthCheck.Healthy = true
+		r.HealthCheck.Set(true, time.Now())
 		return true, nil
 	}
-	r.HealthCheck.Healthy = false
+	r.HealthCheck.Set(false, time.Now())
 	return false, errors.New("no SSH credentials configured and BMP is inactive")
 }
 
@@ -127,13 +162,22 @@ func probeLocal(ctx context.Context, r *utils.RouterInstance) (bool, error) {
 // locally. The resulting Healthy bit is applied to r's
 // [utils.HealthCheck] record and the gRPC health checker.
 func probeRouterOnce(ctx context.Context, log *slog.Logger, r *utils.RouterInstance) {
-	prev := r.HealthCheck.Healthy
+	prev, _ := r.HealthCheck.Snapshot()
 
 	leased, err := tryAcquireHealthLease(ctx, r.Config.Name)
 	if err != nil {
 		log.Warn("healthcheck lease acquire failed; probing locally",
 			slog.String("router", r.Config.Name),
 			slog.Any("err", err))
+		probeStart := time.Now()
+		healthy, probeErr := probeLocal(ctx, r)
+		probeDur := time.Since(probeStart)
+		log.Debug("healthcheck fallback probe complete",
+			slog.String("router", r.Config.Name),
+			slog.Duration("duration", probeDur),
+			slog.Bool("healthy", healthy))
+		applyHealthTransition(log, r, prev, healthy, probeErr, "fallback")
+		return
 	}
 
 	if healthRedis == nil || leased {
@@ -188,8 +232,7 @@ func probeRouterOnce(ctx context.Context, log *slog.Logger, r *utils.RouterInsta
 		slog.String("peer", state.Source),
 		slog.Bool("healthy", state.Healthy),
 		slog.Time("checked", state.Checked))
-	r.HealthCheck.Healthy = state.Healthy
-	r.HealthCheck.Checked = state.Checked
+	r.HealthCheck.Set(state.Healthy, state.Checked)
 	applyHealthTransition(log, r, prev, state.Healthy, nil, "peer:"+state.Source)
 }
 

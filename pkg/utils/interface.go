@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -46,10 +47,26 @@ type RouterInstance struct {
 
 // HealthCheck records the outcome of the most recent reachability probe.
 type HealthCheck struct {
+	mu sync.RWMutex
 	// Checked is the timestamp of the last completed probe attempt.
 	Checked time.Time
 	// Healthy reports whether the last probe completed without an SSH error.
 	Healthy bool
+}
+
+// Snapshot returns a race-free copy of the latest health state and probe timestamp.
+func (h *HealthCheck) Snapshot() (healthy bool, checked time.Time) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.Healthy, h.Checked
+}
+
+// Set atomically updates the health state and probe timestamp.
+func (h *HealthCheck) Set(healthy bool, checked time.Time) {
+	h.mu.Lock()
+	h.Healthy = healthy
+	h.Checked = checked
+	h.mu.Unlock()
 }
 
 // exec runs cmd over the transport of the router's template: NETCONF when
@@ -79,12 +96,7 @@ func (rt *RouterInstance) execStream(ctx context.Context, cmd []string, onChunk 
 // router it also opens and closes a NETCONF session.
 func (rt *RouterInstance) Healthcheck(ctx context.Context) error {
 	_, err := rt.exec(ctx, []string{})
-	rt.HealthCheck.Checked = time.Now()
-	if err == nil {
-		rt.HealthCheck.Healthy = true
-	} else {
-		rt.HealthCheck.Healthy = false
-	}
+	rt.HealthCheck.Set(err == nil, time.Now())
 	return err
 }
 

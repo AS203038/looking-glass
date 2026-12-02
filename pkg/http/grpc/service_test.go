@@ -1802,6 +1802,7 @@ func TestBGPPeerRoutesStreamBMPAndCancelFreesPool(t *testing.T) {
 	mux := http.NewServeMux()
 	done := Mux(ctx, mux, rts)
 	t.Cleanup(func() { cancel(); <-done })
+	waitForInitialHealthcheck(t, rts...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -2015,6 +2016,7 @@ func TestStreamingMidCommandIncrementalParsedDelivery(t *testing.T) {
 	mux := http.NewServeMux()
 	done := Mux(ctx, mux, rts)
 	t.Cleanup(func() { cancel(); <-done })
+	waitForInitialHealthcheck(t, rts...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
