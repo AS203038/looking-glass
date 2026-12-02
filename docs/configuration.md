@@ -103,6 +103,7 @@ The listener serves *all* HTTP surfaces from this one port:
 * `/grpc.health.v1.Health/*` — gRPC health protocol
 * `/_app/env.js` — WebUI runtime-config injector
 * `/.well-known/security.txt` — only when `security.txt.enabled`
+* `/.well-known/bgp-communities.json` — RFC 7951 YANG JSON when `communities.publish.enabled`
 * `/*` — embedded SvelteKit static bundle
 
 There is no way to disable the WebUI mount independently of the gRPC mount; toggle `web.enabled` instead.
@@ -291,6 +292,51 @@ security.txt:
 ```
 
 All fields are rendered verbatim, one per line, in the order shown in `utils.SecurityTxtConfig.String`. Empty fields still emit blank values to keep the document shape deterministic.
+
+## `communities` (BGP community decoding, discovery & publishing)
+
+Supports `draft-ietf-grow-yang-bgp-communities-10` community definitions across a local YAML/JSON repository, built-in IANA well-known communities, RPKI CDR objects/feeds, and HTTP `/.well-known/bgp-communities.json` discovery.
+
+```yaml
+communities:
+  enabled: true
+  local_dir: "/etc/looking-glass/communities"
+  files: []
+  refresh_interval: "5m"
+  well_known_iana: true
+  rpki_cdr:
+    enabled: false
+    feed_url: ""
+    feed_file: ""
+    cdr_dir: ""
+    refresh_interval: "30m"
+  well_known_http:
+    enabled: false
+    domains:
+      64497: "example.net"
+    resolver: "none" # none | peeringdb | rdap
+    cache_ttl: "6h"
+    negative_ttl: "1h"
+  publish:
+    enabled: false
+    source_file: ""
+    asn: 0
+```
+
+| Key | Type | Default | Notes |
+| --- | --- | ------- | ----- |
+| `enabled` | bool | `true` | Enables BGP community decoding. |
+| `local_dir` | string | `""` | Directory of `*.yaml`, `*.yml`, and `*.json` draft-10 files (highest precedence; allows private ASNs). |
+| `files` | list | `[]` | Explicit list of local draft-10 YAML/JSON files. |
+| `refresh_interval` | duration | `0` | Periodic reload interval for local files. |
+| `well_known_iana` | bool | `true` | Built-in RFC/IANA well-known communities (`BLACKHOLE`, `NO_EXPORT`, `GRACEFUL_SHUTDOWN`, etc.). |
+| `rpki_cdr.enabled` | bool | `false` | Enables RPKI Community Definition Reference (CDR) discovery. |
+| `rpki_cdr.feed_url` / `feed_file` | string | `""` | Relying Party JSON CDR export URL or file. |
+| `rpki_cdr.cdr_dir` | string | `""` | Directory of signed `.cdr` DER/CMS files. |
+| `well_known_http.enabled` | bool | `false` | Enables HTTPS `/.well-known/bgp-communities.json` probing for public ASNs. |
+| `well_known_http.domains` | map | `{}` | Explicit `ASN -> hostname/URL` overrides. |
+| `well_known_http.resolver` | string | `"none"` | Optional automatic website lookup (`none`, `peeringdb`, `rdap`). |
+| `publish.enabled` | bool | `false` | Serves the chosen local definition at `/.well-known/bgp-communities.json` (`application/yang-data+json`). |
 
 ## Router templates
 

@@ -3,6 +3,8 @@
 	import { formatBgpAge } from '$lib/bgp';
 	import { computeVirtualWindow } from '$lib/virtual';
 	import { pivotQuery } from '$lib/stores/query';
+	import { communityDisplayMode, communitySearchText } from '$lib/stores/communities';
+	import CommunityChip from '$lib/components/CommunityChip.svelte';
 
 	interface Props {
 		paths: Pb.BGPPaths;
@@ -27,6 +29,7 @@
 	}
 
 	const rawRows = $derived(paths.paths ?? []);
+	const commMeta = $derived(paths.communityMetadata ?? {});
 	const hasOrigin = $derived(rawRows.some((p) => !!p.origin));
 	const hasAge = $derived(rawRows.some((p) => p.ageSeconds > 0n));
 
@@ -39,8 +42,12 @@
 			if (p.peerIp?.toLowerCase().includes(q)) return true;
 			if (p.peerAsn && String(p.peerAsn).includes(q)) return true;
 			if ((p.asPath ?? []).some((asn) => String(asn).includes(q))) return true;
-			if ((p.communities ?? []).some((c) => c.toLowerCase().includes(q))) return true;
-			if ((p.largeCommunities ?? []).some((c) => c.toLowerCase().includes(q))) return true;
+			if ((p.communities ?? []).some((c) => communitySearchText(c, commMeta[c]).includes(q))) {
+				return true;
+			}
+			if ((p.largeCommunities ?? []).some((c) => communitySearchText(c, commMeta[c]).includes(q))) {
+				return true;
+			}
 			return false;
 		});
 	});
@@ -111,13 +118,44 @@
 			{rawRows.length} path{rawRows.length === 1 ? '' : 's'}
 		{/if}
 	</span>
-	<input
-		type="search"
-		placeholder="Filter prefix, ASN, community…"
-		aria-label="Filter BGP paths"
-		bind:value={searchQuery}
-		class="lg-input w-56 !py-1 font-mono text-xs"
-	/>
+	<div class="flex flex-wrap items-center gap-2">
+		<div
+			class="inline-flex overflow-hidden rounded-md border"
+			style="border-color: var(--color-border);"
+			role="group"
+			aria-label="Community display mode"
+		>
+			<button
+				type="button"
+				class="px-2 py-0.5 text-[11px]"
+				class:font-semibold={$communityDisplayMode === 'decoded'}
+				style:background-color={$communityDisplayMode === 'decoded'
+					? 'var(--color-bg-inset)'
+					: 'transparent'}
+				onclick={() => communityDisplayMode.set('decoded')}
+			>
+				Decoded
+			</button>
+			<button
+				type="button"
+				class="px-2 py-0.5 text-[11px]"
+				class:font-semibold={$communityDisplayMode === 'raw'}
+				style:background-color={$communityDisplayMode === 'raw'
+					? 'var(--color-bg-inset)'
+					: 'transparent'}
+				onclick={() => communityDisplayMode.set('raw')}
+			>
+				Raw
+			</button>
+		</div>
+		<input
+			type="search"
+			placeholder="Filter prefix, ASN, community…"
+			aria-label="Filter BGP paths"
+			bind:value={searchQuery}
+			class="lg-input w-56 !py-1 font-mono text-xs"
+		/>
+	</div>
 </div>
 
 <div
@@ -241,48 +279,32 @@
 						{#if (p.communities ?? []).length === 0 && (p.largeCommunities ?? []).length === 0}
 							<span style="color: var(--color-fg-subtle);">—</span>
 						{:else if win.virtualized}
-							<span
-								class="inline-block max-w-full truncate align-bottom"
-								title={[...(p.communities ?? []), ...(p.largeCommunities ?? [])].join(' ')}
-							>
-								{#each p.communities ?? [] as c, ci (ci)}{#if ci > 0}<span> </span>{/if}<button
-										type="button"
-										class="lg-badge !px-1.5 !py-0 text-[10px] hover:underline"
-										title={`Pivot: bgp_community ${c}`}
-										onclick={() => pivotQuery({ command: 'bgp_community', parameter: c })}
-									>
-										{c}
-									</button>{/each}{#each p.largeCommunities ?? [] as c, ci (ci)}{#if ci > 0 || (p.communities ?? []).length > 0}<span>
-										</span>{/if}<button
-										type="button"
-										class="lg-badge lg-badge-info !px-1.5 !py-0 text-[10px] hover:underline"
-										title={`Pivot: bgp_community ${c}`}
-										onclick={() => pivotQuery({ command: 'bgp_community', parameter: c })}
-									>
-										{c}
-									</button>{/each}
+							<span class="inline-block max-w-full truncate align-bottom">
+								{#each p.communities ?? [] as c, ci (ci)}{#if ci > 0}<span>
+										</span>{/if}<CommunityChip
+										raw={c}
+										meta={commMeta[c]}
+										mode={$communityDisplayMode}
+									/>{/each}{#each p.largeCommunities ?? [] as c, ci (ci)}{#if ci > 0 || (p.communities ?? []).length > 0}<span>
+										</span>{/if}<CommunityChip
+										raw={c}
+										isLarge={true}
+										meta={commMeta[c]}
+										mode={$communityDisplayMode}
+									/>{/each}
 							</span>
 						{:else}
 							<span class="inline-flex flex-wrap gap-1">
 								{#each p.communities ?? [] as c, ci (ci)}
-									<button
-										type="button"
-										class="lg-badge !px-1.5 !py-0 text-[10px] hover:underline"
-										title={`Pivot: bgp_community ${c}`}
-										onclick={() => pivotQuery({ command: 'bgp_community', parameter: c })}
-									>
-										{c}
-									</button>
+									<CommunityChip raw={c} meta={commMeta[c]} mode={$communityDisplayMode} />
 								{/each}
 								{#each p.largeCommunities ?? [] as c, ci (ci)}
-									<button
-										type="button"
-										class="lg-badge lg-badge-info !px-1.5 !py-0 text-[10px] hover:underline"
-										title={`Pivot: bgp_community ${c}`}
-										onclick={() => pivotQuery({ command: 'bgp_community', parameter: c })}
-									>
-										{c}
-									</button>
+									<CommunityChip
+										raw={c}
+										isLarge={true}
+										meta={commMeta[c]}
+										mode={$communityDisplayMode}
+									/>
 								{/each}
 							</span>
 						{/if}

@@ -14,14 +14,15 @@ import (
 
 // globalOpts holds flags that apply to every subcommand.
 type globalOpts struct {
-	IndexURL   string
-	Output     string // pretty | json | raw
-	Timeout    time.Duration
-	NoColor    bool
-	ForceColor bool
-	Quiet      bool
-	Verbose    bool
-	Update     bool
+	IndexURL       string
+	Output         string // pretty | json | raw
+	Timeout        time.Duration
+	NoColor        bool
+	ForceColor     bool
+	Quiet          bool
+	Verbose        bool
+	Update         bool
+	RawCommunities bool
 }
 
 var opts = &globalOpts{}
@@ -94,6 +95,9 @@ Router argument accepts:
 		"verbose diagnostics to stderr")
 	root.PersistentFlags().BoolVarP(&opts.Update, "update", "u", false,
 		"force update of locally cached data (index and routers)")
+	root.PersistentFlags().BoolVar(&opts.RawCommunities, "raw-communities",
+		envOr("LG_RAW_COMMUNITIES", "") != "",
+		"display raw numeric BGP communities instead of decoded labels (env: LG_RAW_COMMUNITIES)")
 
 	root.AddCommand(
 		newInstancesCmd(),

@@ -1,10 +1,18 @@
 import { fromJson } from '@bufbuild/protobuf';
 import { fireEvent, render } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
+import { _resetCommunitiesStore } from '$lib/stores/communities';
+import { _resetQuery, command, parameter } from '$lib/stores/query';
+import { get } from 'svelte/store';
 import BGPPathsView from './BGPPathsView.svelte';
 
 describe('BGPPathsView', () => {
+	beforeEach(() => {
+		_resetCommunitiesStore();
+		_resetQuery();
+	});
+
 	it('renders duplicate communities without key collisions and shows origin and age', () => {
 		const paths = fromJson(Pb.BGPPathsSchema, {
 			paths: [
@@ -40,5 +48,83 @@ describe('BGPPathsView', () => {
 		});
 		await fireEvent.click(getByRole('button', { name: 'Load more routes' }));
 		expect(onLoadMore).toHaveBeenCalledOnce();
+	});
+
+	it('decodes communities by default, keeps unknown raw, supports Decoded/Raw toggle, filter, popover, and raw pivot', async () => {
+		const paths = fromJson(Pb.BGPPathsSchema, {
+			paths: [
+				{
+					prefix: '203.0.113.0/24',
+					nexthop: '192.0.2.1',
+					communities: ['65535:666', '64499:77'],
+					largeCommunities: ['64497:4:64496']
+				},
+				{
+					prefix: '198.51.100.0/24',
+					nexthop: '192.0.2.2',
+					communities: ['64499:88']
+				}
+			],
+			communityMetadata: {
+				'65535:666': {
+					raw: '65535:666',
+					name: 'BLACKHOLE',
+					displayLabel: 'BLACKHOLE',
+					category: 'COMMUNITY_CATEGORY_ACTION',
+					description: 'Discard traffic',
+					ownerAsn: 65535,
+					ownerOrg: 'IANA',
+					sourceKind: 'COMMUNITY_SOURCE_KIND_WELL_KNOWN',
+					type: 'COMMUNITY_TYPE_REGULAR'
+				},
+				'64497:4:64496': {
+					raw: '64497:4:64496',
+					name: 'RFC8195-NOEXPORT-ASN',
+					displayLabel: 'ASN-No-Export: 64496',
+					category: 'COMMUNITY_CATEGORY_ACTION',
+					description: 'Do not export route to ASN',
+					fields: [
+						{ name: 'Function', rawValue: '4', description: 'ASN-No-Export' },
+						{ name: 'ASN', rawValue: '64496', description: '64496' }
+					],
+					ownerAsn: 64497,
+					ownerOrg: 'Example.net',
+					sourceUri: 'https://example.net/peering/communities',
+					sourceKind: 'COMMUNITY_SOURCE_KIND_LOCAL',
+					type: 'COMMUNITY_TYPE_LARGE'
+				}
+			}
+		});
+
+		const { container, getByRole, getByLabelText, queryByRole } = render(BGPPathsView, { paths });
+		const decodedText = container.textContent!.replace(/\s+/g, ' ');
+		expect(decodedText).toContain('BLACKHOLE');
+		expect(decodedText).toContain('ASN-No-Export: 64496');
+		expect(decodedText).toContain('64499:77');
+
+		// Hover opens rich decode popover with field breakdown and provenance.
+		const largeBtn = getByRole('button', { name: /ASN-No-Export: 64496/ });
+		await fireEvent.mouseEnter(largeBtn);
+		const tooltip = getByRole('tooltip');
+		expect(tooltip.textContent).toContain('Do not export route to ASN');
+		expect(tooltip.textContent).toContain('Function');
+		expect(tooltip.textContent).toContain('Example.net');
+
+		// Click still pivots with the raw numeric value.
+		await fireEvent.click(largeBtn);
+		expect(get(command)).toBe('bgp_community');
+		expect(get(parameter)).toBe('64497:4:64496');
+
+		// Filter matches decoded meaning ("blackhole") and hides unrelated path.
+		const filterInput = getByLabelText('Filter BGP paths');
+		await fireEvent.input(filterInput, { target: { value: 'blackhole' } });
+		expect(container.textContent).toContain('203.0.113.0/24');
+		expect(container.textContent).not.toContain('198.51.100.0/24');
+
+		// Toggle to Raw shows numeric communities instead of decoded labels.
+		await fireEvent.click(getByRole('button', { name: 'Raw' }));
+		expect(container.textContent).toContain('65535:666');
+		expect(container.textContent).toContain('64497:4:64496');
+		expect(queryByRole('tooltip')).toBeTruthy();
 	});
 });

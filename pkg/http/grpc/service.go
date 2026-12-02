@@ -427,6 +427,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 	var cached pb.BGPRouteResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
+		enrichBGPPaths(ctx, cached.GetParsed())
 		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
@@ -449,6 +450,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 			ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 		}
 		rpcCacheSet(ctx, key, resp)
+		enrichBGPPaths(ctx, resp.Parsed)
 		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
@@ -470,6 +472,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 		resp.Parsed = bp
 	}
 	rpcCacheSet(ctx, key, resp)
+	enrichBGPPaths(ctx, resp.Parsed)
 	logRPCOK(tag, start, raw, pr)
 	return resp, nil
 }
@@ -539,6 +542,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 	var cached pb.BGPPeerRoutesResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
+		enrichBGPPaths(ctx, cached.GetParsed())
 		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
@@ -584,6 +588,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 			NextPageToken: nextPageToken,
 		}
 		rpcCacheSet(ctx, key, resp)
+		enrichBGPPaths(ctx, resp.Parsed)
 		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
@@ -616,6 +621,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 		resp.Parsed = bp
 	}
 	rpcCacheSet(ctx, key, resp)
+	enrichBGPPaths(ctx, resp.Parsed)
 	logRPCOK(tag, start, raw, pr)
 	return resp, nil
 }
@@ -645,6 +651,7 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 	var cached pb.BGPCommunityResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
+		enrichBGPPaths(ctx, cached.GetParsed())
 		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
@@ -667,6 +674,7 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 			ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 		}
 		rpcCacheSet(ctx, key, resp)
+		enrichBGPPaths(ctx, resp.Parsed)
 		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
@@ -688,6 +696,7 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 		resp.Parsed = bp
 	}
 	rpcCacheSet(ctx, key, resp)
+	enrichBGPPaths(ctx, resp.Parsed)
 	logRPCOK(tag, start, raw, pr)
 	return resp, nil
 }
@@ -716,6 +725,7 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 	var cached pb.BGPLargeCommunityResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
+		enrichBGPPaths(ctx, cached.GetParsed())
 		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
@@ -738,6 +748,7 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 			ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 		}
 		rpcCacheSet(ctx, key, resp)
+		enrichBGPPaths(ctx, resp.Parsed)
 		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
@@ -759,6 +770,7 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 		resp.Parsed = bp
 	}
 	rpcCacheSet(ctx, key, resp)
+	enrichBGPPaths(ctx, resp.Parsed)
 	logRPCOK(tag, start, raw, pr)
 	return resp, nil
 }
@@ -783,6 +795,7 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 	var cached pb.BGPASPathResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
+		enrichBGPPaths(ctx, cached.GetParsed())
 		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
@@ -805,6 +818,7 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 			ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 		}
 		rpcCacheSet(ctx, key, resp)
+		enrichBGPPaths(ctx, resp.Parsed)
 		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
@@ -826,6 +840,7 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 		resp.Parsed = bp
 	}
 	rpcCacheSet(ctx, key, resp)
+	enrichBGPPaths(ctx, resp.Parsed)
 	logRPCOK(tag, start, raw, pr)
 	return resp, nil
 }

@@ -1,9 +1,36 @@
+# Version control, CI, editor, and agent metadata
 .git
+.gitignore
+.github
+.devcontainer
+.vscode
+.agents
+.clinerules
+.opencode
+memory-bank
 .DS_Store
+
+# Secrets and local configuration
 .env
 .env.*
 !.env.example
+config.yaml
+id_*
+*.pem
+*.key
 
+# Local binaries and test/coverage artifacts
+/looking-glass
+/lg-cli
+/server
+/cli
+coverage.out
+*.out
+*.test
+**/*_test.go
+**/testdata
+
+# Dependency and build caches
 **/node_modules
 **/.pnpm-store
 **/dist
@@ -11,9 +38,22 @@ protobuf/buf-*
 webui/build
 webui/.svelte-kit
 webui/package
-
-config.yaml
-!config.yaml.example
-
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Generated protobuf files (regenerated cleanly in buf-builder)
+protobuf/**/*.pb.go
+protobuf/**/*_pb.ts
+protobuf/**/lookingglassconnect
+protobuf/versionintercept
+
+# Documentation and non-server files
+docs
+README.md
+webui/README.md
+mkdocs.yml
+Makefile
+LICENSE
+public_index.yaml
+example.config.yaml
+cmd/cli

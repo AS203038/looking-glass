@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/bmp"
+	"github.com/AS203038/looking-glass/pkg/communities"
 	"github.com/AS203038/looking-glass/pkg/http/grpc"
 	"github.com/AS203038/looking-glass/pkg/http/webui"
 	"github.com/AS203038/looking-glass/pkg/logging"
@@ -60,7 +61,9 @@ func loggingHandler(h http.Handler) http.Handler {
 
 		wr := &httpwriter{ResponseWriter: w}
 		v := utils.Version()
-		staticCacheable := (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path != "/_app/env.js"
+		staticCacheable := (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			r.URL.Path != "/_app/env.js" &&
+			r.URL.Path != "/.well-known/bgp-communities.json"
 		if staticCacheable && v != "untracked" && r.Header.Get("If-None-Match") == v {
 			wr.WriteHeader(http.StatusNotModified)
 		} else {
@@ -168,6 +171,7 @@ func sanitizeRedisParseErr(err error) error {
 func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap, webfs fs.FS) error {
 	log := logging.Component("http")
 
+	var redisClient *redis.Client
 	if cfg.Redis.Enabled {
 		opts, err := redis.ParseURL(cfg.Redis.URI)
 		if err != nil {
@@ -176,8 +180,8 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 				slog.Any("err", sanitizeRedisParseErr(err)))
 		} else {
 			log.Info("connecting to redis", slog.String("uri", redactRedisURI(cfg.Redis.URI)))
-			client := redis.NewClient(opts)
-			grpc.SetRedis(client)
+			redisClient = redis.NewClient(opts)
+			grpc.SetRedis(redisClient)
 			ttl, perr := time.ParseDuration(cfg.Redis.TTL)
 			if perr != nil {
 				log.Warn("ttl parse failed; using default",
@@ -186,17 +190,43 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 					slog.Any("err", perr))
 				ttl = 60 * time.Second
 			}
-			grpc.SetRPCCache(client, ttl)
+			grpc.SetRPCCache(redisClient, ttl)
 
 			if cfg.Bmp.Enabled {
 				listen := cfg.Bmp.Listen
 				if listen == "" {
 					listen = ":11019"
 				}
-				_ = bmp.StartBMPListener(ctx, listen, client, rts)
+				_ = bmp.StartBMPListener(ctx, listen, redisClient, rts)
 			}
 		}
 	}
+
+	commResolver := communities.NewResolver(communities.Options{
+		Enabled:         cfg.Communities.IsEnabled(),
+		LocalDir:        cfg.Communities.LocalDir,
+		Files:           cfg.Communities.Files,
+		RefreshInterval: cfg.Communities.RefreshInterval,
+		WellKnownIANA:   cfg.Communities.IsWellKnownIANAEnabled(),
+		RPKICDR: communities.RPKICDROptions{
+			Enabled:         cfg.Communities.RPKICDR.Enabled,
+			FeedURL:         cfg.Communities.RPKICDR.FeedURL,
+			FeedFile:        cfg.Communities.RPKICDR.FeedFile,
+			CDRDir:          cfg.Communities.RPKICDR.CDRDir,
+			RefreshInterval: cfg.Communities.RPKICDR.RefreshInterval,
+		},
+		WellKnownHTTP: communities.WellKnownHTTPOptions{
+			Enabled:     cfg.Communities.WellKnownHTTP.Enabled,
+			Domains:     cfg.Communities.WellKnownHTTP.Domains,
+			Resolver:    cfg.Communities.WellKnownHTTP.Resolver,
+			CacheTTL:    cfg.Communities.WellKnownHTTP.CacheTTL,
+			NegativeTTL: cfg.Communities.WellKnownHTTP.NegativeTTL,
+		},
+	}, redisClient)
+	if cfg.Communities.IsEnabled() {
+		commResolver.StartRefreshLoop(ctx)
+	}
+	grpc.SetCommunityResolver(commResolver)
 
 	mux := http.NewServeMux()
 	if cfg.Grpc.Enabled {
@@ -204,6 +234,13 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 	}
 	if cfg.SecurityTxt.Enabled {
 		mux.Handle("/.well-known/security.txt", SecurityTxtInjector(cfg.SecurityTxt))
+	}
+	if cfg.Communities.IsEnabled() && cfg.Communities.Publish.Enabled {
+		mux.Handle("/.well-known/bgp-communities.json", communities.PublishHandler(commResolver, communities.PublishConfig{
+			Enabled:    cfg.Communities.Publish.Enabled,
+			SourceFile: cfg.Communities.Publish.SourceFile,
+			ASN:        cfg.Communities.Publish.ASN,
+		}))
 	}
 	if cfg.Web.Enabled {
 		mux.Handle("/_app/env.js", webui.ConfigInjector(cfg.Web))

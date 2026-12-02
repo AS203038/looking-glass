@@ -8,7 +8,7 @@ For an architectural overview, read [architecture.md](./architecture.md) first.
 
 | Tool        | Purpose                          | Version            |
 | ----------- | -------------------------------- | ------------------ |
-| Go          | Backend                          | 1.25+              |
+| Go          | Backend                          | 1.26+              |
 | Node.js     | WebUI build / dev server         | 22.17+ (26.x LTS recommended) |
 | pnpm        | WebUI package manager (workspace) | 11.x               |
 | `buf`       | Protobuf codegen                  | latest             |
@@ -62,7 +62,7 @@ air -c .air.toml     # if you write one; the project doesn't ship a default
 ### Frontend only
 
 ```bash
-make dev-webui       # cd webui && pnpm run dev
+make dev-webui       # pnpm --dir webui run dev
 ```
 
 Vite serves the UI on <http://localhost:5173/> with HMR. To make it talk to your local backend, add to `config.yaml`:
@@ -137,7 +137,7 @@ The service stays at `v0` — we treat it as field-additive indefinitely. Removi
 ```bash
 make test            # Runs Go standard tests, all fuzzers sequentially and the webui tests
 make test-fuzz       # Runs all Go fuzzers sequentially
-make test-cover      # Runs Go standard tests with coverage
+make test-cover      # Runs Go standard tests with coverage (writes coverage.out)
 ```
 
 By default, each Go fuzzer runs for `250000x` executions during `make test` or `make test-fuzz`. You can customize this budget using an execution count or duration by setting the `FUZZTIME` variable (e.g., `make test FUZZTIME=50000x` or `make test-fuzz FUZZTIME=5s`). In CI, PR checks cache the generated fuzz corpus (`$(go env GOCACHE)/fuzz`) across runs and [`.github/workflows/fuzz.yaml`](../.github/workflows/fuzz.yaml) runs a nightly deep-fuzz sweep at `2000000x` per target.
@@ -164,10 +164,10 @@ Keep a component test next to the component (`Foo.svelte` → `Foo.test.ts`). Mo
 
 ### CI parity
 
-The full pre-push sequence is `make check`, which runs `make lint test`. Match what CI runs locally by sticking with `make` targets.
+The full pre-push sequence is `make check`, which runs `make fmt-check lint test` (`gofmt`/`buf format` checks, `go vet`, WebUI lint + `svelte-check`, `buf lint`, and all Go, fuzz, and WebUI tests). Match what CI runs locally by sticking with `make` targets.
 
 ```bash
-make check           # lint + test
+make check           # fmt-check + lint + test
 ```
 
 ## Project layout
@@ -250,7 +250,7 @@ go build -ldflags "-X github.com/AS203038/looking-glass/pkg/utils.release=v1.2.3
   -o looking-glass ./cmd/server
 ```
 
-The Makefile does this automatically using `git describe` output; override with `make build VERSION=v1.2.3`. The Dockerfile takes the version as a build arg.
+The Makefile does this automatically using `git describe` output (`-trimpath` and `-ldflags="-s -w …"`, override `GO_LDFLAGS=""` for debug symbols); override the version with `make build VERSION=v1.2.3`. The Dockerfile takes the version as a build arg.
 
 The CLI's `lg-cli version` subcommand reads `main.Version`, set via `-X main.Version=v1.2.3`. The Makefile handles both.
 

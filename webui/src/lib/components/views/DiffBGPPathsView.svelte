@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { Pb } from '$lib/grpc';
 	import { computeVirtualWindow } from '$lib/virtual';
+	import { communityDisplayMode, diffCommunities } from '$lib/stores/communities';
+	import CommunityChip from '$lib/components/CommunityChip.svelte';
 	import Check from '@lucide/svelte/icons/check';
 
 	interface Props {
@@ -35,10 +37,18 @@
 		return parts.join(' ') || '—';
 	}
 
-	function formatCommunities(p?: Pb.BGPPath): string[] {
+	function formatCommunities(p?: Pb.BGPPath): { raw: string; isLarge: boolean }[] {
 		if (!p) return [];
-		return [...(p.communities ?? []), ...(p.largeCommunities ?? [])];
+		return [
+			...(p.communities ?? []).map((raw) => ({ raw, isLarge: false })),
+			...(p.largeCommunities ?? []).map((raw) => ({ raw, isLarge: true }))
+		];
 	}
+
+	const commMeta = $derived({
+		...(oldPaths.communityMetadata ?? {}),
+		...(newPaths.communityMetadata ?? {})
+	});
 
 	const rows = $derived.by(() => {
 		const map = new Map<string, DiffPath>();
@@ -105,6 +115,42 @@
 </script>
 
 <div
+	class="flex items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
+	style="border-color: var(--color-border); color: var(--color-fg-muted);"
+>
+	<span>{rows.length} path{rows.length === 1 ? '' : 's'}</span>
+	<div
+		class="inline-flex overflow-hidden rounded-md border"
+		style="border-color: var(--color-border);"
+		role="group"
+		aria-label="Community display mode"
+	>
+		<button
+			type="button"
+			class="px-2 py-0.5 text-[11px]"
+			class:font-semibold={$communityDisplayMode === 'decoded'}
+			style:background-color={$communityDisplayMode === 'decoded'
+				? 'var(--color-bg-inset)'
+				: 'transparent'}
+			onclick={() => communityDisplayMode.set('decoded')}
+		>
+			Decoded
+		</button>
+		<button
+			type="button"
+			class="px-2 py-0.5 text-[11px]"
+			class:font-semibold={$communityDisplayMode === 'raw'}
+			style:background-color={$communityDisplayMode === 'raw'
+				? 'var(--color-bg-inset)'
+				: 'transparent'}
+			onclick={() => communityDisplayMode.set('raw')}
+		>
+			Raw
+		</button>
+	</div>
+</div>
+
+<div
 	class="flex-1 overflow-auto bg-(--color-bg)"
 	bind:this={scrollEl}
 	onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
@@ -135,7 +181,9 @@
 				{@const row = r.new || r.old}
 				{@const oldComms = formatCommunities(r.old)}
 				{@const newComms = formatCommunities(r.new)}
-				{@const commsChanged = r.status === 'changed' && !listEqual(oldComms, newComms)}
+				{@const oldRawList = oldComms.map((c) => c.raw)}
+				{@const newRawList = newComms.map((c) => c.raw)}
+				{@const commsChanged = r.status === 'changed' && !listEqual(oldRawList, newRawList)}
 				<tr
 					class="border-t"
 					style="border-color: var(--color-border); height: {win.virtualized &&
@@ -204,8 +252,40 @@
 
 					<td class="min-w-0 px-3 py-1.5 align-top">
 						{#if commsChanged}
-							<div class="line-through opacity-50">{oldComms.join(' ') || '—'}</div>
-							<div class="font-bold text-(--color-success)">{newComms.join(' ') || '—'}</div>
+							{@const diff = diffCommunities(oldRawList, newRawList)}
+							{@const largeMap = new Map([...oldComms, ...newComms].map((c) => [c.raw, c.isLarge]))}
+							<span class="inline-flex flex-wrap gap-1">
+								{#each diff.removed as c, ci (`rem-${ci}`)}
+									<CommunityChip
+										raw={c}
+										isLarge={largeMap.get(c) ?? false}
+										meta={commMeta[c]}
+										mode={$communityDisplayMode}
+										diffKind="removed"
+										clickable={false}
+									/>
+								{/each}
+								{#each diff.added as c, ci (`add-${ci}`)}
+									<CommunityChip
+										raw={c}
+										isLarge={largeMap.get(c) ?? false}
+										meta={commMeta[c]}
+										mode={$communityDisplayMode}
+										diffKind="added"
+										clickable={false}
+									/>
+								{/each}
+								{#each diff.unchanged as c, ci (`unc-${ci}`)}
+									<CommunityChip
+										raw={c}
+										isLarge={largeMap.get(c) ?? false}
+										meta={commMeta[c]}
+										mode={$communityDisplayMode}
+										diffKind="unchanged"
+										clickable={false}
+									/>
+								{/each}
+							</span>
 						{:else}
 							{@const comms = formatCommunities(row)}
 							{#if comms.length === 0}
@@ -213,7 +293,13 @@
 							{:else}
 								<span class="inline-flex flex-wrap gap-1">
 									{#each comms as c, ci (ci)}
-										<span class="lg-badge !px-1.5 !py-0 text-[10px]">{c}</span>
+										<CommunityChip
+											raw={c.raw}
+											isLarge={c.isLarge}
+											meta={commMeta[c.raw]}
+											mode={$communityDisplayMode}
+											clickable={false}
+										/>
 									{/each}
 								</span>
 							{/if}

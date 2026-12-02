@@ -103,6 +103,7 @@ func newBGPPeerRoutesCmd() *cobra.Command {
 			var (
 				first     *pb.BGPPeerRoutesResponse
 				allPaths  []*pb.BGPPath
+				allMeta   map[string]*pb.BGPCommunityMeta
 				pageToken string
 			)
 			for {
@@ -122,6 +123,12 @@ func newBGPPeerRoutesCmd() *cobra.Command {
 				}
 				if resp.GetParsed() != nil {
 					allPaths = append(allPaths, resp.GetParsed().GetPaths()...)
+					for k, v := range resp.GetParsed().GetCommunityMetadata() {
+						if allMeta == nil {
+							allMeta = make(map[string]*pb.BGPCommunityMeta)
+						}
+						allMeta[k] = v
+					}
 				}
 				next := resp.GetNextPageToken()
 				if next == "" || next == pageToken {
@@ -131,7 +138,10 @@ func newBGPPeerRoutesCmd() *cobra.Command {
 			}
 			var parsed any
 			if first.GetParsed() != nil {
-				parsed = &pb.BGPPaths{Paths: allPaths}
+				parsed = &pb.BGPPaths{
+					Paths:             allPaths,
+					CommunityMetadata: allMeta,
+				}
 			}
 			return printParsedResult(
 				string(first.GetResult()), first.GetTimestamp().AsTime(),
