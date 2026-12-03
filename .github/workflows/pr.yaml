@@ -21,8 +21,10 @@ jobs:
       pull-requests: read
     outputs:
       go: ${{ steps.filter.outputs.go }}
+      proto: ${{ steps.filter.outputs.proto }}
       webui: ${{ steps.filter.outputs.webui }}
       docker: ${{ steps.filter.outputs.docker }}
+      docs: ${{ steps.filter.outputs.docs }}
       workflows: ${{ steps.filter.outputs.workflows }}
       goreleaser: ${{ steps.filter.outputs.goreleaser }}
       installer: ${{ steps.filter.outputs.installer }}
@@ -39,6 +41,9 @@ jobs:
               - 'go.sum'
               - 'protobuf/**'
               - 'Makefile'
+              - '.github/workflows/pr.yaml'
+            proto:
+              - 'protobuf/**'
               - '.github/workflows/pr.yaml'
             webui:
               - 'webui/**'
@@ -63,6 +68,11 @@ jobs:
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - '.github/workflows/pr.yaml'
+            docs:
+              - 'docs/**'
+              - 'mkdocs.yml'
+              - '.github/workflows/pr.yaml'
+              - '.github/workflows/docs.yaml'
             workflows:
               - '.github/workflows/**'
               - '.github/actions/**'
@@ -73,6 +83,26 @@ jobs:
             installer:
               - 'docs/install-cli.sh'
               - '.github/workflows/pr.yaml'
+
+  buf:
+    name: Protobuf Format, Lint & Breaking
+    needs: changes
+    if: needs.changes.outputs.proto == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Run Buf Checks
+        uses: bufbuild/buf-action@v1
+        with:
+          input: protobuf
+          push: false
+          pr_comment: false
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
   lint:
     name: Lint & Formatting
@@ -181,6 +211,8 @@ jobs:
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      coverage: ${{ steps.test.outputs.coverage }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -201,10 +233,13 @@ jobs:
         run: make generate
 
       - name: Run Go Unit Tests with Coverage
+        id: test
         run: |
           make ensure-dist
           CGO_ENABLED=1 go test -race -covermode=atomic -coverprofile=coverage.out ./...
           summary="$(go tool cover -func=coverage.out | tail -n 1)"
+          cov="$(go tool cover -func=coverage.out | awk '/^total:/ {print $NF}')"
+          echo "coverage=${cov}" >> "$GITHUB_OUTPUT"
           {
             echo "### Go Unit Test Coverage"
             echo ""
@@ -323,58 +358,145 @@ jobs:
           build-args: |
             VERSION=ci-${{ github.sha }}
 
+  docs:
+    name: Docs Build
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check mkdocs-material
+
+      - name: Build docs
+        run: mkdocs build --strict
+
+      - name: Verify static installer published
+        run: test -f ./site/install-cli.sh
+
   ci-pass:
     name: CI Pass
     if: always()
     needs:
       - changes
+      - buf
       - lint
       - webui
       - test-go
       - fuzz
       - build
       - docker
+      - docs
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      CAN_COMMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
       CHANGES_RESULT: ${{ needs.changes.result }}
+      BUF_RESULT: ${{ needs.buf.result }}
       LINT_RESULT: ${{ needs.lint.result }}
       WEBUI_RESULT: ${{ needs.webui.result }}
       TEST_GO_RESULT: ${{ needs.test-go.result }}
+      TEST_GO_COVERAGE: ${{ needs.test-go.outputs.coverage }}
       FUZZ_RESULT: ${{ needs.fuzz.result }}
       BUILD_RESULT: ${{ needs.build.result }}
       DOCKER_RESULT: ${{ needs.docker.result }}
+      DOCS_RESULT: ${{ needs.docs.result }}
     steps:
       - name: Evaluate CI Gate
         run: |
-          {
-            echo "### PR Check Summary"
-            echo ""
-            echo "| Job | Result |"
-            echo "| --- | --- |"
-            echo "| Detect Changes | \`${CHANGES_RESULT}\` |"
-            echo "| Lint & Formatting | \`${LINT_RESULT}\` |"
-            echo "| WebUI Lint, Check & Test | \`${WEBUI_RESULT}\` |"
-            echo "| Go Unit Tests | \`${TEST_GO_RESULT}\` |"
-            echo "| Go Fuzzers | \`${FUZZ_RESULT}\` |"
-            echo "| Build Verification | \`${BUILD_RESULT}\` |"
-            echo "| Docker Build | \`${DOCKER_RESULT}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          format_status() {
+            case "$1" in
+              success) echo "✅ success" ;;
+              skipped) echo "⏭️ skipped" ;;
+              failure) echo "❌ failure" ;;
+              cancelled) echo "🚫 cancelled" ;;
+              *) echo "$1" ;;
+            esac
+          }
 
+          failed=0
           if [ "$CHANGES_RESULT" != "success" ]; then
-            echo "::error::Detect Changes job did not succeed ($CHANGES_RESULT)."
-            exit 1
+            failed=1
           fi
-
           for result in \
+            "$BUF_RESULT" \
             "$LINT_RESULT" \
             "$WEBUI_RESULT" \
             "$TEST_GO_RESULT" \
             "$FUZZ_RESULT" \
             "$BUILD_RESULT" \
-            "$DOCKER_RESULT"; do
+            "$DOCKER_RESULT" \
+            "$DOCS_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "::error::One or more required jobs failed or were cancelled."
-              exit 1
+              failed=1
             fi
           done
+
+          if [ "$failed" -eq 0 ]; then
+            heading="## ✅ CI Pass"
+          else
+            heading="## ❌ CI Failed"
+          fi
+
+          test_go_cell="$(format_status "$TEST_GO_RESULT")"
+          if [ "$TEST_GO_RESULT" = "success" ] && [ -n "$TEST_GO_COVERAGE" ]; then
+            test_go_cell="${test_go_cell} (${TEST_GO_COVERAGE})"
+          fi
+
+          summary_file="$(mktemp)"
+          trap 'rm -f "$summary_file"' EXIT
+
+          {
+            echo "<!-- looking-glass-ci-summary -->"
+            echo "$heading"
+            echo ""
+            echo "| Check | Status |"
+            echo "| --- | --- |"
+            echo "| Detect Changes | $(format_status "$CHANGES_RESULT") |"
+            echo "| Protobuf (Buf) | $(format_status "$BUF_RESULT") |"
+            echo "| Lint & Formatting | $(format_status "$LINT_RESULT") |"
+            echo "| WebUI Lint, Check & Test | $(format_status "$WEBUI_RESULT") |"
+            echo "| Go Unit Tests | ${test_go_cell} |"
+            echo "| Go Fuzzers | $(format_status "$FUZZ_RESULT") |"
+            echo "| Build Verification | $(format_status "$BUILD_RESULT") |"
+            echo "| Docker Build | $(format_status "$DOCKER_RESULT") |"
+            echo "| Docs Build | $(format_status "$DOCS_RESULT") |"
+            echo ""
+            echo "Commit \`${HEAD_SHA:0:7}\` · [View workflow run](${RUN_URL})"
+          } > "$summary_file"
+
+          cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$CAN_COMMENT" = "true" ] && [ -n "$PR_NUMBER" ]; then
+            if ! comment_id="$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+              | jq -rs '[.[][] | select((.body // "") | contains("<!-- looking-glass-ci-summary -->"))][0].id // empty')"; then
+              echo "::warning::Failed to list PR comments; skipping summary comment update."
+            elif [ -n "$comment_id" ]; then
+              gh api --method PATCH "repos/${REPO}/issues/comments/${comment_id}" -F "body=@${summary_file}" >/dev/null \
+                || echo "::warning::Failed to update PR summary comment."
+            else
+              gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -F "body=@${summary_file}" >/dev/null \
+                || echo "::warning::Failed to post PR summary comment."
+            fi
+          fi
+
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::One or more required jobs failed or were cancelled."
+            exit 1
+          fi
