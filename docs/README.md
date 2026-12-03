@@ -55,7 +55,7 @@ This `docs/` tree is the authoritative documentation for operators, contributors
 ## Quick links
 
 * **Demo instance:** <https://lg.as203038.net/>
-* **Public index:** [`public_index.yaml`](../public_index.yaml)
+* **Public index:** [`public_index.yaml`](https://github.com/AS203038/looking-glass/blob/next/public_index.yaml)
 * **Issue tracker:** <https://github.com/AS203038/looking-glass/issues>
 * **License:** GPL-3.0-or-later
 

@@ -100,7 +100,7 @@ A clean source tree should always produce a working binary with `make build`. CI
 
 ## Protobuf workflow
 
-The single source of truth is [`protobuf/lookingglass/v0/lookingglass.proto`](../protobuf/lookingglass/v0/lookingglass.proto).
+The single source of truth is [`protobuf/lookingglass/v0/lookingglass.proto`](https://github.com/AS203038/looking-glass/blob/next/protobuf/lookingglass/v0/lookingglass.proto).
 
 ```bash
 make proto           # regenerate Go + TS clients
@@ -117,7 +117,7 @@ make proto-push      # push module to buf.build (extra flags via BUF_PUSH_ARGS="
 * `protobuf/lookingglass/v0/lookingglass_pb.ts` (messages **and** the service descriptor `LookingGlassService` — protobuf-es v2 collapsed the separate `_connect.ts` from v1 into the same module)
 * `protobuf/versionintercept/annotations/v1/annotations_pb.ts` (emitted via `include_imports: true` in `buf.gen.yaml`)
 
-The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`). The module metadata (`protobuf/buf.yaml`, `protobuf/README.md`, and `protobuf/LICENSE`) defines `buf.build/as203038/looking-glass` for publishing to the Buf Schema Registry, and PR CI runs `bufbuild/buf-action@v1` (`format`, `lint`, and `FILE`-level `breaking` checks against the PR base commit; run `make proto-breaking` locally).
+The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`). The module metadata (`protobuf/buf.yaml`, `protobuf/README.md`, and `protobuf/LICENSE`) defines `buf.build/as203038/looking-glass` for publishing to the Buf Schema Registry, and the dedicated [`.github/workflows/buf.yaml`](https://github.com/AS203038/looking-glass/blob/next/.github/workflows/buf.yaml) PR workflow runs `bufbuild/buf-action@v1` (`format`, `lint`, and `FILE`-level `breaking` checks against the PR base commit, with `buf skip breaking` / `buf skip lint` label support; run `make proto-breaking` locally).
 
 **Comments propagate**: any prose you write on a `service`, `rpc`, `message`, or field in the `.proto` file becomes godoc on the generated Go and TSDoc on the generated TS. Treat the `.proto` as the API documentation.
 
@@ -138,7 +138,7 @@ make test-fuzz       # Runs all Go fuzzers sequentially
 make test-cover      # Runs Go standard tests with coverage (writes coverage.out)
 ```
 
-By default, each Go fuzzer runs for `250000x` executions during `make test` or `make test-fuzz`. You can customize this budget using an execution count or duration by setting the `FUZZTIME` variable (e.g., `make test FUZZTIME=50000x` or `make test-fuzz FUZZTIME=5s`). In CI, PR checks restore the generated fuzz corpus (`$(go env GOCACHE)/fuzz`) read-only from the corpus saved by [`.github/workflows/fuzz.yaml`](../.github/workflows/fuzz.yaml), which runs a nightly deep-fuzz sweep at `2000000x` per target.
+By default, each Go fuzzer runs for `250000x` executions during `make test` or `make test-fuzz`. You can customize this budget using an execution count or duration by setting the `FUZZTIME` variable (e.g., `make test FUZZTIME=50000x` or `make test-fuzz FUZZTIME=5s`). In CI, PR checks restore the generated fuzz corpus (`$(go env GOCACHE)/fuzz`) read-only from the corpus saved by [`.github/workflows/fuzz.yaml`](https://github.com/AS203038/looking-glass/blob/next/.github/workflows/fuzz.yaml), which runs a nightly deep-fuzz sweep at `2000000x` per target.
 
 The test suite covers both Go (`*_test.go` unit and fuzz tests) and the WebUI (`*.test.ts` Vitest tests). When adding tests:
 
@@ -167,6 +167,8 @@ The full pre-push sequence is `make check`, which runs `make fmt-check lint test
 ```bash
 make check           # fmt-check + lint + test
 ```
+
+On pull requests, `.github/workflows/pr.yaml` filters changed paths and runs only the affected jobs (`lint` including `actionlint` on workflow changes, `webui`, parallel `test-go` + `fuzz`, `build`, and `docker`), aggregated by the single required `CI Pass` (`ci-pass`) check. Documentation changes are additionally validated with `mkdocs build --strict` in `.github/workflows/docs.yaml`.
 
 ## Project layout
 
@@ -259,12 +261,12 @@ The CLI's `lg-cli version` subcommand reads `main.Version`, set via `-X main.Ver
 
 ## Releasing
 
-This project uses GitHub Actions and GoReleaser for immutable releases. Read [`.goreleaser.yaml`](../.goreleaser.yaml), [`.github/workflows/release.yaml`](../.github/workflows/release.yaml), and [`.github/workflows/next.yaml`](../.github/workflows/next.yaml) for the authoritative configuration:
+This project uses GitHub Actions and GoReleaser for immutable releases. Read [`.goreleaser.yaml`](https://github.com/AS203038/looking-glass/blob/next/.goreleaser.yaml), [`.github/workflows/release.yaml`](https://github.com/AS203038/looking-glass/blob/next/.github/workflows/release.yaml), and [`.github/workflows/next.yaml`](https://github.com/AS203038/looking-glass/blob/next/.github/workflows/next.yaml) for the authoritative configuration:
 
 1. Tag and push a semver tag (e.g. `git tag -a 2.0.0-rc.5 -m "2.0.0-rc.5" && git push origin 2.0.0-rc.5`).
 2. On the tag push, `release.yaml`'s `package-release` job runs GoReleaser (`goreleaser release --clean`), which generates protobuf bindings (`make generate`), builds the WebUI (`make build-webui`), cross-compiles `looking-glass` and `lg-cli` across supported `GOOS/GOARCH` targets with `{{ .Tag }}` baked in via `-ldflags`, packages archives with `LICENSE` (and `example.config.yaml` for the server), generates Syft SPDX JSON SBOMs (`*.spdx.json`) and `checksums.txt`, and creates a **draft** GitHub Release pre-filled via GitHub's native release notes API (with `prerelease: auto`).
 3. Review/edit the draft release notes in the GitHub UI (adjusting the **Previous tag** dropdown and clicking **Generate release notes** if needed for RCs or major releases), then click **Publish release**. Publishing locks the immutable release with all assets attached.
-4. Publishing the release triggers `release.yaml`'s `docker-release` job (`release: types: [published]`), which builds and pushes multi-arch `ghcr.io/as203038/looking-glass:<release-tag>` images with `VERSION=<release-tag>` (plus SBOM and provenance attestations), `:latest` for stable releases, or `:next` for pre-releases. It also triggers `release.yaml`'s `buf-release` job, which lints and pushes `buf.build/as203038/looking-glass` to the Buf Schema Registry with `<release-tag>` plus `main` (for stable releases) or `next` (for pre-releases).
+4. Publishing the release triggers `release.yaml`'s `docker-release` job (`release: types: [published]`), which builds and pushes multi-arch `ghcr.io/as203038/looking-glass:<release-tag>` images with `VERSION=<release-tag>` (plus SBOM and provenance attestations), `:latest` for stable releases, or `:next` for pre-releases. It also triggers `release.yaml`'s `buf-release` job, which lints and pushes `buf.build/as203038/looking-glass` to the Buf Schema Registry with `<release-tag>` plus `main` (for stable releases) or `next` (for pre-releases). If a transient registry outage interrupts either step, re-run Docker and/or BSR publishing for an existing tag via **Actions → Release → Run workflow** (`workflow_dispatch`).
 5. Rolling `next` branch builds in `next.yaml` publish `ghcr.io/as203038/looking-glass:next` with `VERSION=next-<short-sha>` and push `buf.build/as203038/looking-glass` with label `next` on pushes to `next` (and via `workflow_dispatch`). Both BSR publishing jobs require the `BUF_TOKEN` GitHub Actions repository secret.
 6. To dry-run a release build locally (requires `goreleaser` and `syft`), run `goreleaser release --snapshot --clean`.
 

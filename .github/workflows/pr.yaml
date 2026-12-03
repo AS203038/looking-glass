@@ -13,47 +13,128 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      webui: ${{ steps.filter.outputs.webui }}
+      docker: ${{ steps.filter.outputs.docker }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+      goreleaser: ${{ steps.filter.outputs.goreleaser }}
+      installer: ${{ steps.filter.outputs.installer }}
+    steps:
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            go:
+              - 'cmd/**'
+              - 'pkg/**'
+              - 'go.mod'
+              - 'go.sum'
+              - 'protobuf/**'
+              - 'Makefile'
+              - '.github/workflows/pr.yaml'
+            webui:
+              - 'webui/**'
+              - 'protobuf/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'Dockerfile'
+              - '.github/actions/setup-node/**'
+              - 'Makefile'
+              - '.github/workflows/pr.yaml'
+            docker:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'cmd/server/**'
+              - 'pkg/**'
+              - 'webui/**'
+              - 'protobuf/**'
+              - 'go.mod'
+              - 'go.sum'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.github/workflows/pr.yaml'
+            workflows:
+              - '.github/workflows/**'
+              - '.github/actions/**'
+            goreleaser:
+              - '.goreleaser.yaml'
+              - '.github/workflows/release.yaml'
+              - '.github/workflows/pr.yaml'
+            installer:
+              - 'docs/install-cli.sh'
+              - '.github/workflows/pr.yaml'
+
   lint:
     name: Lint & Formatting
+    needs: changes
+    if: >-
+      needs.changes.outputs.go == 'true' ||
+      needs.changes.outputs.workflows == 'true' ||
+      needs.changes.outputs.goreleaser == 'true' ||
+      needs.changes.outputs.installer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: read
-      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Go
+        if: needs.changes.outputs.go == 'true'
         uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: true
 
-      - name: Run Buf Checks
+      - name: Set up Buf
+        if: needs.changes.outputs.go == 'true'
         uses: bufbuild/buf-action@v1
         with:
-          input: protobuf
-          push: false
+          setup_only: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check Go Formatting
+        if: needs.changes.outputs.go == 'true'
         run: make fmt-check-go
 
       - name: Generate Protobuf Bindings
+        if: needs.changes.outputs.go == 'true'
         run: make generate
 
       - name: Run Go Vet
+        if: needs.changes.outputs.go == 'true'
         run: make lint-go
 
       - name: Lint CLI Installer Script
+        if: needs.changes.outputs.installer == 'true'
         run: |
           sh -n docs/install-cli.sh
           shellcheck -s sh docs/install-cli.sh
 
+      - name: Download actionlint
+        if: needs.changes.outputs.workflows == 'true'
+        id: get-actionlint
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+
+      - name: Run actionlint
+        if: needs.changes.outputs.workflows == 'true'
+        env:
+          ACTIONLINT_BIN: ${{ steps.get-actionlint.outputs.executable }}
+        run: '"$ACTIONLINT_BIN" -color'
+
       - name: Validate GoReleaser Config
+        if: needs.changes.outputs.goreleaser == 'true'
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
@@ -62,6 +143,8 @@ jobs:
 
   webui:
     name: WebUI Lint, Check & Test
+    needs: changes
+    if: needs.changes.outputs.webui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -92,8 +175,46 @@ jobs:
       - name: Run WebUI Tests
         run: make test-webui
 
-  test:
-    name: Run Tests & Fuzzers
+  test-go:
+    name: Go Unit Tests
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Set up Buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate Protobuf Bindings
+        run: make generate
+
+      - name: Run Go Unit Tests with Coverage
+        run: |
+          make ensure-dist
+          CGO_ENABLED=1 go test -race -covermode=atomic -coverprofile=coverage.out ./...
+          summary="$(go tool cover -func=coverage.out | tail -n 1)"
+          {
+            echo "### Go Unit Test Coverage"
+            echo ""
+            echo "\`${summary}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  fuzz:
+    name: Go Fuzzers
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -127,9 +248,6 @@ jobs:
       - name: Generate Protobuf Bindings
         run: make generate
 
-      - name: Run Go Standard Tests
-        run: make test-go
-
       - name: Run Go Fuzzers
         run: FUZZTIME=250000x make test-fuzz
 
@@ -144,6 +262,8 @@ jobs:
 
   build:
     name: Build Verification
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.webui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -182,6 +302,8 @@ jobs:
 
   docker:
     name: Docker Build
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -200,3 +322,59 @@ jobs:
           cache-from: type=gha,scope=docker
           build-args: |
             VERSION=ci-${{ github.sha }}
+
+  ci-pass:
+    name: CI Pass
+    if: always()
+    needs:
+      - changes
+      - lint
+      - webui
+      - test-go
+      - fuzz
+      - build
+      - docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      LINT_RESULT: ${{ needs.lint.result }}
+      WEBUI_RESULT: ${{ needs.webui.result }}
+      TEST_GO_RESULT: ${{ needs.test-go.result }}
+      FUZZ_RESULT: ${{ needs.fuzz.result }}
+      BUILD_RESULT: ${{ needs.build.result }}
+      DOCKER_RESULT: ${{ needs.docker.result }}
+    steps:
+      - name: Evaluate CI Gate
+        run: |
+          {
+            echo "### PR Check Summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| Detect Changes | \`${CHANGES_RESULT}\` |"
+            echo "| Lint & Formatting | \`${LINT_RESULT}\` |"
+            echo "| WebUI Lint, Check & Test | \`${WEBUI_RESULT}\` |"
+            echo "| Go Unit Tests | \`${TEST_GO_RESULT}\` |"
+            echo "| Go Fuzzers | \`${FUZZ_RESULT}\` |"
+            echo "| Build Verification | \`${BUILD_RESULT}\` |"
+            echo "| Docker Build | \`${DOCKER_RESULT}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::Detect Changes job did not succeed ($CHANGES_RESULT)."
+            exit 1
+          fi
+
+          for result in \
+            "$LINT_RESULT" \
+            "$WEBUI_RESULT" \
+            "$TEST_GO_RESULT" \
+            "$FUZZ_RESULT" \
+            "$BUILD_RESULT" \
+            "$DOCKER_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::One or more required jobs failed or were cancelled."
+              exit 1
+            fi
+          done
