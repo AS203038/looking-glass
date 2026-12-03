@@ -11,6 +11,9 @@ MODULE         := github.com/AS203038/looking-glass
 ROOT_DIR       := $(abspath $(CURDIR))
 WEBUI_DIR      := $(ROOT_DIR)/webui
 PROTO_DIR      := $(ROOT_DIR)/protobuf
+PROTO_STAMP    := $(PROTO_DIR)/buf-gen.stamp
+PROTO_SRCS     := $(patsubst $(PROTO_DIR)/%,%,$(wildcard $(PROTO_DIR)/lookingglass/*/*.proto)) buf.gen.yaml buf.lock
+PROTO_GEN_FILES := lookingglass/v0/lookingglass.pb.go lookingglass/v0/lookingglassconnect/lookingglass.connect.go lookingglass/v0/lookingglass_pb.ts versionintercept/annotations/v1/annotations_pb.ts
 SERVER_DIR     := $(ROOT_DIR)/cmd/server
 CLI_DIR        := $(ROOT_DIR)/cmd/cli
 DIST_DIR       := $(SERVER_DIR)/dist
@@ -40,6 +43,8 @@ DOCKER_PLATFORM ?=
 DOCKER_ARGS    ?=
 CONFIG_FILE    ?= $(ROOT_DIR)/config.yaml
 PORT           ?= 8080
+BUF_BREAKING_AGAINST ?= .git\#branch=next,subdir=protobuf
+BUF_PUSH_ARGS  ?=
 
 ifeq ($(or $(NO_COLOR),$(filter dumb,$(TERM))),)
 CYAN  := \033[36m
@@ -78,6 +83,8 @@ help: ## Show this help message
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "DOCKER_ARGS" "Extra flags passed to docker run (e.g. DOCKER_ARGS=\"-v /host:/ctr:ro\")"
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "CONFIG_FILE" "Config file mounted by docker-run (default: $(CONFIG_FILE))"
 	@printf "  $(CYAN)%-22s$(RESET) %s\n" "PORT" "Host port mapped by docker-run (default: $(PORT))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "BUF_BREAKING_AGAINST" "Baseline ref for proto-breaking (default: $(BUF_BREAKING_AGAINST))"
+	@printf "  $(CYAN)%-22s$(RESET) %s\n" "BUF_PUSH_ARGS" "Extra flags passed to buf push by proto-push (default: '$(BUF_PUSH_ARGS)')"
 
 .PHONY: version
 version: ## Print computed version
@@ -98,6 +105,12 @@ install-webui: ## Install webui and protobuf npm/pnpm dependencies
 	@printf "$(BOLD)>> Installing pnpm workspace dependencies$(RESET)\n"
 	$(PNPM) install --frozen-lockfile
 
+.PHONY: ensure-webui
+ensure-webui:
+	@if [ ! -d "$(WEBUI_DIR)/node_modules" ] || [ ! -d "$(PROTO_DIR)/node_modules" ]; then \
+		$(MAKE) --no-print-directory install-webui; \
+	fi
+
 .PHONY: install-proto
 install-proto: install-webui ## Install protobuf workspace dependencies (via root pnpm workspace)
 
@@ -109,10 +122,9 @@ install-tools: ## Install developer CLI tools (buf)
 .PHONY: ensure-buf
 ensure-buf:
 	@$(_with_gobin); \
-	command -v "$(BUF)" >/dev/null 2>&1 || { \
-		printf "$(BOLD)>> Installing developer tools (buf)$(RESET)\n"; \
-		$(GO) install github.com/bufbuild/buf/cmd/buf@latest; \
-	}
+	if ! command -v "$(BUF)" >/dev/null 2>&1; then \
+		$(MAKE) --no-print-directory install-tools; \
+	fi
 
 .PHONY: generate
 generate: proto ## Run all code generation
@@ -121,7 +133,46 @@ generate: proto ## Run all code generation
 proto: ensure-buf ## Generate Go and TypeScript code from .proto files
 	@printf "$(BOLD)>> Generating protobuf code$(RESET)\n"
 	@$(_with_gobin); \
-	cd "$(PROTO_DIR)" && "$(BUF)" generate
+	cd "$(PROTO_DIR)" && "$(BUF)" generate && touch "$(PROTO_STAMP)"
+
+.PHONY: ensure-proto
+ensure-proto:
+	@cd "$(PROTO_DIR)" && { \
+		regen=0; \
+		for out in $(PROTO_GEN_FILES); do \
+			if [ ! -f "$$out" ]; then \
+				regen=1; \
+				break; \
+			fi; \
+		done; \
+		if [ "$$regen" -eq 0 ]; then \
+			if [ -f "$(notdir $(PROTO_STAMP))" ]; then \
+				for src in $(PROTO_SRCS); do \
+					if [ "$$src" -nt "$(notdir $(PROTO_STAMP))" ]; then \
+						regen=1; \
+						break; \
+					fi; \
+				done; \
+			else \
+				for src in $(PROTO_SRCS); do \
+					newer_than_all=1; \
+					for out in $(PROTO_GEN_FILES); do \
+						if [ ! "$$src" -nt "$$out" ]; then \
+							newer_than_all=0; \
+							break; \
+						fi; \
+					done; \
+					if [ "$$newer_than_all" -eq 1 ]; then \
+						regen=1; \
+						break; \
+					fi; \
+				done; \
+			fi; \
+		fi; \
+		if [ "$$regen" -eq 1 ]; then \
+			$(MAKE) --no-print-directory -C "$(ROOT_DIR)" generate; \
+		fi; \
+	}
 
 .PHONY: proto-lint
 proto-lint: ensure-buf ## Lint .proto files
@@ -133,8 +184,18 @@ proto-format: ensure-buf ## Format .proto files in place
 	@$(_with_gobin); \
 	cd "$(PROTO_DIR)" && "$(BUF)" format -w
 
+.PHONY: proto-breaking
+proto-breaking: ensure-buf ## Check .proto files for breaking changes against BUF_BREAKING_AGAINST
+	@$(_with_gobin); \
+	cd "$(ROOT_DIR)" && "$(BUF)" breaking protobuf --against "$(BUF_BREAKING_AGAINST)"
+
+.PHONY: proto-push
+proto-push: ensure-buf ## Push protobuf module to buf.build (pass extra flags via BUF_PUSH_ARGS="...")
+	@$(_with_gobin); \
+	cd "$(PROTO_DIR)" && "$(BUF)" push $(BUF_PUSH_ARGS)
+
 .PHONY: tidy
-tidy: ## Run go mod tidy
+tidy: ensure-proto ## Run go mod tidy
 	$(GO) mod tidy
 
 ##@ Build & Run
@@ -145,19 +206,19 @@ ensure-dist:
 	@if [ -z "$$(ls -A "$(DIST_DIR)")" ]; then touch "$(DIST_DIR)/.gitkeep"; fi
 
 .PHONY: build-webui
-build-webui: ## Build the webui (output goes to cmd/server/dist)
+build-webui: ensure-webui ensure-proto ## Build the webui (output goes to cmd/server/dist)
 	@printf "$(BOLD)>> Building webui$(RESET)\n"
 	$(PNPM) --dir "$(WEBUI_DIR)" run build
 
 .PHONY: build-server
-build-server: ensure-dist ## Build the server binary (requires webui build)
+build-server: ensure-proto ensure-dist ## Build the server binary (requires webui build)
 	@printf "$(BOLD)>> Building server binary$(RESET)\n"
 	CGO_ENABLED=0 $(GO) build $(GO_BUILD_FLAGS) $(GOFLAGS) \
 		-ldflags="$(GO_LDFLAGS_SERVER)" \
 		-o "$(SERVER_BIN)" ./cmd/server
 
 .PHONY: build-cli
-build-cli: ## Build the lg-cli binary
+build-cli: ensure-proto ## Build the lg-cli binary
 	@printf "$(BOLD)>> Building lg-cli$(RESET)\n"
 	CGO_ENABLED=0 $(GO) build $(GO_BUILD_FLAGS) $(GOFLAGS) \
 		-ldflags="$(GO_LDFLAGS_CLI)" \
@@ -177,21 +238,21 @@ run: build ## Build everything and run the resulting binary
 ##@ Development
 
 .PHONY: dev-webui
-dev-webui: ## Run the SvelteKit dev server (hot reload)
+dev-webui: ensure-webui ensure-proto ## Run the SvelteKit dev server (hot reload)
 	@printf "$(BOLD)>> Starting webui dev server$(RESET)\n"
 	$(PNPM) --dir "$(WEBUI_DIR)" run dev
 
 .PHONY: preview-webui
-preview-webui: ## Preview the production webui build
+preview-webui: ensure-webui ## Preview the production webui build
 	$(PNPM) --dir "$(WEBUI_DIR)" run preview
 
 .PHONY: dev-server
-dev-server: ensure-dist ## Run the server from sources (without embedded UI)
+dev-server: ensure-proto ensure-dist ## Run the server from sources (without embedded UI)
 	@printf "$(BOLD)>> Running server$(RESET)\n"
 	$(GO) run ./cmd/server
 
 .PHONY: dev-cli
-dev-cli: ## Run the CLI from sources (pass args via ARGS="...")
+dev-cli: ensure-proto ## Run the CLI from sources (pass args via ARGS="...")
 	$(GO) run ./cmd/cli $(ARGS)
 
 ##@ Quality & Tests
@@ -204,7 +265,7 @@ fmt-go: ## Run gofmt on Go sources
 	gofmt -s -w cmd pkg
 
 .PHONY: format-webui
-format-webui: ## Format webui sources with prettier
+format-webui: ensure-webui ## Format webui sources with prettier
 	$(PNPM) --dir "$(WEBUI_DIR)" run format
 
 .PHONY: fmt-check
@@ -227,29 +288,30 @@ fmt-check-proto: ensure-buf ## Check .proto formatting without modifying files
 lint: lint-go lint-webui check-webui proto-lint ## Run all linters and type checks
 
 .PHONY: lint-go
-lint-go: ensure-dist ## Run go vet
+lint-go: ensure-proto ensure-dist ## Run go vet
 	$(GO) vet ./...
 
 .PHONY: lint-webui
-lint-webui: ## Run prettier + eslint checks
+lint-webui: ensure-webui ensure-proto ## Run prettier + eslint checks
 	$(PNPM) --dir "$(WEBUI_DIR)" run lint
 
 .PHONY: check-webui
-check-webui: ## Run svelte-check / typescript type checks
+check-webui: ensure-webui ensure-proto ## Run svelte-check / typescript type checks
 	$(PNPM) --dir "$(WEBUI_DIR)" run check
 
 .PHONY: test
 test: test-go test-fuzz test-webui ## Run all tests (including fuzz tests and webui tests)
 
 .PHONY: test-go
-test-go: ensure-dist ## Run Go standard tests with the race detector
+test-go: ensure-proto ensure-dist ## Run Go standard tests with the race detector
 	@printf "$(BOLD)>> Running Go standard tests$(RESET)\n"
 	CGO_ENABLED=1 $(GO) test -race ./...
 
 .PHONY: test-fuzz
-test-fuzz: ensure-dist ## Run all Go fuzz tests sequentially
+test-fuzz: ensure-proto ensure-dist ## Run all Go fuzz tests sequentially
 	@printf "$(BOLD)>> Running Go fuzzers (fuzztime=$(FUZZTIME))$(RESET)\n"
-	@for pkg in $$($(GO) list ./...); do \
+	@pkgs="$$($(GO) list ./...)"; \
+	for pkg in $$pkgs; do \
 		out="$$($(GO) test -list='^Fuzz' "$$pkg")"; \
 		fuzzers="$$(printf '%s\n' "$$out" | grep '^Fuzz' || true)"; \
 		for fuzz in $$fuzzers; do \
@@ -259,13 +321,13 @@ test-fuzz: ensure-dist ## Run all Go fuzz tests sequentially
 	done
 
 .PHONY: test-cover
-test-cover: ensure-dist ## Run Go tests with coverage
+test-cover: ensure-proto ensure-dist ## Run Go tests with coverage
 	@printf "$(BOLD)>> Running Go tests with coverage$(RESET)\n"
 	$(GO) test -covermode=atomic -coverprofile="$(COVERAGE_FILE)" ./...
 	@$(GO) tool cover -func="$(COVERAGE_FILE)" | tail -n 1
 
 .PHONY: test-webui
-test-webui: ## Run webui component tests with vitest
+test-webui: ensure-webui ensure-proto ## Run webui component tests with vitest
 	$(PNPM) --dir "$(WEBUI_DIR)" run test
 
 .PHONY: check
@@ -316,4 +378,5 @@ distclean: clean ## Remove build artifacts AND installed dependencies
 	rm -rf "$(ROOT_DIR)/.pnpm-store" \
 		"$(ROOT_DIR)/node_modules" \
 		"$(WEBUI_DIR)/node_modules" \
-		"$(PROTO_DIR)/node_modules"
+		"$(PROTO_DIR)/node_modules" \
+		"$(PROTO_STAMP)"

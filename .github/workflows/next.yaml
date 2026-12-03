@@ -12,13 +12,15 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   docker-release:
     name: Release Docker Images
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -64,3 +66,40 @@ jobs:
           cache-to: type=gha,mode=max,scope=docker
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
+
+  buf-release:
+    name: Publish Protobuf to BSR (next)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint Protobuf
+        working-directory: protobuf
+        run: buf lint
+
+      - name: Push Protobuf Module to BSR
+        working-directory: protobuf
+        env:
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+          SOURCE_CONTROL_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          if [ -z "$BUF_TOKEN" ]; then
+            echo "::error::BUF_TOKEN secret is not set; configure it in repository settings to publish to buf.build."
+            exit 1
+          fi
+          buf push \
+            --create \
+            --create-visibility public \
+            --create-default-label main \
+            --source-control-url "$SOURCE_CONTROL_URL" \
+            --label next

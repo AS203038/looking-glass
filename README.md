@@ -79,7 +79,7 @@ index:
 
 The instance doesn't need to run this Looking Glass — any ConnectRPC-speaking endpoint that implements the `lookingglass.v0.LookingGlassService` contract works. (Old PHP or Perl looking glasses don't qualify; this is part of the point of replacing them.) Open a PR against the file and that's it.
 
-For details on the API contract every indexed instance is expected to honour, see [API Reference](./docs/api.md).
+For details on the API contract every indexed instance is expected to honour, see [API Reference](./docs/api.md) or consume the schema directly from [`buf.build/as203038/looking-glass`](https://buf.build/as203038/looking-glass).
 
 ## Project status
 

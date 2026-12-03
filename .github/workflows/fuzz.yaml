@@ -34,9 +34,9 @@ jobs:
           cache: true
 
       - name: Set up Buf
-        uses: bufbuild/buf-setup-action@v1
+        uses: bufbuild/buf-action@v1
         with:
-          version: latest
+          setup_only: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Resolve Go Fuzz Cache Path

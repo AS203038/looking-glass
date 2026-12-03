@@ -1,6 +1,6 @@
 # API Reference
 
-Looking Glass exposes a single ConnectRPC service, `lookingglass.v0.LookingGlassService`, on the same HTTP/2 listener that serves the WebUI. The contract is defined in [`protobuf/lookingglass/v0/lookingglass.proto`](../protobuf/lookingglass/v0/lookingglass.proto) — which is the single source of truth and propagates comments to both godoc and TSDoc via `buf generate`. This page is the operator-friendly summary.
+Looking Glass exposes a single ConnectRPC service, `lookingglass.v0.LookingGlassService`, on the same HTTP/2 listener that serves the WebUI. The contract is defined in [`protobuf/lookingglass/v0/lookingglass.proto`](../protobuf/lookingglass/v0/lookingglass.proto) — which is the single source of truth and propagates comments to both godoc and TSDoc via `buf generate` — and is published to the Buf Schema Registry as [`buf.build/as203038/looking-glass`](https://buf.build/as203038/looking-glass). This page is the operator-friendly summary.
 
 ## Protocols
 
@@ -461,6 +461,36 @@ For browser clients via `@connectrpc/connect-web`:
 * The server is reachable directly without a gRPC-Web envoy proxy — ConnectRPC speaks gRPC-Web natively.
 * All necessary CORS headers are in the allow-list (see `pkg/http/http.go` `corsHandler`): `Api-Version`, `Connect-Protocol-Version`, `Connect-Timeout-Ms`, `Grpc-Timeout`, `X-Grpc-Web`, `X-User-Agent`, … and `Api-Version`, `Api-Min-Version`, `Api-Max-Version`, `Deprecation`, `X-Cache` are exposed to browser clients.
 * `sentry-trace` and `baggage` are also allow-listed, so distributed traces propagate end-to-end when both server and WebUI have Sentry enabled.
+
+## Buf Schema Registry
+
+Third-party clients and server implementations can consume the contract directly from the Buf Schema Registry (`buf.build/as203038/looking-glass`) without vendoring `.proto` files:
+
+- **Depend on the module** in your `buf.yaml`:
+
+  ```yaml
+  version: v2
+  deps:
+    - buf.build/as203038/looking-glass
+  ```
+
+- **Generate code directly** with `buf generate`:
+
+  ```bash
+  buf generate buf.build/as203038/looking-glass
+  # Or pin to a label (e.g. main, next, or a release tag):
+  buf generate buf.build/as203038/looking-glass:main
+  ```
+
+- **Use BSR Generated SDKs** (Go, TypeScript/JS, etc.) via <https://buf.build/as203038/looking-glass/sdks>.
+
+Published BSR labels:
+
+| Label | Meaning |
+| --- | --- |
+| `main` | Latest stable GitHub Release |
+| `<tag>` | Specific tagged GitHub Release (e.g. `v2.0.0`, `2.0.0-rc.5`) |
+| `next` | Latest pre-release or rolling `next` branch build |
 
 ## Examples
 
