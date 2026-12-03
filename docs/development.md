@@ -117,7 +117,7 @@ make proto-push      # push module to buf.build (extra flags via BUF_PUSH_ARGS="
 * `protobuf/lookingglass/v0/lookingglass_pb.ts` (messages **and** the service descriptor `LookingGlassService` — protobuf-es v2 collapsed the separate `_connect.ts` from v1 into the same module)
 * `protobuf/versionintercept/annotations/v1/annotations_pb.ts` (emitted via `include_imports: true` in `buf.gen.yaml`)
 
-The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`). The module metadata (`protobuf/buf.yaml`, `protobuf/README.md`, and `protobuf/LICENSE`) defines `buf.build/as203038/looking-glass` for publishing to the Buf Schema Registry, and the dedicated [`.github/workflows/buf.yaml`](https://github.com/AS203038/looking-glass/blob/next/.github/workflows/buf.yaml) PR workflow runs `bufbuild/buf-action@v1` (`format`, `lint`, and `FILE`-level `breaking` checks against the PR base commit, with `buf skip breaking` / `buf skip lint` label support; run `make proto-breaking` locally).
+The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`). The module metadata (`protobuf/buf.yaml`, `protobuf/README.md`, and `protobuf/LICENSE`) defines `buf.build/as203038/looking-glass` for publishing to the Buf Schema Registry, and the `buf` job in [`.github/workflows/pr.yaml`](https://github.com/AS203038/looking-glass/blob/next/.github/workflows/pr.yaml) runs `bufbuild/buf-action@v1` (`format`, `lint`, and `FILE`-level `breaking` checks against the PR base commit with `pr_comment: false`; re-run failed jobs after adding a `buf skip breaking` or `buf skip lint` label, or run `make proto-breaking` locally).
 
 **Comments propagate**: any prose you write on a `service`, `rpc`, `message`, or field in the `.proto` file becomes godoc on the generated Go and TSDoc on the generated TS. Treat the `.proto` as the API documentation.
 
@@ -168,7 +168,7 @@ The full pre-push sequence is `make check`, which runs `make fmt-check lint test
 make check           # fmt-check + lint + test
 ```
 
-On pull requests, `.github/workflows/pr.yaml` filters changed paths and runs only the affected jobs (`lint` including `actionlint` on workflow changes, `webui`, parallel `test-go` + `fuzz`, `build`, and `docker`), aggregated by the single required `CI Pass` (`ci-pass`) check. Documentation changes are additionally validated with `mkdocs build --strict` in `.github/workflows/docs.yaml`.
+On pull requests, `.github/workflows/pr.yaml` filters changed paths and runs only the affected jobs (`buf` with `pr_comment: false`, `lint` including `actionlint` on workflow changes, `webui`, parallel `test-go` + `fuzz`, `build`, `docker`, and `docs` via `mkdocs build --strict`), aggregated by the single required `CI Pass` (`ci-pass`) check — which also maintains the sole reused summary comment on the PR with all job statuses, Go test coverage, and a link to the workflow run. `.github/workflows/docs.yaml` deploys the built docs to GitHub Pages on pushes to `next`.
 
 ## Project layout
 

@@ -369,14 +369,28 @@ docker-run: ## Run the Docker image (requires CONFIG_FILE, default ./config.yaml
 .PHONY: clean
 clean: ## Remove build artifacts (binaries, coverage, webui dist)
 	@printf "$(BOLD)>> Cleaning build artifacts$(RESET)\n"
-	rm -f "$(SERVER_BIN)" "$(CLI_BIN)" "$(COVERAGE_FILE)"
+	rm -f "$(SERVER_BIN)" "$(CLI_BIN)" "$(COVERAGE_FILE)" "$(WEBUI_DIR)"/vite.config.*.timestamp-*
 	rm -rf "$(DIST_DIR)" "$(WEBUI_DIR)/.svelte-kit" "$(WEBUI_DIR)/build" "$(WEBUI_DIR)/package"
 
+.PHONY: clean-proto
+clean-proto: ## Remove generated protobuf code and stamp file
+	@printf "$(BOLD)>> Cleaning generated protobuf code$(RESET)\n"
+	rm -f "$(PROTO_STAMP)" $(foreach f,$(PROTO_GEN_FILES),"$(PROTO_DIR)/$(f)")
+	@if [ -d "$(PROTO_DIR)" ]; then \
+		find "$(PROTO_DIR)" -path "$(PROTO_DIR)/node_modules" -prune -o \
+			-type f \( -name '*.pb.go' -o -name '*.connect.go' -o -name '*_pb.ts' -o -name '*_connect.ts' \) \
+			-exec rm -f {} +; \
+		for d in "$(PROTO_DIR)"/*/; do \
+			[ -d "$$d" ] || continue; \
+			if [ "$$d" = "$(PROTO_DIR)/node_modules/" ]; then continue; fi; \
+			find "$$d" -depth -type d -empty -delete; \
+		done; \
+	fi
+
 .PHONY: distclean
-distclean: clean ## Remove build artifacts AND installed dependencies
+distclean: clean clean-proto ## Remove build artifacts, generated protobuf code, and installed dependencies
 	@printf "$(BOLD)>> Removing installed dependencies$(RESET)\n"
 	rm -rf "$(ROOT_DIR)/.pnpm-store" \
 		"$(ROOT_DIR)/node_modules" \
 		"$(WEBUI_DIR)/node_modules" \
-		"$(PROTO_DIR)/node_modules" \
-		"$(PROTO_STAMP)"
+		"$(PROTO_DIR)/node_modules"
