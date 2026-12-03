@@ -7,9 +7,30 @@ on:
       - 'v[0-9]*.[0-9]*.[0-9]*'
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to re-publish (e.g. v2.0.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Treat as pre-release (tag as :next instead of :latest / main)'
+        required: false
+        default: false
+        type: boolean
+      publish_docker:
+        description: 'Publish multi-arch Docker images to GHCR'
+        required: false
+        default: true
+        type: boolean
+      publish_buf:
+        description: 'Publish protobuf module to buf.build'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.release.tag_name || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -61,7 +82,7 @@ jobs:
 
   docker-release:
     name: Release Docker Images
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_docker)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -70,6 +91,36 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Resolve release metadata
+        id: rel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            prerelease="$INPUT_PRERELEASE"
+          else
+            tag="$RELEASE_TAG"
+            prerelease="$RELEASE_PRERELEASE"
+          fi
+          if [ "$prerelease" = "true" ]; then
+            stable="false"
+          else
+            prerelease="false"
+            stable="true"
+          fi
+          {
+            echo "tag=${tag}"
+            echo "prerelease=${prerelease}"
+            echo "stable=${stable}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         id: buildx
@@ -90,13 +141,14 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=${{ github.event.release.tag_name }}
-            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
-            type=raw,value=next,enable=${{ github.event.release.prerelease }}
+            type=raw,value=${{ steps.rel.outputs.tag }}
+            type=raw,value=latest,enable=${{ steps.rel.outputs.stable == 'true' }}
+            type=raw,value=next,enable=${{ steps.rel.outputs.prerelease == 'true' }}
           labels: |
-            org.opencontainers.image.version=${{ github.event.release.tag_name }}
+            org.opencontainers.image.version=${{ steps.rel.outputs.tag }}
 
       - name: Build and Push
+        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -109,11 +161,28 @@ jobs:
           cache-from: type=gha,scope=docker
           cache-to: type=gha,mode=max,scope=docker
           build-args: |
-            VERSION=${{ github.event.release.tag_name }}
+            VERSION=${{ steps.rel.outputs.tag }}
+
+      - name: Write job summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.rel.outputs.tag }}
+        run: |
+          {
+            echo "### Docker Release Published"
+            echo ""
+            echo "- **Version:** \`${VERSION}\`"
+            echo "- **Digest:** \`${DIGEST}\`"
+            echo "- **Tags:**"
+            while IFS= read -r tag; do
+              [ -n "$tag" ] && echo "  - \`${tag}\`"
+            done <<< "$TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   buf-release:
     name: Publish Protobuf to BSR
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_buf)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -121,6 +190,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
 
       - name: Set up Buf
         uses: bufbuild/buf-action@v1
@@ -136,23 +207,44 @@ jobs:
         working-directory: protobuf
         env:
           BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-          IS_PRERELEASE: ${{ github.event.release.prerelease }}
-          SOURCE_CONTROL_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           if [ -z "$BUF_TOKEN" ]; then
             echo "::error::BUF_TOKEN secret is not set; configure it in repository settings to publish to buf.build."
             exit 1
           fi
-          labels=(--label "$RELEASE_TAG")
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            labels+=(--label next)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            is_prerelease="$INPUT_PRERELEASE"
           else
-            labels+=(--label main)
+            tag="$RELEASE_TAG"
+            is_prerelease="$RELEASE_PRERELEASE"
           fi
+          commit_sha="$(git rev-parse HEAD)"
+          source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${commit_sha}"
+          labels=(--label "$tag")
+          if [ "$is_prerelease" = "true" ]; then
+            channel_label="next"
+          else
+            channel_label="main"
+          fi
+          labels+=(--label "$channel_label")
           buf push \
             --create \
             --create-visibility public \
             --create-default-label main \
-            --source-control-url "$SOURCE_CONTROL_URL" \
+            --source-control-url "$source_url" \
             "${labels[@]}"
+          {
+            echo "### Buf Schema Registry Published"
+            echo ""
+            echo "- **Module:** [buf.build/as203038/looking-glass](https://buf.build/as203038/looking-glass)"
+            echo "- **Labels:** \`${tag}\`, \`${channel_label}\`"
+            echo "- **Source commit:** [\`${commit_sha:0:7}\`](${source_url})"
+          } >> "$GITHUB_STEP_SUMMARY"

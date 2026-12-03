@@ -4,7 +4,7 @@ Looking Glass is configured by a single YAML file: `config.yaml` in the server's
 
 The application-specific environment variable consulted by the server itself is **`ROUTER_DIR`** (see [Router templates](#router-templates)). At startup, `cmd/server` also honors Go's standard **`GOMAXPROCS`** and **`GOMEMLIMIT`** environment variables as well as **`AUTOMEMLIMIT`** (`0.0`–`1.0` cgroup memory ratio, default `0.9`, or `off` to disable automatic memory-limit tuning).
 
-The canonical, fully-annotated example lives at [`example.config.yaml`](../example.config.yaml). This page is the spec.
+The canonical, fully-annotated example lives at [`example.config.yaml`](https://github.com/AS203038/looking-glass/blob/next/example.config.yaml). This page is the spec.
 
 ## Top-level shape
 

@@ -2,7 +2,7 @@
 
 Vendor support in Looking Glass is **data, not code**: every router type is a single YAML file describing how to render the right CLI command for each operation. Adding a new vendor is therefore a matter of writing a YAML file and dropping it into the loader. No Go changes, no recompilation.
 
-This document is the authoritative reference for template authors and operators who want to override or extend shipped templates. Pair it with the existing files in [`pkg/routers/`](../pkg/routers/) — they are the best examples.
+This document is the authoritative reference for template authors and operators who want to override or extend shipped templates. Pair it with the existing files in [`pkg/routers/`](https://github.com/AS203038/looking-glass/tree/next/pkg/routers/) — they are the best examples.
 
 ## Mental model
 

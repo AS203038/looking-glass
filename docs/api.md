@@ -1,6 +1,6 @@
 # API Reference
 
-Looking Glass exposes a single ConnectRPC service, `lookingglass.v0.LookingGlassService`, on the same HTTP/2 listener that serves the WebUI. The contract is defined in [`protobuf/lookingglass/v0/lookingglass.proto`](../protobuf/lookingglass/v0/lookingglass.proto) — which is the single source of truth and propagates comments to both godoc and TSDoc via `buf generate` — and is published to the Buf Schema Registry as [`buf.build/as203038/looking-glass`](https://buf.build/as203038/looking-glass). This page is the operator-friendly summary.
+Looking Glass exposes a single ConnectRPC service, `lookingglass.v0.LookingGlassService`, on the same HTTP/2 listener that serves the WebUI. The contract is defined in [`protobuf/lookingglass/v0/lookingglass.proto`](https://github.com/AS203038/looking-glass/blob/next/protobuf/lookingglass/v0/lookingglass.proto) — which is the single source of truth and propagates comments to both godoc and TSDoc via `buf generate` — and is published to the Buf Schema Registry as [`buf.build/as203038/looking-glass`](https://buf.build/as203038/looking-glass). This page is the operator-friendly summary.
 
 ## Protocols
 

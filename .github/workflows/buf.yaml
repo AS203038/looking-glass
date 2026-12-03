@@ -1,0 +1,41 @@
+name: Buf Protobuf Check
+
+on:
+  pull_request:
+    branches:
+      - '**'
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+      - unlabeled
+    paths:
+      - 'protobuf/**'
+      - '.github/workflows/buf.yaml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  buf:
+    name: Protobuf Format, Lint & Breaking
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Run Buf Checks
+        uses: bufbuild/buf-action@v1
+        with:
+          input: protobuf
+          push: false
+          github_token: ${{ secrets.GITHUB_TOKEN }}

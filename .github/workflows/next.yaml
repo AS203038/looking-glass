@@ -53,6 +53,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
 
       - name: Build and Push
+        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -66,6 +67,23 @@ jobs:
           cache-to: type=gha,mode=max,scope=docker
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
+
+      - name: Write job summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          {
+            echo "### Docker Next Image Published"
+            echo ""
+            echo "- **Version:** \`${VERSION}\`"
+            echo "- **Digest:** \`${DIGEST}\`"
+            echo "- **Tags:**"
+            while IFS= read -r tag; do
+              [ -n "$tag" ] && echo "  - \`${tag}\`"
+            done <<< "$TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   buf-release:
     name: Publish Protobuf to BSR (next)
@@ -103,3 +121,10 @@ jobs:
             --create-default-label main \
             --source-control-url "$SOURCE_CONTROL_URL" \
             --label next
+          {
+            echo "### Buf Schema Registry Published (next)"
+            echo ""
+            echo "- **Module:** [buf.build/as203038/looking-glass](https://buf.build/as203038/looking-glass)"
+            echo "- **Label:** \`next\`"
+            echo "- **Source commit:** [\`${GITHUB_SHA::7}\`](${SOURCE_CONTROL_URL})"
+          } >> "$GITHUB_STEP_SUMMARY"

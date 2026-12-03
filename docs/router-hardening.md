@@ -13,11 +13,11 @@ Each section gives you:
 
 > **Operand safety is handled by the LG, not by the device role.** Every user-supplied operand is validated and re-rendered before reaching the SSH channel: IP/CIDR via `netip.ParseAddr` / `netip.ParsePrefix` (and `Ping`/`Traceroute` reject non-public networks including RFC 1918, ULA, loopback, link-local, CGNAT, multicast, broadcast, and unspecified targets), communities from integer protobuf fields, AS-path regexes via [`utils.SanitizeASPathRegex`][san] (which whitelists `^\^?[0-9_]+\$?$` and requires at least one ASCII digit), peer IPs via `utils.SanitizePeerIP` (including optional IPv6 link-local zone IDs matching `[a-zA-Z0-9._:/-]{1,64}`), and peer names via `utils.SanitizeBGPPeerName` (`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`). The role definitions below therefore don't need to guard against shell-metacharacter injection at the command-line level — they only need to bound *which commands* are permitted.
 
-[san]: ../pkg/utils/sanitize.go
+[san]: https://github.com/AS203038/looking-glass/blob/next/pkg/utils/sanitize.go
 
 The recommended username throughout this document is `lookingglass`; substitute whatever fits your naming convention.
 
-> **Always pair these snippets with the matching [`example.config.yaml`](../example.config.yaml) entry** — the looking-glass server-side `username:` and `ssh_key:` must match the user you create here.
+> **Always pair these snippets with the matching [`example.config.yaml`](https://github.com/AS203038/looking-glass/blob/next/example.config.yaml) entry** — the looking-glass server-side `username:` and `ssh_key:` must match the user you create here.
 
 ---
 
@@ -53,7 +53,7 @@ show ip/ipv6 bgp neighbors <peer> received-routes filtered detail vrf <vrf>
 show ip/ipv6 bgp neighbors <peer> advertised-routes detail vrf <vrf>
 ```
 
-That is the *complete* surface from [`pkg/routers/arista_eos.yml`](../pkg/routers/arista_eos.yml).
+That is the *complete* surface from [`pkg/routers/arista_eos.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/arista_eos.yml).
 
 ### Configuration
 
@@ -141,7 +141,7 @@ show bgp vrf <vrf> ipv4/ipv6 unicast neighbors <peer> received-routes filtered
 show bgp vrf <vrf> ipv4/ipv6 unicast neighbors <peer> advertised-routes
 ```
 
-That is the *complete* surface from [`pkg/routers/cisco_ios.yml`](../pkg/routers/cisco_ios.yml).
+That is the *complete* surface from [`pkg/routers/cisco_ios.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/cisco_ios.yml).
 
 Two equally good ways to lock this down. Pick whichever fits your fleet.
 
@@ -220,7 +220,7 @@ show route receive-protocol bgp <peer> filtered detail
 show route advertising-protocol bgp <peer> detail
 ```
 
-That is the *complete* surface from [`pkg/routers/juniper_junos.yml`](../pkg/routers/juniper_junos.yml).
+That is the *complete* surface from [`pkg/routers/juniper_junos.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/juniper_junos.yml).
 
 ### Configuration
 
@@ -279,7 +279,7 @@ show router <vrf> bgp routes neighbor <peer> rejected hunt
 show router <vrf> bgp routes neighbor <peer> advertised hunt
 ```
 
-That is the *complete* surface from [`pkg/routers/nokia_sros.yml`](../pkg/routers/nokia_sros.yml).
+That is the *complete* surface from [`pkg/routers/nokia_sros.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/nokia_sros.yml).
 
 ### Configuration
 
@@ -332,7 +332,7 @@ ssh lookingglass@rt 'show system version'         # denied
 
 * SR OS profile entries are evaluated in numeric order; the first match wins. `default-action deny-all` is essential — without it unmatched commands fall through to a permissive default. Narrow `match` to `show router <vrf> bgp` (rather than broad `show router`) so non-BGP operational info under `show router` remains denied.
 * Match the SR OS `public-keys` sub-block to your key algorithm (for example `ecdsa` / `ecdsa-key` expects an `ecdsa-sha2-nistp256` key; do not place an `ssh-ed25519` key inside an `ecdsa` block).
-* The snippet above is for the **classic CLI** (`access console`), which the bundled [`nokia_sros.yml`](../pkg/routers/nokia_sros.yml) template targets. For MD-CLI templates using `transport: netconf` (see [router-templates.md § Transport](./router-templates.md#transport)), also configure `access netconf` and the corresponding MD-CLI authorization profile.
+* The snippet above is for the **classic CLI** (`access console`), which the bundled [`nokia_sros.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/nokia_sros.yml) template targets. For MD-CLI templates using `transport: netconf` (see [router-templates.md § Transport](./router-templates.md#transport)), also configure `access netconf` and the corresponding MD-CLI authorization profile.
 * `no member "default"` is critical. The implicit `default` profile grants broad operational access; strip it explicitly when the user should be confined to `lg-readonly`.
 
 ---
@@ -355,7 +355,7 @@ ssh lookingglass@rt 'show system version'         # denied
 /routing bgp advertisements print detail where peer~"<peer_name>"
 ```
 
-That is the *complete* surface from [`pkg/routers/mikrotik_routeros.yml`](../pkg/routers/mikrotik_routeros.yml).
+That is the *complete* surface from [`pkg/routers/mikrotik_routeros.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/mikrotik_routeros.yml).
 
 ### Configuration
 
@@ -412,7 +412,7 @@ vtysh -c 'show bgp vrf <vrf> ipv4/ipv6 unicast neighbors <peer> received-routes 
 vtysh -c 'show bgp vrf <vrf> ipv4/ipv6 unicast neighbors <peer> advertised-routes json'
 ```
 
-That is the *complete* surface from [`pkg/routers/frrouting.yml`](../pkg/routers/frrouting.yml).
+That is the *complete* surface from [`pkg/routers/frrouting.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/frrouting.yml).
 
 ### Configuration
 
@@ -534,7 +534,7 @@ birdc "show route filtered protocol <peer_name> all"
 birdc "show route export <peer_name> all"
 ```
 
-That is the *complete* surface from [`pkg/routers/bird.yml`](../pkg/routers/bird.yml).
+That is the *complete* surface from [`pkg/routers/bird.yml`](https://github.com/AS203038/looking-glass/blob/next/pkg/routers/bird.yml).
 
 ### Configuration
 
@@ -651,4 +651,4 @@ If all positive checks succeed and the negative check is denied, the role is cor
 
 * [getting-started.md](./getting-started.md) — initial setup, links here in the "Configure your first router" section.
 * [router-templates.md](./router-templates.md) — template authoring reference, cross-links to the per-vendor command surface tables above.
-* [`example.config.yaml`](../example.config.yaml) — annotated reference for the LG-side `devices[].username` / `ssh_key` fields.
+* [`example.config.yaml`](https://github.com/AS203038/looking-glass/blob/next/example.config.yaml) — annotated reference for the LG-side `devices[].username` / `ssh_key` fields.
