@@ -1,6 +1,7 @@
 version: v2
 modules:
   - path: .
+    name: buf.build/as203038/looking-glass
     lint:
       use:
         - STANDARD
@@ -16,5 +17,8 @@ modules:
 
         # ENUM_ZERO_VALUE_SUFFIX: PARSE_STATUS_OK violates the _UNSPECIFIED suffix convention.
         - ENUM_ZERO_VALUE_SUFFIX
+    breaking:
+      use:
+        - FILE
 deps:
   - buf.build/f0o-dev/version-intercept

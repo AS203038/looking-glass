@@ -106,6 +106,8 @@ The single source of truth is [`protobuf/lookingglass/v0/lookingglass.proto`](..
 make proto           # regenerate Go + TS clients
 make proto-lint      # buf lint
 make proto-format    # buf format -w (in-place)
+make proto-breaking  # buf breaking against BUF_BREAKING_AGAINST (default: .git#branch=next,subdir=protobuf)
+make proto-push      # push module to buf.build (extra flags via BUF_PUSH_ARGS="...")
 ```
 
 `make proto` runs `cd protobuf && buf generate` which produces:
@@ -115,7 +117,7 @@ make proto-format    # buf format -w (in-place)
 * `protobuf/lookingglass/v0/lookingglass_pb.ts` (messages **and** the service descriptor `LookingGlassService` — protobuf-es v2 collapsed the separate `_connect.ts` from v1 into the same module)
 * `protobuf/versionintercept/annotations/v1/annotations_pb.ts` (emitted via `include_imports: true` in `buf.gen.yaml`)
 
-The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`).
+The TS output is consumed by the WebUI workspace via the `@as203038/lg-protobuf` workspace link (`workspace:*` in `webui/package.json`). The module metadata (`protobuf/buf.yaml`, `protobuf/README.md`, and `protobuf/LICENSE`) defines `buf.build/as203038/looking-glass` for publishing to the Buf Schema Registry, and PR CI runs `bufbuild/buf-action@v1` (`format`, `lint`, and `FILE`-level `breaking` checks against the PR base commit; run `make proto-breaking` locally).
 
 **Comments propagate**: any prose you write on a `service`, `rpc`, `message`, or field in the `.proto` file becomes godoc on the generated Go and TSDoc on the generated TS. Treat the `.proto` as the API documentation.
 
@@ -262,11 +264,11 @@ This project uses GitHub Actions and GoReleaser for immutable releases. Read [`.
 1. Tag and push a semver tag (e.g. `git tag -a 2.0.0-rc.5 -m "2.0.0-rc.5" && git push origin 2.0.0-rc.5`).
 2. On the tag push, `release.yaml`'s `package-release` job runs GoReleaser (`goreleaser release --clean`), which generates protobuf bindings (`make generate`), builds the WebUI (`make build-webui`), cross-compiles `looking-glass` and `lg-cli` across supported `GOOS/GOARCH` targets with `{{ .Tag }}` baked in via `-ldflags`, packages archives with `LICENSE` (and `example.config.yaml` for the server), generates Syft SPDX JSON SBOMs (`*.spdx.json`) and `checksums.txt`, and creates a **draft** GitHub Release pre-filled via GitHub's native release notes API (with `prerelease: auto`).
 3. Review/edit the draft release notes in the GitHub UI (adjusting the **Previous tag** dropdown and clicking **Generate release notes** if needed for RCs or major releases), then click **Publish release**. Publishing locks the immutable release with all assets attached.
-4. Publishing the release triggers `release.yaml`'s `docker-release` job (`release: types: [published]`), which builds and pushes multi-arch `ghcr.io/as203038/looking-glass:<release-tag>` images with `VERSION=<release-tag>` (plus SBOM and provenance attestations), `:latest` for stable releases, or `:next` for pre-releases.
-5. Rolling `next` branch builds in `next.yaml` publish `ghcr.io/as203038/looking-glass:next` with `VERSION=next-<short-sha>` on pushes to `next` (and via `workflow_dispatch`).
+4. Publishing the release triggers `release.yaml`'s `docker-release` job (`release: types: [published]`), which builds and pushes multi-arch `ghcr.io/as203038/looking-glass:<release-tag>` images with `VERSION=<release-tag>` (plus SBOM and provenance attestations), `:latest` for stable releases, or `:next` for pre-releases. It also triggers `release.yaml`'s `buf-release` job, which lints and pushes `buf.build/as203038/looking-glass` to the Buf Schema Registry with `<release-tag>` plus `main` (for stable releases) or `next` (for pre-releases).
+5. Rolling `next` branch builds in `next.yaml` publish `ghcr.io/as203038/looking-glass:next` with `VERSION=next-<short-sha>` and push `buf.build/as203038/looking-glass` with label `next` on pushes to `next` (and via `workflow_dispatch`). Both BSR publishing jobs require the `BUF_TOKEN` GitHub Actions repository secret.
 6. To dry-run a release build locally (requires `goreleaser` and `syft`), run `goreleaser release --snapshot --clean`.
 
-There is no separate npm publish for the protobuf package — it's workspace-linked from the WebUI and bundled into the static build.
+There is no separate npm publish for the `@as203038/lg-protobuf` workspace package — the WebUI bundles it directly, while third-party consumers can adopt the contract or BSR Generated SDKs via [`buf.build/as203038/looking-glass`](https://buf.build/as203038/looking-glass).
 
 ## Common workflows
 

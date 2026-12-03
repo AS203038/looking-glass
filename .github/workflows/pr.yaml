@@ -17,9 +17,14 @@ jobs:
     name: Lint & Formatting
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -27,17 +32,15 @@ jobs:
           go-version-file: 'go.mod'
           cache: true
 
-      - name: Set up Buf
-        uses: bufbuild/buf-setup-action@v1
+      - name: Run Buf Checks
+        uses: bufbuild/buf-action@v1
         with:
-          version: latest
+          input: protobuf
+          push: false
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check Formatting
-        run: make fmt-check
-
-      - name: Run Protobuf Lint
-        run: make proto-lint
+      - name: Check Go Formatting
+        run: make fmt-check-go
 
       - name: Generate Protobuf Bindings
         run: make generate
@@ -69,9 +72,9 @@ jobs:
         uses: ./.github/actions/setup-node
 
       - name: Set up Buf
-        uses: bufbuild/buf-setup-action@v1
+        uses: bufbuild/buf-action@v1
         with:
-          version: latest
+          setup_only: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install WebUI Dependencies
@@ -104,9 +107,9 @@ jobs:
           cache: true
 
       - name: Set up Buf
-        uses: bufbuild/buf-setup-action@v1
+        uses: bufbuild/buf-action@v1
         with:
-          version: latest
+          setup_only: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Resolve Go Fuzz Cache Path
@@ -157,9 +160,9 @@ jobs:
         uses: ./.github/actions/setup-node
 
       - name: Set up Buf
-        uses: bufbuild/buf-setup-action@v1
+        uses: bufbuild/buf-action@v1
         with:
-          version: latest
+          setup_only: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install WebUI Dependencies
