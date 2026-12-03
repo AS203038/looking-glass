@@ -9,6 +9,8 @@
 		<link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<meta name="theme-color" content="#eff1f5" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#1e1e2e" media="(prefers-color-scheme: dark)" />
 		%sveltekit.head%
 		<style>
 			:root {
@@ -191,6 +193,9 @@
 						mode === 'dark' ||
 						(mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 					if (prefersDark) document.documentElement.classList.add('dark');
+					var color = prefersDark ? '#1e1e2e' : '#eff1f5';
+					var metas = document.querySelectorAll('meta[name="theme-color"]');
+					for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', color);
 				} catch (e) {
 					/* no-op */
 				}

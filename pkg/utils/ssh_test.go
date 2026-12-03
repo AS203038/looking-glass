@@ -10,6 +10,8 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 var mockRejectSession = false
@@ -117,13 +120,13 @@ func TestSSHPoolAndExec(t *testing.T) {
 	}
 
 	// 1. Checkout on empty pool
-	client1, err := pool.Checkout(router, true, newConfig)
+	client1, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err != nil {
 		t.Fatalf("failed to checkout client1: %v", err)
 	}
 
 	// Verify liveness
-	if !isAlive(client1) {
+	if !isAlive(context.Background(), client1) {
 		t.Errorf("expected client1 to be alive")
 	}
 
@@ -131,7 +134,7 @@ func TestSSHPoolAndExec(t *testing.T) {
 	pool.Recycle(client1, router, true)
 
 	// 2. Checkout on non-empty pool (reused)
-	client2, err := pool.Checkout(router, true, newConfig)
+	client2, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err != nil {
 		t.Fatalf("failed to checkout client2: %v", err)
 	}
@@ -140,13 +143,13 @@ func TestSSHPoolAndExec(t *testing.T) {
 	}
 
 	// 3. Checkout a second connection concurrently (pool maxSize is 2)
-	client3, err := pool.Checkout(router, true, newConfig)
+	client3, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err != nil {
 		t.Fatalf("failed to checkout client3: %v", err)
 	}
 
 	// 4. Try to checkout a third connection (should fail-fast immediately because maxSize is 2)
-	client4, err := pool.Checkout(router, true, newConfig)
+	client4, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err == nil {
 		client4.Close()
 		t.Errorf("expected fail-fast error on third checkout when pool is fully utilized")
@@ -166,7 +169,7 @@ func TestSSHPoolAndExec(t *testing.T) {
 	pool.Recycle(clientExtra, router, true)
 
 	// Add a dead connection to the pool to test dead-connection checkout filtering (isAlive = false)
-	clientDead, err := pool.Checkout(router, true, newConfig)
+	clientDead, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err != nil {
 		t.Fatalf("checkout failed: %v", err)
 	}
@@ -176,7 +179,7 @@ func TestSSHPoolAndExec(t *testing.T) {
 	pool.mu.Unlock()
 
 	// Checkout should detect clientDead, discard it, and dial/return a new alive connection!
-	clientAlive, err := pool.Checkout(router, true, newConfig)
+	clientAlive, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err != nil {
 		t.Fatalf("checkout failed: %v", err)
 	}
@@ -186,7 +189,7 @@ func TestSSHPoolAndExec(t *testing.T) {
 	pool.Recycle(clientAlive, router, true)
 
 	// Recycle with success=false (discard failed connection)
-	clientFail, err := pool.Checkout(router, true, newConfig)
+	clientFail, err := pool.Checkout(context.Background(), router, true, newConfig)
 	if err != nil {
 		t.Fatalf("checkout failed: %v", err)
 	}
@@ -793,14 +796,14 @@ func TestSSHExecOutputAndStderrBounds(t *testing.T) {
 	}
 
 	pool := getPool(router)
-	c, err := pool.Checkout(router, true, func() (*ssh.ClientConfig, error) {
+	c, err := pool.Checkout(context.Background(), router, true, func() (*ssh.ClientConfig, error) {
 		return &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.InsecureIgnoreHostKey()}, nil
 	})
 	if err != nil {
 		t.Fatalf("Checkout: %v", err)
 	}
 	pool.Recycle(c, router, true)
-	c2, err := pool.Checkout(router, true, func() (*ssh.ClientConfig, error) {
+	c2, err := pool.Checkout(context.Background(), router, true, func() (*ssh.ClientConfig, error) {
 		return &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.InsecureIgnoreHostKey()}, nil
 	})
 	if err != nil {
@@ -814,4 +817,460 @@ func TestSSHExecOutputAndStderrBounds(t *testing.T) {
 		t.Errorf("expected popped pool slot to be zeroed in backing array")
 	}
 	pool.Recycle(c2, router, false)
+}
+
+// TestSSHExecStream verifies incremental chunk delivery, output bounds, timeout, and early abort releasing the pool slot.
+func TestSSHExecStream(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer listener.Close()
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("failed to generate key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("failed to create signer: %v", err)
+	}
+	srvCfg := &ssh.ServerConfig{NoClientAuth: true}
+	srvCfg.AddHostKey(signer)
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_, chans, reqs, err := ssh.NewServerConn(conn, srvCfg)
+				if err != nil {
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				for newChan := range chans {
+					ch, chReqs, err := newChan.Accept()
+					if err != nil {
+						continue
+					}
+					go func(channel ssh.Channel, requests <-chan *ssh.Request) {
+						defer channel.Close()
+						for req := range requests {
+							req.Reply(true, nil)
+							if req.Type == "exec" {
+								var payload struct{ Command string }
+								_ = ssh.Unmarshal(req.Payload, &payload)
+								switch payload.Command {
+								case "multi":
+									_, _ = channel.Write([]byte("line1\n"))
+									time.Sleep(15 * time.Millisecond)
+									_, _ = channel.Write([]byte("line2\ntail"))
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								case "hang":
+									_, _ = channel.Write([]byte("first\n"))
+									time.Sleep(160 * time.Millisecond)
+									_, _ = channel.Write([]byte("second\n"))
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								case "trickle":
+									for _, part := range []string{"c0\n", "c1\n", "c2\n", "c3\n"} {
+										_, _ = channel.Write([]byte(part))
+										time.Sleep(35 * time.Millisecond)
+									}
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								case "slow_trickle":
+									for {
+										if _, err := channel.Write([]byte("x\n")); err != nil {
+											return
+										}
+										time.Sleep(25 * time.Millisecond)
+									}
+								case "silent_hang":
+									time.Sleep(500 * time.Millisecond)
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								case "big":
+									_, _ = channel.Write([]byte(strings.Repeat("a", 512)))
+									_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								}
+								return
+							}
+						}
+					}(ch, chReqs)
+				}
+			}()
+		}
+	}()
+
+	router := &RouterConfig{
+		Name:        "stream@" + listener.Addr().String(),
+		Hostname:    listener.Addr().String(),
+		Username:    "test",
+		SSHPoolSize: 1,
+	}
+
+	var chunks []string
+	var indices []int
+	err = SSHExecStream(context.Background(), router, []string{"multi", "multi"}, func(cmdIndex int, chunk []byte) error {
+		indices = append(indices, cmdIndex)
+		chunks = append(chunks, string(chunk))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("SSHExecStream multi err = %v", err)
+	}
+	if len(chunks) < 4 {
+		t.Fatalf("expected >=4 streamed chunks across 2 commands, got %d (%q)", len(chunks), chunks)
+	}
+	var cmd0, cmd1 strings.Builder
+	for i, ch := range chunks {
+		if indices[i] == 0 {
+			cmd0.WriteString(ch)
+		} else {
+			cmd1.WriteString(ch)
+		}
+	}
+	if cmd0.String() != "line1\nline2\ntail" || cmd1.String() != "line1\nline2\ntail" {
+		t.Errorf("unexpected streamed output: cmd0=%q cmd1=%q", cmd0.String(), cmd1.String())
+	}
+
+	// Early abort via onChunk error must release the single pool slot immediately.
+	abortErr := errors.New("client gone")
+	err = SSHExecStream(context.Background(), router, []string{"hang"}, func(_ int, _ []byte) error {
+		return abortErr
+	})
+	if !errors.Is(err, abortErr) {
+		t.Fatalf("abort err = %v, want %v", err, abortErr)
+	}
+	pool := getPool(router)
+	pool.mu.Lock()
+	openAfterAbort := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterAbort != 0 {
+		t.Errorf("pool numOpen after abort = %d, want 0", openAfterAbort)
+	}
+
+	// Verify streaming is not capped by maxSSHOutputBytes (unary-only bound).
+	oldMax := maxSSHOutputBytes
+	maxSSHOutputBytes = 128
+	var bigOut strings.Builder
+	err = SSHExecStream(context.Background(), router, []string{"big"}, func(_ int, chunk []byte) error {
+		bigOut.Write(chunk)
+		return nil
+	})
+	maxSSHOutputBytes = oldMax
+	if err != nil {
+		t.Errorf("large stream err = %v, want nil", err)
+	}
+	if bigOut.Len() != 512 {
+		t.Errorf("large stream output len = %d, want 512", bigOut.Len())
+	}
+
+	// Active multi-chunk stream whose total duration exceeds CommandTimeout succeeds while output keeps arriving.
+	router.CommandTimeout = 80 * time.Millisecond
+	var trickleOut strings.Builder
+	err = SSHExecStream(context.Background(), router, []string{"trickle"}, func(_ int, chunk []byte) error {
+		trickleOut.Write(chunk)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("streaming trickle err = %v, want nil", err)
+	}
+	if trickleOut.String() != "c0\nc1\nc2\nc3\n" {
+		t.Errorf("streaming trickle output = %q, want %q", trickleOut.String(), "c0\nc1\nc2\nc3\n")
+	}
+
+	// Mid-stream silent stall past CommandTimeout times out with errs.ExecTimeout and frees the pool slot.
+	err = SSHExecStream(context.Background(), router, []string{"hang"}, func(_ int, _ []byte) error { return nil })
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Errorf("mid-stream stall err = %v, want errs.ExecTimeout", err)
+	}
+	pool.mu.Lock()
+	openAfterStall := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterStall != 0 {
+		t.Errorf("pool numOpen after mid-stream stall = %d, want 0", openAfterStall)
+	}
+
+	// If no output arrives before CommandTimeout, the stream times out and frees the pool slot.
+	err = SSHExecStream(context.Background(), router, []string{"silent_hang"}, func(_ int, _ []byte) error { return nil })
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Errorf("silent timeout stream err = %v, want errs.ExecTimeout", err)
+	}
+	pool.mu.Lock()
+	openAfterTimeout := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterTimeout != 0 {
+		t.Errorf("pool numOpen after silent timeout = %d, want 0", openAfterTimeout)
+	}
+
+	// Subsequent command in a multi-command sequence that silently hangs also times out.
+	err = SSHExecStream(context.Background(), router, []string{"multi", "silent_hang"}, func(_ int, _ []byte) error { return nil })
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Errorf("second-command silent timeout err = %v, want errs.ExecTimeout", err)
+	}
+	pool.mu.Lock()
+	openAfterMultiTimeout := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterMultiTimeout != 0 {
+		t.Errorf("pool numOpen after second-command timeout = %d, want 0", openAfterMultiTimeout)
+	}
+
+	// A continuously trickling stream exceeding streamMaxDuration is bounded with errs.ExecTimeout.
+	oldMaxDur := streamMaxDuration
+	streamMaxDuration = 120 * time.Millisecond
+	t.Cleanup(func() { streamMaxDuration = oldMaxDur })
+	err = SSHExecStream(context.Background(), router, []string{"slow_trickle"}, func(_ int, _ []byte) error { return nil })
+	streamMaxDuration = oldMaxDur
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Errorf("streamMaxDuration err = %v, want errs.ExecTimeout", err)
+	}
+	pool.mu.Lock()
+	openAfterMaxDur := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterMaxDur != 0 {
+		t.Errorf("pool numOpen after streamMaxDuration = %d, want 0", openAfterMaxDur)
+	}
+
+	// Mid-stream caller cancel aborts with errs.ExecCanceled and frees the pool slot.
+	cancelCtx, cancelStream := context.WithCancel(context.Background())
+	err = SSHExecStream(cancelCtx, router, []string{"hang"}, func(_ int, _ []byte) error {
+		cancelStream()
+		return nil
+	})
+	if !errors.Is(err, errs.ExecCanceled) {
+		t.Errorf("mid-stream cancel err = %v, want errs.ExecCanceled", err)
+	}
+	pool.mu.Lock()
+	openAfterCancel := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterCancel != 0 {
+		t.Errorf("pool numOpen after mid-stream cancel = %d, want 0", openAfterCancel)
+	}
+
+	// Slow downstream onChunk backpressure exceeding CommandTimeout must NOT falsely trigger ExecTimeout.
+	var backpressureOut strings.Builder
+	var slowed bool
+	err = SSHExecStream(context.Background(), router, []string{"multi"}, func(_ int, chunk []byte) error {
+		if !slowed {
+			slowed = true
+			time.Sleep(120 * time.Millisecond)
+		}
+		backpressureOut.Write(chunk)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("downstream backpressure err = %v, want nil", err)
+	}
+	if backpressureOut.String() != "line1\nline2\ntail" {
+		t.Errorf("downstream backpressure output = %q, want %q", backpressureOut.String(), "line1\nline2\ntail")
+	}
+
+	// Explicit caller deadline aborts with errs.ExecTimeout and frees the pool slot.
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer dlCancel()
+	err = SSHExecStream(dlCtx, router, []string{"hang"}, func(_ int, _ []byte) error { return nil })
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Errorf("caller deadline stream err = %v, want errs.ExecTimeout", err)
+	}
+	pool.mu.Lock()
+	openAfterDeadline := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterDeadline != 0 {
+		t.Errorf("pool numOpen after caller deadline = %d, want 0", openAfterDeadline)
+	}
+}
+
+// TestSSHHostKeyAndKeyOnlyAuth verifies optional host_key/known_hosts verification
+// and that Password/KeyboardInteractive methods are omitted when SSHKey is configured.
+func TestSSHHostKeyAndKeyOnlyAuth(t *testing.T) {
+	hostSigner, _ := newTestSigner(t)
+	wrongHostSigner, _ := newTestSigner(t)
+	clientSigner, clientPriv := newTestSigner(t)
+	dir := t.TempDir()
+	keyPath := writeTestKey(t, dir, clientPriv)
+
+	srvCfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if string(key.Marshal()) == string(clientSigner.PublicKey().Marshal()) {
+				return nil, nil
+			}
+			return nil, errors.New("rejected")
+		},
+	}
+	srvCfg.AddHostKey(hostSigner)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveExec(c, srvCfg)
+		}
+	}()
+	addr := ln.Addr().String()
+
+	// 1. Key-only auth skips password and keyboard-interactive even when Password is set.
+	_, methods, err := sshClientConfig(&RouterConfig{
+		Name:     "key-only",
+		Hostname: addr,
+		Username: "lg",
+		Password: "ignored-password",
+		SSHKey:   keyPath,
+	})
+	if err != nil {
+		t.Fatalf("sshClientConfig: %v", err)
+	}
+	if !slices.Equal(methods, []string{"publickey"}) {
+		t.Errorf("auth methods = %v, want [publickey]", methods)
+	}
+
+	// 2. HostKey pinning succeeds on matching key and rejects mismatched key.
+	matchHostKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostSigner.PublicKey())))
+	wrongHostKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(wrongHostSigner.PublicKey())))
+
+	if out, err := SSHExec(context.Background(), &RouterConfig{
+		Name: "hostkey-match", Hostname: addr, Username: "lg", SSHKey: keyPath, HostKey: matchHostKey,
+	}, []string{"show version"}); err != nil || len(out) != 1 || out[0] != "ok" {
+		t.Fatalf("HostKey match SSHExec = (%q, %v), want ([\"ok\"], nil)", out, err)
+	}
+
+	if _, err := SSHExec(context.Background(), &RouterConfig{
+		Name: "hostkey-mismatch", Hostname: addr, Username: "lg", SSHKey: keyPath, HostKey: wrongHostKey,
+	}, []string{"show version"}); !errors.Is(err, errs.ConnectionFailed) {
+		t.Errorf("HostKey mismatch err = %v, want errs.ConnectionFailed", err)
+	}
+
+	// 3. KnownHosts verification succeeds on matching entry and rejects mismatch.
+	khGood := filepath.Join(dir, "known_hosts_good")
+	if err := os.WriteFile(khGood, []byte(knownhosts.Line([]string{addr}, hostSigner.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := SSHExec(context.Background(), &RouterConfig{
+		Name: "kh-match", Hostname: addr, Username: "lg", SSHKey: keyPath, KnownHosts: khGood,
+	}, []string{"show version"}); err != nil || len(out) != 1 || out[0] != "ok" {
+		t.Fatalf("KnownHosts match SSHExec = (%q, %v), want ([\"ok\"], nil)", out, err)
+	}
+
+	khBad := filepath.Join(dir, "known_hosts_bad")
+	if err := os.WriteFile(khBad, []byte(knownhosts.Line([]string{addr}, wrongHostSigner.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SSHExec(context.Background(), &RouterConfig{
+		Name: "kh-mismatch", Hostname: addr, Username: "lg", SSHKey: keyPath, KnownHosts: khBad,
+	}, []string{"show version"}); !errors.Is(err, errs.ConnectionFailed) {
+		t.Errorf("KnownHosts mismatch err = %v, want errs.ConnectionFailed", err)
+	}
+
+	// 4. Omitting both HostKey and KnownHosts stays backwards-compatible.
+	if out, err := SSHExec(context.Background(), &RouterConfig{
+		Name: "no-hostkey", Hostname: addr, Username: "lg", SSHKey: keyPath,
+	}, []string{"show version"}); err != nil || len(out) != 1 || out[0] != "ok" {
+		t.Fatalf("backwards-compat no host_key SSHExec = (%q, %v), want ([\"ok\"], nil)", out, err)
+	}
+}
+
+// TestSSHDialCancelAndStreamPauseBound verifies context cancellation aborts
+// a stalled SSH handshake cleanly and bounded PauseIdle terminates a stalled stream consumer.
+func TestSSHDialCancelAndStreamPauseBound(t *testing.T) {
+	// 1. Handshake stall canceled via caller context.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []net.Conn
+	var heldMu sync.Mutex
+	t.Cleanup(func() {
+		ln.Close()
+		heldMu.Lock()
+		defer heldMu.Unlock()
+		for _, c := range held {
+			c.Close()
+		}
+	})
+	accepted := make(chan struct{}, 1)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			heldMu.Lock()
+			held = append(held, c)
+			heldMu.Unlock()
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+		}
+	}()
+
+	routerDial := &RouterConfig{
+		Name:        "dial-cancel@" + ln.Addr().String(),
+		Hostname:    ln.Addr().String(),
+		Username:    "test",
+		Password:    "x",
+		SSHPoolSize: 1,
+	}
+	dialCtx, cancelDial := context.WithCancel(context.Background())
+	dialErrCh := make(chan error, 1)
+	go func() {
+		_, err := SSHExec(dialCtx, routerDial, []string{"show version"})
+		dialErrCh <- err
+	}()
+	select {
+	case <-accepted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("server did not accept dial connection")
+	}
+	cancelDial()
+	select {
+	case err := <-dialErrCh:
+		if !errors.Is(err, errs.ExecCanceled) {
+			t.Errorf("canceled handshake err = %v, want errs.ExecCanceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SSHExec did not abort after dial context cancel")
+	}
+	poolDial := getPool(routerDial)
+	poolDial.mu.Lock()
+	openDial := poolDial.numOpen
+	poolDial.mu.Unlock()
+	if openDial != 0 {
+		t.Errorf("pool numOpen after dial cancel = %d, want 0", openDial)
+	}
+
+	// 2. Slow-reader downstream stall exceeding streamMaxPause terminates with ExecTimeout.
+	oldMaxPause := streamMaxPause
+	streamMaxPause = 100 * time.Millisecond
+	t.Cleanup(func() { streamMaxPause = oldMaxPause })
+
+	addrHang := startCommandHangServer(t, nil)
+	routerStream := &RouterConfig{
+		Name:           "pause-bound@" + addrHang,
+		Hostname:       addrHang,
+		Username:       "test",
+		SSHPoolSize:    1,
+		CommandTimeout: 50 * time.Millisecond,
+	}
+	err = SSHExecStream(context.Background(), routerStream, []string{"show version"}, func(_ int, _ []byte) error {
+		time.Sleep(200 * time.Millisecond)
+		return nil
+	})
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Errorf("stalled onChunk past streamMaxPause err = %v, want errs.ExecTimeout", err)
+	}
+	poolStream := getPool(routerStream)
+	poolStream.mu.Lock()
+	openStream := poolStream.numOpen
+	poolStream.mu.Unlock()
+	if openStream != 0 {
+		t.Errorf("pool numOpen after downstream stall = %d, want 0", openStream)
+	}
 }

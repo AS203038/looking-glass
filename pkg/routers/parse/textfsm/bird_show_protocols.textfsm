@@ -1,15 +1,24 @@
-Value Required peer_ip ([0-9a-fA-F:.]+)
-Value Required peer_asn (\d+)
-Value description (.+?)
-Value state (\w+)
+Value Required peer_ip ([0-9a-fA-F:.]+(?:%\S+)?)
+Value peer_asn (\d+)
+Value description (\S(?:.*?\S)?)
+Value state (\S+)
 Value uptime (\S+)
 Value prefixes_received (\d+)
 Value prefixes_accepted (\d+)
+Value prefixes_sent (\d+)
 
 Start
-  ^\w+\s+BGP\s+\S+\s+${state}\s+${uptime}
-  ^\s+Description:\s+${description}
-  ^\s+Neighbor address:\s+${peer_ip}
-  ^\s+Neighbor AS:\s+${peer_asn}
-  ^\s+Routes:\s+${prefixes_received} imported,\s+${prefixes_accepted} accepted -> Record
-  ^\s+Routes:\s+${prefixes_received} imported,\s+any\s+accepted -> Record
+  ^${description}\s+BGP\s+\S+\s+\S+\s+${uptime}\s+${state}\s*$$ -> InProto
+  ^${description}\s+BGP\s+\S+\s+${state}\s+${uptime}\s*$$ -> InProto
+
+InProto
+  ^\S+\s+ -> Continue.Record
+  ^${description}\s+BGP\s+\S+\s+\S+\s+${uptime}\s+${state}\s*$$
+  ^${description}\s+BGP\s+\S+\s+${state}\s+${uptime}\s*$$
+  ^\S+\s+ -> Start
+  ^\s+Description:\s+${description}\s*$$
+  ^\s+Neighbor\s+address:\s+${peer_ip}\s*$$
+  ^\s+Neighbor\s+AS:\s+${peer_asn}\s*$$
+  ^\s+Routes:\s+${prefixes_received}\s+imported,\s+${prefixes_accepted}\s+accepted\s*$$
+  ^\s+Routes:\s+${prefixes_received}\s+imported,\s+any\s+accepted\s*$$
+  ^\s+Routes:\s+${prefixes_received}\s+imported,\s+(?:\d+\s+filtered,\s+)?${prefixes_sent}\s+exported,\s+${prefixes_accepted}\s+preferred\s*$$

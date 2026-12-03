@@ -40,9 +40,9 @@ bgp:
                 - show ipv6 bgp neighbors {{.PeerIP}} routes detail vrf {{.Cfg.VRF}}
         rejected:
             ipv4:
-                - show ip bgp neighbors {{.PeerIP}} filtered-routes detail vrf {{.Cfg.VRF}}
+                - show ip bgp neighbors {{.PeerIP}} received-routes filtered detail vrf {{.Cfg.VRF}}
             ipv6:
-                - show ipv6 bgp neighbors {{.PeerIP}} filtered-routes detail vrf {{.Cfg.VRF}}
+                - show ipv6 bgp neighbors {{.PeerIP}} received-routes filtered detail vrf {{.Cfg.VRF}}
         advertised:
             ipv4:
                 - show ip bgp neighbors {{.PeerIP}} advertised-routes detail vrf {{.Cfg.VRF}}

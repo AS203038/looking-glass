@@ -14,6 +14,9 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 !config.yaml.example
 protobuf/*
+!protobuf/buf.lock
+!protobuf/README.md
+!protobuf/LICENSE
 install.yml
 .gitlab-ci.yml
 .devcontainer
@@ -22,3 +25,4 @@ install.yml
 /cli
 .pnpm-store
 /lg-cli
+id_*

@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"github.com/AS203038/looking-glass/pkg/logging"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // sshDialTimeout bounds the TCP connect and the SSH handshake of a new connection.
@@ -35,6 +38,136 @@ var maxSSHOutputBytes = 64 << 20
 
 // maxSSHStderrBytes retains enough stderr for the 512-byte log truncation marker.
 const maxSSHStderrBytes = 513
+
+// sshStreamChunkSize is the buffer flush threshold when streaming command stdout.
+const sshStreamChunkSize = 32 * 1024
+
+// streamMaxDuration bounds the total wall-clock runtime of a single streaming
+// command sequence so slow-trickling streams cannot hold a pool slot indefinitely.
+var streamMaxDuration = 30 * time.Minute
+
+// streamMaxPause bounds how long downstream backpressure (onChunk / stream.Send)
+// may pause the sliding idle watchdog before terminating the stream.
+var streamMaxPause = 2 * time.Minute
+
+type streamWatchdog struct {
+	mu           sync.Mutex
+	stopped      bool
+	reason       string
+	paused       atomic.Bool
+	pausedSince  atomic.Int64
+	lastActivity atomic.Int64
+	idleTimeout  time.Duration
+	idleTimer    *time.Timer
+	maxTimer     *time.Timer
+}
+
+// newStreamWatchdog derives an execution context canceled with [errs.ExecTimeout]
+// if no activity occurs for idleTimeout or if total elapsed time exceeds maxDuration.
+func newStreamWatchdog(ctx context.Context, idleTimeout, maxDuration time.Duration) (context.Context, context.CancelCauseFunc, *streamWatchdog) {
+	execCtx, cancel := context.WithCancelCause(ctx)
+	wd := &streamWatchdog{idleTimeout: idleTimeout}
+	wd.lastActivity.Store(time.Now().UnixNano())
+
+	var checkIdle func()
+	checkIdle = func() {
+		wd.mu.Lock()
+		defer wd.mu.Unlock()
+		if wd.stopped {
+			return
+		}
+		if wd.paused.Load() {
+			if ps := wd.pausedSince.Load(); ps != 0 && streamMaxPause > 0 {
+				pausedFor := time.Since(time.Unix(0, ps))
+				if pausedFor >= streamMaxPause {
+					if wd.reason == "" {
+						wd.reason = "downstream_stall"
+					}
+					cancel(errs.ExecTimeout)
+					return
+				}
+				next := min(wd.idleTimeout, streamMaxPause-pausedFor)
+				if next <= 0 {
+					next = time.Millisecond
+				}
+				wd.idleTimer.Reset(next)
+				return
+			}
+			wd.idleTimer.Reset(wd.idleTimeout)
+			return
+		}
+		rem := wd.idleTimeout - time.Since(time.Unix(0, wd.lastActivity.Load()))
+		if rem <= 0 {
+			if wd.reason == "" {
+				wd.reason = "idle"
+			}
+			cancel(errs.ExecTimeout)
+			return
+		}
+		wd.idleTimer.Reset(rem)
+	}
+	wd.idleTimer = time.AfterFunc(idleTimeout, checkIdle)
+	hardLimit := max(maxDuration, idleTimeout)
+	wd.maxTimer = time.AfterFunc(hardLimit, func() {
+		wd.mu.Lock()
+		if wd.reason == "" {
+			wd.reason = "max_duration"
+		}
+		wd.mu.Unlock()
+		cancel(errs.ExecTimeout)
+	})
+	return execCtx, cancel, wd
+}
+
+// Touch records forward progress so the sliding idle timer waits another full window.
+func (w *streamWatchdog) Touch() {
+	w.lastActivity.Store(time.Now().UnixNano())
+}
+
+// PauseIdle suspends the sliding idle timeout while downstream consumers process a chunk,
+// subject to the [streamMaxPause] upper bound.
+func (w *streamWatchdog) PauseIdle() {
+	w.pausedSince.Store(time.Now().UnixNano())
+	w.paused.Store(true)
+}
+
+// ResumeIdle resets the activity timestamp and re-enables the sliding idle timeout.
+func (w *streamWatchdog) ResumeIdle() {
+	w.Touch()
+	w.paused.Store(false)
+	w.pausedSince.Store(0)
+}
+
+// Reason returns the watchdog timeout cause ("idle" or "max_duration"), or empty if unset.
+func (w *streamWatchdog) Reason() string {
+	if w == nil {
+		return ""
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.reason
+}
+
+// timeoutReason returns w.Reason() if set, or "caller_deadline" as fallback.
+func timeoutReason(w *streamWatchdog) string {
+	if r := w.Reason(); r != "" {
+		return r
+	}
+	return "caller_deadline"
+}
+
+// Stop disables both the idle and hard ceiling timers.
+func (w *streamWatchdog) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
+	if w.idleTimer != nil {
+		w.idleTimer.Stop()
+	}
+	if w.maxTimer != nil {
+		w.maxTimer.Stop()
+	}
+}
 
 var errOutputTooLarge = errors.New("command output exceeded maximum size")
 
@@ -108,9 +241,10 @@ type sshPool struct {
 	numOpen int
 }
 
-// isAlive reports whether client answers a keepalive within sshKeepaliveTimeout.
-// A caller closes a client that is not alive, which ends the request goroutine.
-func isAlive(client *ssh.Client) bool {
+// isAlive reports whether client answers a keepalive within sshKeepaliveTimeout
+// or before ctx is canceled. A caller closes a client that is not alive, which
+// ends the request goroutine.
+func isAlive(ctx context.Context, client *ssh.Client) bool {
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
@@ -123,14 +257,19 @@ func isAlive(client *ssh.Client) bool {
 		return err == nil
 	case <-timer.C:
 		return false
+	case <-ctx.Done():
+		return false
 	}
 }
 
 // Checkout returns an idle connection that is still alive, or dials a new one.
 // When reuse is false, it always dials. newConfig runs only for a new
 // connection: an idle connection keeps the credentials of its original handshake.
-func (p *sshPool) Checkout(router *RouterConfig, reuse bool, newConfig func() (*ssh.ClientConfig, error)) (*ssh.Client, error) {
+func (p *sshPool) Checkout(ctx context.Context, router *RouterConfig, reuse bool, newConfig func() (*ssh.ClientConfig, error)) (*ssh.Client, error) {
 	for {
+		if ctx.Err() != nil {
+			return nil, callerError(ctx)
+		}
 		p.mu.Lock()
 		if reuse && len(p.conns) > 0 {
 			idx := len(p.conns) - 1
@@ -139,7 +278,7 @@ func (p *sshPool) Checkout(router *RouterConfig, reuse bool, newConfig func() (*
 			p.conns = p.conns[:idx]
 			p.mu.Unlock()
 
-			if isAlive(client) {
+			if isAlive(ctx, client) {
 				return client, nil
 			}
 			client.Close()
@@ -168,11 +307,14 @@ func (p *sshPool) Checkout(router *RouterConfig, reuse bool, newConfig func() (*
 			return nil, err
 		}
 		sshLogAt(slog.LevelDebug, "ssh pool slot acquired, dialing new connection", router)
-		client, err := dialSSH(router, config)
+		client, err := dialSSH(ctx, router, config)
 		if err != nil {
 			p.mu.Lock()
 			p.numOpen--
 			p.mu.Unlock()
+			if ctx.Err() != nil {
+				return nil, callerError(ctx)
+			}
 			return nil, err
 		}
 		return client, nil
@@ -180,17 +322,32 @@ func (p *sshPool) Checkout(router *RouterConfig, reuse bool, newConfig func() (*
 }
 
 // dialSSH connects to router and completes the SSH handshake within
-// sshDialTimeout. ssh.ClientConfig.Timeout bounds only the TCP connect.
-func dialSSH(router *RouterConfig, config *ssh.ClientConfig) (*ssh.Client, error) {
-	conn, err := net.DialTimeout("tcp", router.Hostname, sshDialTimeout)
+// sshDialTimeout or before ctx ends. ssh.ClientConfig.Timeout bounds only the TCP connect.
+func dialSSH(ctx context.Context, router *RouterConfig, config *ssh.ClientConfig) (*ssh.Client, error) {
+	dialer := net.Dialer{Timeout: sshDialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", router.Hostname)
 	if err != nil {
 		return nil, err
 	}
-	if err := conn.SetDeadline(time.Now().Add(sshDialTimeout)); err != nil {
+	deadline := time.Now().Add(sshDialTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
 		conn.Close()
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	c, chans, reqs, err := ssh.NewClientConn(conn, router.Hostname, config)
+	if !stop() {
+		if err == nil {
+			c.Close()
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +363,7 @@ func (p *sshPool) Recycle(client *ssh.Client, router *RouterConfig, success bool
 		return
 	}
 
-	if !success || !isAlive(client) {
+	if !success || !isAlive(context.Background(), client) {
 		client.Close()
 		p.mu.Lock()
 		p.numOpen--
@@ -231,7 +388,7 @@ func (p *sshPool) Recycle(client *ssh.Client, router *RouterConfig, success bool
 // poolKey is the connection identity of a device. Device names need not be
 // unique, and an idle connection keeps the credentials of its handshake.
 type poolKey struct {
-	name, hostname, username, password, sshKey, sshCert string
+	name, hostname, username, password, sshKey, sshCert, hostKey, knownHosts string
 }
 
 var (
@@ -243,7 +400,10 @@ func getPool(router *RouterConfig) *sshPool {
 	poolsMu.Lock()
 	defer poolsMu.Unlock()
 
-	key := poolKey{router.Name, router.Hostname, router.Username, router.Password, router.SSHKey, router.SSHCert}
+	key := poolKey{
+		router.Name, router.Hostname, router.Username, router.Password,
+		router.SSHKey, router.SSHCert, router.HostKey, router.KnownHosts,
+	}
 	pool, ok := pools[key]
 	if !ok {
 		pool = &sshPool{
@@ -349,14 +509,14 @@ func execOnClient(ctx context.Context, client *ssh.Client, router *RouterConfig,
 // SSHExec opens an SSH connection to the configured router and runs each
 // command sequentially, returning the per-command stdout strings in order.
 // Authentication methods offered: publickey (when SSHKey is set, with the
-// SSHCert certificate offered before the plain key when SSHCert is set),
-// password and keyboard-interactive (both when Password is set). Failures are
+// SSHCert certificate offered before the plain key when SSHCert is set), or
+// password and keyboard-interactive (when Password is set without SSHKey). Failures are
 // returned as the coarse [errs] sentinels; detailed diagnostics are written
 // to the server log. When ctx ends or the command timeout expires, the
 // connection closes and the request ends with [errs.ExecCanceled] or [errs.ExecTimeout].
 func SSHExec(ctx context.Context, router *RouterConfig, cmd []string) ([]string, error) {
 	timeout := router.commandTimeout(sshCommandTimeout)
-	return withSSHClient(router, len(cmd), true, func(client *ssh.Client) ([]string, error) {
+	return withSSHClient(ctx, router, len(cmd), true, func(client *ssh.Client) ([]string, error) {
 		execCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		closed := make(chan struct{})
@@ -373,17 +533,215 @@ func SSHExec(ctx context.Context, router *RouterConfig, cmd []string) ([]string,
 	})
 }
 
+// execOnClientStream runs the command sequence sequentially over newly
+// instantiated sessions on client, streaming stdout chunks to onChunk as they
+// arrive (flushed on newline or sshStreamChunkSize). If wd is non-nil, it records
+// forward progress on command start and stdout reads while pausing idle checks
+// during synchronous onChunk delivery.
+func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd *streamWatchdog, client *ssh.Client, router *RouterConfig, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	buf := make([]byte, sshStreamChunkSize)
+	pending := make([]byte, 0, sshStreamChunkSize)
+
+	emit := func(cmdIndex int, data []byte) error {
+		if len(data) == 0 || onChunk == nil {
+			return nil
+		}
+		cp := make([]byte, len(data))
+		copy(cp, data)
+		if wd != nil {
+			wd.PauseIdle()
+			defer wd.ResumeIdle()
+		}
+		return onChunk(cmdIndex, cp)
+	}
+
+	for i, c := range cmd {
+		if ctx.Err() != nil {
+			return callerError(ctx)
+		}
+		if wd != nil {
+			wd.Touch()
+		}
+		sshLogAt(slog.LevelDebug, "ssh stream exec start", router,
+			slog.Int("cmd_index", i),
+			slog.String("cmd", c))
+		execStart := time.Now()
+		session, err := client.NewSession()
+		if err != nil {
+			if isExecTimeout(ctx) {
+				sshLogAt(slog.LevelWarn, "command timed out", router,
+					slog.Int("cmd_index", i),
+					slog.String("cmd", c),
+					slog.Duration("duration", time.Since(execStart)),
+					slog.String("timeout_reason", timeoutReason(wd)),
+					slog.Any("err", err))
+				return errs.ExecTimeout
+			}
+			sshLogAt(execLogLevel(ctx), "new session failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Any("err", err))
+			return errs.ExecFailed
+		}
+
+		stdoutPipe, err := session.StdoutPipe()
+		if err != nil {
+			session.Close()
+			sshLogAt(execLogLevel(ctx), "stdout pipe failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Any("err", err))
+			return errs.ExecFailed
+		}
+		stderr := cappedBuffer{max: maxSSHStderrBytes}
+		session.Stderr = &stderr
+
+		if err := session.Start(c); err != nil {
+			session.Close()
+			if isExecTimeout(ctx) {
+				sshLogAt(slog.LevelWarn, "command timed out", router,
+					slog.Int("cmd_index", i),
+					slog.String("cmd", c),
+					slog.Duration("duration", time.Since(execStart)),
+					slog.String("timeout_reason", timeoutReason(wd)),
+					slog.Any("err", err))
+				return errs.ExecTimeout
+			}
+			sshLogAt(execLogLevel(ctx), "command start failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Any("err", err))
+			return errs.ExecFailed
+		}
+
+		pending = pending[:0]
+		totalBytes := 0
+		var readErr error
+		for {
+			n, rerr := stdoutPipe.Read(buf)
+			if n > 0 {
+				if wd != nil {
+					wd.Touch()
+				}
+				totalBytes += n
+				pending = append(pending, buf[:n]...)
+
+				if nl := bytes.LastIndexByte(pending, '\n'); nl >= 0 {
+					if cbErr := emit(i, pending[:nl+1]); cbErr != nil {
+						cancel(cbErr)
+						session.Close()
+						return cbErr
+					}
+					rem := copy(pending, pending[nl+1:])
+					pending = pending[:rem]
+				}
+				if len(pending) >= sshStreamChunkSize {
+					if cbErr := emit(i, pending); cbErr != nil {
+						cancel(cbErr)
+						session.Close()
+						return cbErr
+					}
+					pending = pending[:0]
+				}
+			}
+			if rerr != nil {
+				readErr = rerr
+				break
+			}
+		}
+
+		if len(pending) > 0 {
+			if cbErr := emit(i, pending); cbErr != nil {
+				cancel(cbErr)
+				session.Close()
+				return cbErr
+			}
+			pending = pending[:0]
+		}
+
+		waitErr := session.Wait()
+		if waitErr != nil || (readErr != nil && !errors.Is(readErr, io.EOF)) {
+			err := waitErr
+			if err == nil {
+				err = readErr
+			}
+			if isExecTimeout(ctx) {
+				sshLogAt(slog.LevelWarn, "command timed out", router,
+					slog.Int("cmd_index", i),
+					slog.String("cmd", c),
+					slog.Duration("duration", time.Since(execStart)),
+					slog.String("timeout_reason", timeoutReason(wd)),
+					slog.String("stderr", truncate(stderr.String(), 512)),
+					slog.Any("err", err))
+				session.Close()
+				return errs.ExecTimeout
+			}
+			sshLogAt(execLogLevel(ctx), "command failed", router,
+				slog.Int("cmd_index", i),
+				slog.String("cmd", c),
+				slog.Duration("duration", time.Since(execStart)),
+				slog.String("stderr", truncate(stderr.String(), 512)),
+				slog.Any("err", err))
+			session.Close()
+			return errs.ExecFailed
+		}
+		sshLogAt(slog.LevelDebug, "ssh stream exec ok", router,
+			slog.Int("cmd_index", i),
+			slog.Duration("duration", time.Since(execStart)),
+			slog.Int("output_bytes", totalBytes))
+		session.Close()
+	}
+	return nil
+}
+
+// SSHExecStream opens an SSH connection to the configured router and runs each
+// command sequentially, invoking onChunk with incremental stdout bytes as they
+// arrive without an output byte cap. The router's command_timeout (default
+// sshCommandTimeout) acts as a sliding idle-read timeout reset whenever output
+// bytes arrive, bounded overall by streamMaxDuration or caller cancellation.
+func SSHExecStream(ctx context.Context, router *RouterConfig, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	timeout := router.commandTimeout(sshCommandTimeout)
+	_, err := withSSHClient(ctx, router, len(cmd), true, func(client *ssh.Client) ([]string, error) {
+		execCtx, cancel, wd := newStreamWatchdog(ctx, timeout, streamMaxDuration)
+		defer cancel(nil)
+		defer wd.Stop()
+		closed := make(chan struct{})
+		stop := context.AfterFunc(execCtx, func() {
+			client.Close()
+			close(closed)
+		})
+		err := execOnClientStream(execCtx, cancel, wd, client, router, cmd, onChunk)
+		if !stop() {
+			<-closed
+			if ctx.Err() != nil {
+				return nil, callerError(ctx)
+			}
+			if isExecTimeout(execCtx) {
+				return nil, errs.ExecTimeout
+			}
+			return nil, err
+		}
+		return nil, err
+	})
+	return err
+}
+
+// isExecTimeout reports whether ctx ended due to a deadline or [errs.ExecTimeout].
+func isExecTimeout(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), errs.ExecTimeout)
+}
+
 // callerError returns the sentinel for the end of the caller's context ctx.
 func callerError(ctx context.Context) error {
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return errs.ExecCanceled
+	if isExecTimeout(ctx) {
+		return errs.ExecTimeout
 	}
-	return errs.ExecTimeout
+	return errs.ExecCanceled
 }
 
 // execLogLevel returns the level of a failure log: a caller that went away is not a router failure.
 func execLogLevel(ctx context.Context) slog.Level {
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), errs.ExecTimeout) {
 		return slog.LevelInfo
 	}
 	return slog.LevelError
@@ -394,7 +752,7 @@ func execLogLevel(ctx context.Context) slog.Level {
 // only when pooling is off. When reuse is false, the client is new and is
 // closed after run, and the pool only limits the open connections. commands is
 // only logged.
-func withSSHClient(router *RouterConfig, commands int, reuse bool, run func(*ssh.Client) ([]string, error)) ([]string, error) {
+func withSSHClient(ctx context.Context, router *RouterConfig, commands int, reuse bool, run func(*ssh.Client) ([]string, error)) ([]string, error) {
 	if !router.HasSSHCredentials() {
 		return nil, errs.AuthFailed
 	}
@@ -408,8 +766,11 @@ func withSSHClient(router *RouterConfig, commands int, reuse bool, run func(*ssh
 			slog.Any("auth_methods", methods),
 			slog.Int("commands", commands))
 		dialStart := time.Now()
-		client, err := dialSSH(router, config)
+		client, err := dialSSH(ctx, router, config)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, callerError(ctx)
+			}
 			sshLogAt(slog.LevelError, "dial failed", router,
 				slog.Duration("duration", time.Since(dialStart)),
 				slog.Any("err", err))
@@ -426,12 +787,12 @@ func withSSHClient(router *RouterConfig, commands int, reuse bool, run func(*ssh
 
 	// Pooled Execution Path
 	pool := getPool(router)
-	client, err := pool.Checkout(router, reuse, func() (*ssh.ClientConfig, error) {
+	client, err := pool.Checkout(ctx, router, reuse, func() (*ssh.ClientConfig, error) {
 		config, _, err := sshClientConfig(router)
 		return config, err
 	})
 	if err != nil {
-		if errors.Is(err, errs.PoolExhausted) || errors.Is(err, errs.AuthFailed) {
+		if errors.Is(err, errs.PoolExhausted) || errors.Is(err, errs.AuthFailed) || errors.Is(err, errs.ExecCanceled) || errors.Is(err, errs.ExecTimeout) {
 			return nil, err
 		}
 		sshLogAt(slog.LevelError, "checkout failed", router, slog.Any("err", err))
@@ -478,8 +839,7 @@ func sshClientConfig(router *RouterConfig) (*ssh.ClientConfig, []string, error) 
 		}
 		auths = append(auths, ssh.PublicKeys(signers...))
 		methods = append(methods, "publickey")
-	}
-	if router.Password != "" {
+	} else if router.Password != "" {
 		auths = append(auths,
 			ssh.Password(router.Password),
 			ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
@@ -493,11 +853,45 @@ func sshClientConfig(router *RouterConfig) (*ssh.ClientConfig, []string, error) 
 		methods = append(methods, "password", "keyboard-interactive")
 	}
 
+	hostKeyCallback, err := sshHostKeyCallback(router)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	return &ssh.ClientConfig{
 		User:            router.Username,
 		Auth:            auths,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: hostKeyCallback,
 	}, methods, nil
+}
+
+// sshHostKeyCallback returns the host-key verification callback for router,
+// falling back to [ssh.InsecureIgnoreHostKey] when neither HostKey nor
+// KnownHosts is configured.
+func sshHostKeyCallback(router *RouterConfig) (ssh.HostKeyCallback, error) {
+	if router.HostKey != "" && router.KnownHosts != "" {
+		sshLogAt(slog.LevelError, "ssh host_key and known_hosts are mutually exclusive", router)
+		return nil, errs.AuthFailed
+	}
+	if router.HostKey != "" {
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(router.HostKey))
+		if err != nil {
+			sshLogAt(slog.LevelError, "parse ssh host_key failed", router, slog.Any("err", err))
+			return nil, errs.AuthFailed
+		}
+		return ssh.FixedHostKey(pub), nil
+	}
+	if router.KnownHosts != "" {
+		cb, err := knownhosts.New(router.KnownHosts)
+		if err != nil {
+			sshLogAt(slog.LevelError, "load ssh known_hosts failed", router,
+				slog.String("known_hosts", router.KnownHosts),
+				slog.Any("err", err))
+			return nil, errs.AuthFailed
+		}
+		return cb, nil
+	}
+	return ssh.InsecureIgnoreHostKey(), nil
 }
 
 // loadCertSigner reads the OpenSSH certificate at router.SSHCert and binds it

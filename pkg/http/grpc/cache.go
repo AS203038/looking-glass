@@ -147,3 +147,14 @@ func bgpLargeCommunityCacheKey(routerID int64, community string) string {
 func bgpASPathCacheKey(routerID int64, pattern string) string {
 	return rpcCacheKeyPrefix() + "bgpaspath:" + strconv.FormatInt(routerID, 10) + ":" + rpcCacheHash(pattern)
 }
+
+// bgpPeerRoutesBMPCacheKey builds the cache key for BMP-backed [LookingGlassService.BGPPeerRoutes].
+func bgpPeerRoutesBMPCacheKey(routerID int64, peerIP, peerName, qType string, cursor uint64, limit int64) string {
+	return rpcCacheKeyPrefix() + "peerroutes:" + strconv.FormatInt(routerID, 10) + ":" + peerIP + ":" + peerName + ":" + qType + ":" + strconv.FormatUint(cursor, 10) + ":" + strconv.FormatInt(limit, 10)
+}
+
+// bgpPeerRoutesSSHCacheKey builds the cache key for SSH-backed [LookingGlassService.BGPPeerRoutes],
+// omitting cursor and limit because SSH execution does not paginate.
+func bgpPeerRoutesSSHCacheKey(routerID int64, peerIP, peerName, qType string) string {
+	return rpcCacheKeyPrefix() + "peerroutes:" + strconv.FormatInt(routerID, 10) + ":" + peerIP + ":" + peerName + ":" + qType + ":ssh"
+}

@@ -3,6 +3,7 @@ package parse
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -249,5 +250,89 @@ func TestJSONParserSinglePrefixShape(t *testing.T) {
 	ok2 := tryFRRSinglePrefixJSON([]byte(singleJSONNetwork), paths2)
 	if !ok2 || len(paths2.Paths) != 1 || paths2.Paths[0].Prefix != "2.2.2.0/24" {
 		t.Errorf("expected single prefix mapping success via network, got %+v", paths2)
+	}
+}
+
+// TestBuiltinStreamPingAndTraceroute verifies incremental live emission and bounds for BuiltinParser streams.
+func TestBuiltinStreamPingAndTraceroute(t *testing.T) {
+	p := BuiltinParser{}
+
+	// Ping emits live PingStats on each reply line before Finish.
+	pst := p.NewStream(OpPing, Config{})
+	defer pst.Close()
+	var livePing []*pb.PingStats
+	pEmit := func(ev StreamEvent) error {
+		if ev.Ping != nil {
+			livePing = append(livePing, ev.Ping)
+		}
+		return nil
+	}
+	if err := pst.Feed([]byte("PING 1.1.1.1 (1.1.1.1) from 10.0.0.1 : 56(84) bytes of data.\n64 bytes from 1.1.1.1: icmp_seq=1 ttl=58 time=2.0 ms\n"), pEmit); err != nil {
+		t.Fatal(err)
+	}
+	if len(livePing) != 1 || livePing[0].PacketsReceived != 1 || livePing[0].Target != "1.1.1.1" || livePing[0].Source != "10.0.0.1" {
+		t.Fatalf("builtin live ping = %+v", livePing)
+	}
+	if err := pst.Feed([]byte("1 packets transmitted, 1 received, 0% packet loss\nrtt min/avg/max/mdev = 2.0/2.0/2.0/0.0 ms\n"), pEmit); err != nil {
+		t.Fatal(err)
+	}
+	pres, err := pst.Finish(pEmit)
+	if err != nil || pres.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("builtin ping Finish = %+v, err=%v", pres, err)
+	}
+
+	// Traceroute emits live hops during Feed and matches batch output on Finish.
+	tst := p.NewStream(OpTraceroute, Config{})
+	defer tst.Close()
+	var liveHops []*pb.TracerouteHop
+	tEmit := func(ev StreamEvent) error {
+		liveHops = append(liveHops, ev.Hops...)
+		return nil
+	}
+	if err := tst.Feed([]byte("traceroute to 1.1.1.1 (1.1.1.1) from 10.0.0.1, 30 hops max\n 1  gw (10.0.0.254)  0.5 ms\n"), tEmit); err != nil {
+		t.Fatal(err)
+	}
+	if len(liveHops) != 1 || liveHops[0].Ttl != 1 || liveHops[0].Probes[0].Ip != "10.0.0.254" {
+		t.Fatalf("builtin live traceroute hop = %+v", liveHops)
+	}
+	// Final hop without trailing newline must be parsed by Finish.
+	if err := tst.Feed([]byte(" 2  *"), tEmit); err != nil {
+		t.Fatal(err)
+	}
+	tres, err := tst.Finish(tEmit)
+	if err != nil || tres.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("builtin traceroute Finish = %+v, err=%v", tres, err)
+	}
+	tp := tres.Payload.(*pb.TracerouteParsed)
+	if tp.Target != "1.1.1.1" || tp.Source != "10.0.0.1" || len(tp.Hops) != 2 {
+		t.Fatalf("builtin traceroute payload = %+v", tp)
+	}
+
+	// Missing header fails cleanly.
+	badTr := p.NewStream(OpTraceroute, Config{})
+	defer badTr.Close()
+	_ = badTr.Feed([]byte(" 1  10.0.0.1  1.0 ms\n"), func(StreamEvent) error { return nil })
+	if bres, _ := badTr.Finish(nil); bres.Status != pb.ParseStatus_PARSE_STATUS_PARSE_FAILED {
+		t.Errorf("missing header status = %v, want PARSE_FAILED", bres.Status)
+	}
+
+	// Oversized line triggers overflow -> PARSE_FAILED.
+	longTr := p.NewStream(OpTraceroute, Config{})
+	defer longTr.Close()
+	_ = longTr.Feed([]byte(strings.Repeat("x", 600)+"\n"), nil)
+	if lres, _ := longTr.Finish(nil); lres.Status != pb.ParseStatus_PARSE_STATUS_PARSE_FAILED {
+		t.Errorf("oversized line status = %v, want PARSE_FAILED", lres.Status)
+	}
+
+	// Ping replies without a trailing summary fall back to pingAcc snapshot.
+	partialPing := p.NewStream(OpPing, Config{})
+	defer partialPing.Close()
+	_ = partialPing.Feed([]byte("PING 1.1.1.1 (1.1.1.1) from 10.0.0.1 : 56(84) bytes of data.\n64 bytes from 1.1.1.1: icmp_seq=1 ttl=58 time=2.0 ms\n"), nil)
+	partRes, err := partialPing.Finish(nil)
+	if err != nil || partRes.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("partial builtin ping status = %+v, err=%v", partRes, err)
+	}
+	if ps := partRes.Payload.(*pb.PingStats); ps.PacketsReceived != 1 || ps.Target != "1.1.1.1" {
+		t.Fatalf("partial builtin ping payload = %+v", ps)
 	}
 }

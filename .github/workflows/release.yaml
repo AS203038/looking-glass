@@ -1,95 +1,250 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - '[0-9]*.[0-9]*.[0-9]*'
+      - 'v[0-9]*.[0-9]*.[0-9]*'
   release:
-    types: [released]
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to re-publish (e.g. v2.0.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Treat as pre-release (tag as :next instead of :latest / main)'
+        required: false
+        default: false
+        type: boolean
+      publish_docker:
+        description: 'Publish multi-arch Docker images to GHCR'
+        required: false
+        default: true
+        type: boolean
+      publish_buf:
+        description: 'Publish protobuf module to buf.build'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 permissions:
-    contents: write
-    packages: write
+  contents: read
 
 jobs:
   package-release:
-    name: Release Go Binary
+    name: Release Go Binaries
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        goos: [linux, windows, darwin]
-        goarch: ["386", amd64, arm64]
-        exclude:
-          - goarch: "386"
-            goos: darwin
-          - goarch: arm64
-            goos: windows
+    timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
-    - uses: actions/checkout@v7
-    - uses: pnpm/action-setup@v6
-    - uses: ./.github/actions/setup-node
-    - uses: bufbuild/buf-setup-action@v1
-      with:
-        version: latest
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Generate Protobuf
-      run: |
-        cd protobuf
-        buf generate
-    - name: Build Svelte WebUI
-      run: |
-        pnpm install --frozen-lockfile
-        pnpm --dir webui run build
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-    - uses: wangyoucao577/go-release-action@v1
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        goos: ${{ matrix.goos }}
-        goarch: ${{ matrix.goarch }}
-        project_path: "./cmd/server"
-        binary_name: "looking-glass"
-        extra_files: LICENSE example.config.yaml
-    - uses: wangyoucao577/go-release-action@v1
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        goos: ${{ matrix.goos }}
-        goarch: ${{ matrix.goarch }}
-        project_path: "./cmd/cli"
-        binary_name: "lg-cli"
-        extra_files: LICENSE
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-node
+
+      - name: Set up Buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install WebUI Dependencies
+        run: make install-webui
+
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   docker-release:
     name: Release Docker Images
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_docker)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
-    - uses: actions/checkout@v7
-    - name: Set up QEMU
-      uses: docker/setup-qemu-action@v4
-      with:
-        platforms: arm64
-    - name: Set up Docker Buildx
-      id: buildx
-      uses: docker/setup-buildx-action@v4
-      with:
-        platforms: linux/amd64,linux/arm64
-    - name: Log in to the Container registry
-      uses: docker/login-action@v4
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Docker meta
-      id: meta
-      uses: docker/metadata-action@v6
-      with:
-        images: ghcr.io/as203038/looking-glass
-    - name: Build and Push
-      uses: docker/build-push-action@v7
-      with:
-        context: .
-        platforms: linux/amd64,linux/arm64
-        push: true
-        sbom: true
-        tags: ${{ steps.meta.outputs.tags }}
-        labels: ${{ steps.meta.outputs.labels }}
-        cache-from: type=gha
-        cache-to: type=gha,mode=max
-        build-args: |
-          VERSION=${{ github.event.release.tag_name }}
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Resolve release metadata
+        id: rel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            prerelease="$INPUT_PRERELEASE"
+          else
+            tag="$RELEASE_TAG"
+            prerelease="$RELEASE_PRERELEASE"
+          fi
+          if [ "$prerelease" = "true" ]; then
+            stable="false"
+          else
+            prerelease="false"
+            stable="true"
+          fi
+          {
+            echo "tag=${tag}"
+            echo "prerelease=${prerelease}"
+            echo "stable=${stable}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ steps.rel.outputs.tag }}
+            type=raw,value=latest,enable=${{ steps.rel.outputs.stable == 'true' }}
+            type=raw,value=next,enable=${{ steps.rel.outputs.prerelease == 'true' }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.rel.outputs.tag }}
+
+      - name: Build and Push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=docker
+          cache-to: type=gha,mode=max,scope=docker
+          build-args: |
+            VERSION=${{ steps.rel.outputs.tag }}
+
+      - name: Write job summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.rel.outputs.tag }}
+        run: |
+          {
+            echo "### Docker Release Published"
+            echo ""
+            echo "- **Version:** \`${VERSION}\`"
+            echo "- **Digest:** \`${DIGEST}\`"
+            echo "- **Tags:**"
+            while IFS= read -r tag; do
+              [ -n "$tag" ] && echo "  - \`${tag}\`"
+            done <<< "$TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  buf-release:
+    name: Publish Protobuf to BSR
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_buf)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Set up Buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint Protobuf
+        working-directory: protobuf
+        run: buf lint
+
+      - name: Push Protobuf Module to BSR
+        working-directory: protobuf
+        env:
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ -z "$BUF_TOKEN" ]; then
+            echo "::error::BUF_TOKEN secret is not set; configure it in repository settings to publish to buf.build."
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            is_prerelease="$INPUT_PRERELEASE"
+          else
+            tag="$RELEASE_TAG"
+            is_prerelease="$RELEASE_PRERELEASE"
+          fi
+          commit_sha="$(git rev-parse HEAD)"
+          source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${commit_sha}"
+          labels=(--label "$tag")
+          if [ "$is_prerelease" = "true" ]; then
+            channel_label="next"
+          else
+            channel_label="main"
+          fi
+          labels+=(--label "$channel_label")
+          buf push \
+            --create \
+            --create-visibility public \
+            --create-default-label main \
+            --source-control-url "$source_url" \
+            "${labels[@]}"
+          {
+            echo "### Buf Schema Registry Published"
+            echo ""
+            echo "- **Module:** [buf.build/as203038/looking-glass](https://buf.build/as203038/looking-glass)"
+            echo "- **Labels:** \`${tag}\`, \`${channel_label}\`"
+            echo "- **Source commit:** [\`${commit_sha:0:7}\`](${source_url})"
+          } >> "$GITHUB_STEP_SUMMARY"

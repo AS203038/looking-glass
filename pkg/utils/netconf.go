@@ -303,31 +303,46 @@ type netconfOutput struct {
 	errText  strings.Builder
 }
 
-// UnmarshalXML walks the <rpc-reply> and keeps the character data inside
-// each element named o.local or o.errLocal, at any depth and with any namespace.
-func (o *netconfOutput) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
-	depth, inside, insideErr := 0, 0, 0
+// decodeNetconfTokens walks an <rpc-reply> XML token stream from depth until the
+// matching end tag, forwarding text inside elements named local to onText,
+// capturing netconf.RPCError elements at depth 0, and collecting errLocal text.
+func decodeNetconfTokens(d *xml.Decoder, depth int, local, errLocal string, maxBytes int, onText func([]byte) error) (found bool, rpcErrs netconf.RPCErrors, errText string, err error) {
+	var (
+		inside, insideErr int
+		totalBytes        int
+		errBuf            strings.Builder
+	)
 	for {
-		tok, err := d.Token()
-		if err != nil {
-			return err
+		tok, terr := d.Token()
+		if terr != nil {
+			return found, rpcErrs, errBuf.String(), terr
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			depth++
-			if inside == 0 && t.Name.Local == o.local {
-				inside = depth
-				o.found = true
+			if depth == 0 && t.Name.Local == "rpc-error" && (t.Name.Space == "" || t.Name.Space == netconf.NetconfNamespace) {
+				var rpcErr netconf.RPCError
+				if derr := d.DecodeElement(&rpcErr, &t); derr != nil {
+					return found, rpcErrs, errBuf.String(), derr
+				}
+				if rpcErr.Severity == netconf.SevError {
+					rpcErrs = append(rpcErrs, rpcErr)
+				}
+				continue
 			}
-			if insideErr == 0 && o.errLocal != "" && t.Name.Local == o.errLocal {
+			depth++
+			if inside == 0 && t.Name.Local == local {
+				inside = depth
+				found = true
+			}
+			if insideErr == 0 && errLocal != "" && t.Name.Local == errLocal {
 				insideErr = depth
-				if o.errText.Len() > 0 {
-					o.errText.WriteByte('\n')
+				if errBuf.Len() > 0 {
+					errBuf.WriteByte('\n')
 				}
 			}
 		case xml.EndElement:
 			if depth == 0 {
-				return nil
+				return found, rpcErrs, errBuf.String(), nil
 			}
 			if depth == inside {
 				inside = 0
@@ -337,25 +352,68 @@ func (o *netconfOutput) UnmarshalXML(d *xml.Decoder, start xml.StartElement) err
 			}
 			depth--
 		case xml.CharData:
+			if len(t) == 0 {
+				continue
+			}
 			if inside > 0 {
-				if o.maxBytes > 0 && o.text.Len()+len(t) > o.maxBytes {
-					return errOutputTooLarge
+				if maxBytes > 0 && totalBytes+len(t) > maxBytes {
+					return found, rpcErrs, errBuf.String(), errOutputTooLarge
 				}
-				o.text.Write(t)
+				totalBytes += len(t)
+				if err := onText(t); err != nil {
+					return found, rpcErrs, errBuf.String(), err
+				}
 			}
 			if insideErr > 0 {
-				if o.maxBytes > 0 && o.errText.Len()+len(t) > o.maxBytes {
-					return errOutputTooLarge
+				errLimit := maxBytes
+				if errLimit <= 0 {
+					errLimit = 64 << 10
 				}
-				o.errText.Write(t)
+				if errBuf.Len()+len(t) > errLimit {
+					return found, rpcErrs, errBuf.String(), errOutputTooLarge
+				}
+				errBuf.Write(t)
 			}
 		}
 	}
 }
 
-// netconfOnClient opens a NETCONF session on client, runs one RPC per
-// command in order and closes the session.
-func netconfOnClient(ctx context.Context, client *ssh.Client, router *RouterConfig, spec *NetconfSpec, cmd []string) ([]string, error) {
+// UnmarshalXML walks the <rpc-reply> and keeps the character data inside
+// each element named o.local or o.errLocal, at any depth and with any namespace.
+func (o *netconfOutput) UnmarshalXML(d *xml.Decoder, _ xml.StartElement) error {
+	found, _, errText, err := decodeNetconfTokens(d, 0, o.local, o.errLocal, o.maxBytes, func(b []byte) error {
+		o.text.Write(b)
+		return nil
+	})
+	if found {
+		o.found = true
+	}
+	if errText != "" {
+		o.errText.WriteString(errText)
+	}
+	return err
+}
+
+// touchReader invokes touch whenever the underlying Read yields one or more bytes.
+type touchReader struct {
+	r     io.Reader
+	touch func()
+}
+
+// Read delegates to r and records forward progress when bytes arrive.
+func (t *touchReader) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if n > 0 && t.touch != nil {
+		t.touch()
+	}
+	return n, err
+}
+
+// netconfOnClientStream runs one RPC per command over a new NETCONF session on
+// client. When streaming is true, RPCs stream output chunks incrementally with
+// uncapped size and a sliding idle-read timeout; otherwise each RPC is bounded
+// by command_timeout and maxSSHOutputBytes.
+func netconfOnClientStream(ctx context.Context, client *ssh.Client, router *RouterConfig, spec *NetconfSpec, cmd []string, streaming bool, onChunk func(cmdIndex int, chunk []byte) error) error {
 	start := time.Now()
 	dl := &netconfDeadlines{ctx: ctx, client: client}
 	// The subsystem request has no context, so one deadline covers it and the hello.
@@ -364,13 +422,13 @@ func netconfOnClient(ctx context.Context, client *ssh.Client, router *RouterConf
 	if err != nil {
 		setupDone()
 		netconfLogAt(execLogLevel(ctx), "netconf subsystem failed", router, slog.Any("err", err))
-		return nil, dl.failure(err)
+		return dl.failure(err)
 	}
 	sess, err := netconf.NewSession(&netconfTransport{Transport: tr}, netconf.WithLogger(netconfLibLog), netconf.WithHelloTimeout(0))
 	setupDone()
 	if err != nil {
 		netconfLogAt(execLogLevel(ctx), "netconf hello failed", router, slog.Any("err", err))
-		return nil, dl.failure(err)
+		return dl.failure(err)
 	}
 	netconfLogAt(slog.LevelDebug, "netconf session open", router,
 		slog.Uint64("session_id", sess.SessionID()),
@@ -389,13 +447,29 @@ func netconfOnClient(ctx context.Context, client *ssh.Client, router *RouterConf
 		}
 	}()
 
-	ret := make([]string, len(cmd))
 	for i, c := range cmd {
-		out, err := netconfCommand(dl, sess, router, spec, i, c)
-		if err != nil {
-			return nil, err
+		if err := netconfCommandStream(dl, sess, router, spec, i, c, streaming, onChunk); err != nil {
+			return err
 		}
-		ret[i] = out
+	}
+	return nil
+}
+
+// netconfOnClient opens a NETCONF session on client, runs one RPC per
+// command in order and closes the session.
+func netconfOnClient(ctx context.Context, client *ssh.Client, router *RouterConfig, spec *NetconfSpec, cmd []string) ([]string, error) {
+	ret := make([]string, len(cmd))
+	var bufs []strings.Builder
+	bufs = make([]strings.Builder, len(cmd))
+	err := netconfOnClientStream(ctx, client, router, spec, cmd, false, func(cmdIndex int, chunk []byte) error {
+		bufs[cmdIndex].Write(chunk)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range bufs {
+		ret[i] = bufs[i].String()
 	}
 	return ret, nil
 }
@@ -410,14 +484,21 @@ type netconfDeadlines struct {
 	clientClosed atomic.Bool
 }
 
+// closeClient marks the deadlines client closed and closes the underlying SSH client.
+func (n *netconfDeadlines) closeClient() {
+	n.clientClosed.Store(true)
+	if n.client != nil {
+		n.client.Close()
+	}
+}
+
 // start returns a context that ends after d or with n.ctx. Call done once to stop
 // the deadline; when the context ended, done waits until the client is closed.
 func (n *netconfDeadlines) start(d time.Duration) (ctx context.Context, done func()) {
 	ctx, cancel := context.WithTimeout(n.ctx, d)
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		n.clientClosed.Store(true)
-		n.client.Close()
+		n.closeClient()
 		close(closed)
 	})
 	return ctx, func() {
@@ -428,26 +509,50 @@ func (n *netconfDeadlines) start(d time.Duration) (ctx context.Context, done fun
 	}
 }
 
+// watchStream returns a context guarded by a sliding idle timeout and a hard
+// wall-clock ceiling, closing client if the context ends.
+func (n *netconfDeadlines) watchStream(idleTimeout, maxDuration time.Duration) (ctx context.Context, wd *streamWatchdog, done func()) {
+	execCtx, cancel, wd := newStreamWatchdog(n.ctx, idleTimeout, maxDuration)
+	closed := make(chan struct{})
+	stop := context.AfterFunc(execCtx, func() {
+		n.closeClient()
+		close(closed)
+	})
+	return execCtx, wd, func() {
+		wd.Stop()
+		if !stop() {
+			<-closed
+		}
+		cancel(nil)
+	}
+}
+
 // failure returns the error of ctx when the caller's context ended, errs.ExecTimeout when err is a
 // context deadline or a deadline closed the client, else errs.ExecFailed.
 func (n *netconfDeadlines) failure(err error) error {
+	return n.failureCtx(n.ctx, err)
+}
+
+// failureCtx maps err against both n.ctx and rpcCtx so watchdog timeouts resolve deterministically.
+func (n *netconfDeadlines) failureCtx(rpcCtx context.Context, err error) error {
 	if n.ctx.Err() != nil {
 		return callerError(n.ctx)
 	}
-	if errors.Is(err, context.DeadlineExceeded) || n.clientClosed.Load() {
+	if isExecTimeout(rpcCtx) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errs.ExecTimeout) || n.clientClosed.Load() {
 		return errs.ExecTimeout
 	}
 	return errs.ExecFailed
 }
 
-// netconfCommand runs one command and returns the text of its output elements.
-func netconfCommand(dl *netconfDeadlines, sess *netconf.Session, router *RouterConfig, spec *NetconfSpec, i int, c string) (string, error) {
+// netconfCommandStream executes one NETCONF command and streams output chunks
+// incrementally via onChunk using buffered or streaming timeout/size rules.
+func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *RouterConfig, spec *NetconfSpec, i int, c string, streaming bool, onChunk func(cmdIndex int, chunk []byte) error) error {
 	// An RPC can succeed while its deadline closes the client: the next RPC would report a transport error, not the deadline.
 	if dl.clientClosed.Load() || dl.ctx.Err() != nil {
 		netconfLogAt(execLogLevel(dl.ctx), "netconf client closed before the rpc", router,
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c))
-		return "", dl.failure(nil)
+		return dl.failure(nil)
 	}
 	netconfLogAt(slog.LevelDebug, "netconf rpc start", router,
 		slog.Int("cmd_index", i),
@@ -459,15 +564,152 @@ func netconfCommand(dl *netconfDeadlines, sess *netconf.Session, router *RouterC
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
 			slog.Any("err", err))
-		return "", errs.ExecFailed
+		return errs.ExecFailed
 	}
-	ctx, done := dl.start(router.commandTimeout(netconfTimeout))
+	var (
+		ctx      context.Context
+		wd       *streamWatchdog
+		done     func()
+		maxBytes = maxSSHOutputBytes
+	)
+	if streaming {
+		ctx, wd, done = dl.watchStream(router.commandTimeout(netconfTimeout), streamMaxDuration)
+		maxBytes = 0
+	} else {
+		ctx, done = dl.start(router.commandTimeout(netconfTimeout))
+	}
 	defer done()
-	out := &netconfOutput{local: spec.Output, errLocal: spec.Error, maxBytes: maxSSHOutputBytes}
-	err = sess.Exec(ctx, body, out)
-	var rpcErrs netconf.RPCErrors
-	switch {
-	case errors.As(err, &rpcErrs):
+
+	msg, err := sess.Do(ctx, netconf.NewRPC(body))
+	if err != nil {
+		netconfLogAt(execLogLevel(dl.ctx), "netconf rpc failed", router,
+			slog.Int("cmd_index", i),
+			slog.String("cmd", c),
+			slog.Duration("duration", time.Since(rpcStart)),
+			slog.Any("err", err))
+		return dl.failureCtx(ctx, err)
+	}
+
+	var r io.Reader = msg
+	if wd != nil {
+		wd.Touch()
+		r = &touchReader{r: msg, touch: wd.Touch}
+	}
+
+	pending := make([]byte, 0, sshStreamChunkSize)
+	var (
+		totalBytes int
+		hadOutput  bool
+		lastByte   byte
+		cbErr      error
+	)
+	emit := func(data []byte) error {
+		if len(data) == 0 || onChunk == nil {
+			return nil
+		}
+		cp := make([]byte, len(data))
+		copy(cp, data)
+		if wd != nil {
+			wd.PauseIdle()
+			defer wd.ResumeIdle()
+		}
+		if err := onChunk(i, cp); err != nil {
+			cbErr = err
+			return err
+		}
+		return nil
+	}
+
+	d := xml.NewDecoder(r)
+	var rootFound bool
+	for {
+		tok, terr := d.Token()
+		if terr != nil {
+			err = terr
+			break
+		}
+		if _, ok := tok.(xml.StartElement); ok {
+			rootFound = true
+			break
+		}
+	}
+	var (
+		found   bool
+		rpcErrs netconf.RPCErrors
+		errText string
+	)
+	if err == nil && rootFound {
+		found, rpcErrs, errText, err = decodeNetconfTokens(d, 0, spec.Output, spec.Error, maxBytes, func(data []byte) error {
+			totalBytes += len(data)
+			hadOutput = true
+			lastByte = data[len(data)-1]
+			pending = append(pending, data...)
+			if nl := bytes.LastIndexByte(pending, '\n'); nl >= 0 {
+				if err := emit(pending[:nl+1]); err != nil {
+					return err
+				}
+				rem := copy(pending, pending[nl+1:])
+				pending = pending[:rem]
+			}
+			if len(pending) >= sshStreamChunkSize {
+				if err := emit(pending); err != nil {
+					return err
+				}
+				pending = pending[:0]
+			}
+			return nil
+		})
+	}
+	if err == nil && len(pending) > 0 {
+		err = emit(pending)
+		pending = pending[:0]
+	}
+
+	if err != nil {
+		// Map the failure before closing the client so cleanup does not misclassify
+		// a decode or callback error as a timeout via clientClosed.
+		var mappedErr error
+		if cbErr != nil {
+			mappedErr = cbErr
+		} else if errors.Is(err, errOutputTooLarge) {
+			mappedErr = errs.ExecFailed
+		} else {
+			mappedErr = dl.failureCtx(ctx, err)
+		}
+		// Closing client before msg.Close prevents nemith.io/netconf's chunkedReader
+		// from draining the remainder of an aborted or timed-out reply.
+		dl.closeClient()
+		_ = msg.Close()
+		if cbErr != nil {
+			return mappedErr
+		}
+		attrs := []slog.Attr{
+			slog.Int("cmd_index", i),
+			slog.String("cmd", c),
+			slog.Duration("duration", time.Since(rpcStart)),
+			slog.Any("err", err),
+		}
+		if reason := wd.Reason(); reason != "" {
+			attrs = append(attrs, slog.String("timeout_reason", reason))
+		}
+		netconfLogAt(execLogLevel(dl.ctx), "netconf rpc failed", router, attrs...)
+		return mappedErr
+	}
+	if cerr := msg.Close(); cerr != nil {
+		dl.closeClient()
+		attrs := []slog.Attr{
+			slog.Int("cmd_index", i),
+			slog.String("cmd", c),
+			slog.Duration("duration", time.Since(rpcStart)),
+			slog.Any("err", cerr),
+		}
+		if reason := wd.Reason(); reason != "" {
+			attrs = append(attrs, slog.String("timeout_reason", reason))
+		}
+		netconfLogAt(execLogLevel(dl.ctx), "netconf rpc failed", router, attrs...)
+		return dl.failureCtx(ctx, cerr)
+	}
+	if len(rpcErrs) > 0 {
 		for _, e := range rpcErrs {
 			netconfLogAt(slog.LevelError, "netconf rpc-error", router,
 				slog.Int("cmd_index", i),
@@ -475,38 +717,60 @@ func netconfCommand(dl *netconfDeadlines, sess *netconf.Session, router *RouterC
 				slog.String("error_tag", string(e.Tag)),
 				slog.String("error_message", truncate(e.Message, 512)))
 		}
-		return "", errs.ExecFailed
-	case err != nil:
-		netconfLogAt(execLogLevel(dl.ctx), "netconf rpc failed", router,
-			slog.Int("cmd_index", i),
-			slog.String("cmd", c),
-			slog.Duration("duration", time.Since(rpcStart)),
-			slog.Any("err", err))
-		return "", dl.failure(err)
-	case !out.found:
+		return errs.ExecFailed
+	}
+	if !found {
 		netconfLogAt(slog.LevelError, "netconf reply has no output element", router,
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
 			slog.String("output", spec.Output))
-		return "", errs.ExecFailed
+		return errs.ExecFailed
 	}
 	netconfLogAt(slog.LevelDebug, "netconf rpc ok", router,
 		slog.Int("cmd_index", i),
 		slog.Duration("duration", time.Since(rpcStart)),
-		slog.Int("output_bytes", out.text.Len()))
-	msg := strings.TrimSpace(out.errText.String())
-	if msg == "" {
-		return out.text.String(), nil
+		slog.Int("output_bytes", totalBytes))
+
+	msgText := strings.TrimSpace(errText)
+	if msgText == "" {
+		return nil
 	}
 	netconfLogAt(slog.LevelWarn, "netconf command error", router,
 		slog.Int("cmd_index", i),
 		slog.String("cmd", c),
-		slog.String("error_message", truncate(msg, 512)))
-	text := out.text.String()
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += "\n"
+		slog.String("error_message", truncate(msgText, 512)))
+	var suffix strings.Builder
+	if hadOutput && lastByte != '\n' {
+		suffix.WriteByte('\n')
 	}
-	return text + msg + "\n", nil
+	suffix.WriteString(msgText)
+	suffix.WriteByte('\n')
+	if onChunk != nil {
+		if wd != nil {
+			wd.PauseIdle()
+		}
+		err := onChunk(i, []byte(suffix.String()))
+		if wd != nil {
+			wd.ResumeIdle()
+		}
+		if err != nil {
+			dl.closeClient()
+			return err
+		}
+	}
+	return nil
+}
+
+// netconfCommand runs one command and returns the text of its output elements.
+func netconfCommand(dl *netconfDeadlines, sess *netconf.Session, router *RouterConfig, spec *NetconfSpec, i int, c string, useTimeout bool) (string, error) {
+	var buf strings.Builder
+	if err := netconfCommandStream(dl, sess, router, spec, i, c, !useTimeout, func(_ int, chunk []byte) error {
+		buf.Write(chunk)
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
 }
 
 // NetconfExec runs each command as one NETCONF RPC in a new session on a new
@@ -517,7 +781,19 @@ func netconfCommand(dl *netconfDeadlines, sess *netconf.Session, router *RouterC
 // are returned as the coarse [errs] sentinels. When ctx ends, the connection
 // closes and the request ends with [errs.ExecCanceled] or [errs.ExecTimeout].
 func NetconfExec(ctx context.Context, router *RouterConfig, spec *NetconfSpec, cmd []string) ([]string, error) {
-	return withSSHClient(router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
+	return withSSHClient(ctx, router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
 		return netconfOnClient(ctx, client, router, spec, cmd)
 	})
+}
+
+// NetconfExecStream runs each command as one NETCONF RPC in a new session and
+// invokes onChunk incrementally as XML reply output arrives, without an output
+// byte cap. The router's command_timeout (default netconfTimeout) acts as a
+// sliding idle-read timeout bounded overall by streamMaxDuration or caller
+// cancellation.
+func NetconfExecStream(ctx context.Context, router *RouterConfig, spec *NetconfSpec, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	_, err := withSSHClient(ctx, router, len(cmd), false, func(client *ssh.Client) ([]string, error) {
+		return nil, netconfOnClientStream(ctx, client, router, spec, cmd, true, onChunk)
+	})
+	return err
 }

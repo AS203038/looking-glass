@@ -1,6 +1,9 @@
 package parse
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
@@ -59,5 +62,23 @@ func TestResultHelpers(t *testing.T) {
 	if r := OK(pb.ParserKind_PARSER_KIND_BUILTIN, payload); r.Kind != pb.ParserKind_PARSER_KIND_BUILTIN ||
 		r.Status != pb.ParseStatus_PARSE_STATUS_OK || r.Payload != payload {
 		t.Errorf("OK() = %+v", r)
+	}
+}
+
+// TestReadTemplateBodyRejectsTraversal verifies path traversal and path separators
+// in TextFSM template names are rejected even when ROUTER_DIR is configured.
+func TestReadTemplateBodyRejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	secretPath := filepath.Join(dir, "secret.textfsm")
+	if err := os.WriteFile(secretPath, []byte("Value FOO (.*)\nStart\n  ^${FOO} -> Record\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROUTER_DIR", filepath.Join(dir, "routers"))
+
+	for _, bad := range []string{"", "../secret", `..\secret`, "sub/tpl", "/etc/passwd"} {
+		_, err := readTemplateBody(bad)
+		if err == nil || !strings.Contains(err.Error(), "invalid template name") {
+			t.Errorf("readTemplateBody(%q) err = %v, want invalid template name", bad, err)
+		}
 	}
 }

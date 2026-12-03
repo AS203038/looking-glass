@@ -43,6 +43,15 @@ func enrichBGPPaths(ctx context.Context, bp *pb.BGPPaths) {
 	}
 }
 
+func enrichBGPPathsStream(ctx context.Context, bp *pb.BGPPaths, seen map[string]struct{}) {
+	if bp == nil {
+		return
+	}
+	if r := getCommunityResolver(); r != nil {
+		r.EnrichPathsExcluding(ctx, bp, seen)
+	}
+}
+
 // ListCommunityDefinitions returns searchable entries from loaded BGP community definitions.
 func (s *LookingGlassService) ListCommunityDefinitions(ctx context.Context, req *pb.ListCommunityDefinitionsRequest) (*pb.ListCommunityDefinitionsResponse, error) {
 	start := time.Now()

@@ -1,9 +1,9 @@
 Value Filldown local_asn (\d+)
 Value Filldown router_id ([0-9a-fA-F:.]+)
-Value Required peer_ip ([0-9a-fA-F:.]+)
+Value Required peer_ip ([0-9a-fA-F:.]*[.:][0-9a-fA-F:.]*)
 Value peer_asn (\d+)
 Value uptime (\S+)
-Value state (\S+(?:\s+\(\w+\))?)
+Value state (\S+(?:\s*\([^)]*\))?)
 Value prefixes_received (\d+)
 
 Start
@@ -13,4 +13,10 @@ Start
 Peers
   ^\s*${peer_ip}\s+\d+\s+${peer_asn}\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+${uptime}\s+${prefixes_received}\s*$$ -> Record
   ^\s*${peer_ip}\s+\d+\s+${peer_asn}\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+${uptime}\s+${state}\s*$$ -> Record
+  ^\s*${peer_ip}\s*$$ -> PeerWrapped
+  ^\s*$$ -> Start
+
+PeerWrapped
+  ^\s+\d+\s+${peer_asn}\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+${uptime}\s+${prefixes_received}\s*$$ -> Record Peers
+  ^\s+\d+\s+${peer_asn}\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+${uptime}\s+${state}\s*$$ -> Record Peers
   ^\s*$$ -> Start

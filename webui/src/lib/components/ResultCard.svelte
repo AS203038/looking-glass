@@ -1,6 +1,17 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
-	import { loadMorePeerRoutes, type ExecResult } from '$lib/stores/query';
+	import {
+		cancelRouter,
+		loadMorePeerRoutes,
+		rerunRouter,
+		type ExecResult
+	} from '$lib/stores/query';
+	import {
+		formatParsedAsAscii,
+		formatParsedAsAsciiBlob,
+		formatParsedAsAsciiLines,
+		formatParsedAsJsonBlob
+	} from '$lib/formatAscii';
 	import { Pb } from '$lib/grpc';
 	import { history } from '$lib/stores/history';
 	import { now, relativeTime, absoluteTime, isoTime } from '$lib/time';
@@ -14,11 +25,16 @@
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Clock from '@lucide/svelte/icons/clock';
 	import MapPin from '@lucide/svelte/icons/map-pin';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import Square from '@lucide/svelte/icons/square';
+	import X from '@lucide/svelte/icons/x';
 
 	interface Props {
 		result: ExecResult;
+		singleRouter?: boolean;
+		fillHeight?: boolean;
 	}
-	let { result }: Props = $props();
+	let { result, singleRouter = false, fillHeight = false }: Props = $props();
 
 	const WINDOW_STEP = 500;
 	const decoder = new TextDecoder('utf-8', { fatal: false });
@@ -29,8 +45,54 @@
 	let viewMode = $state<ViewMode>('structured');
 	let compareEntryId = $state('');
 	let diffViewMode = $state<DiffViewMode>('structured-diff');
+	let elapsedSec = $state(0);
 
 	const canStructured = $derived(result.parsed != null);
+	const hasRawBytes = $derived((result.bytes?.byteLength ?? 0) > 0);
+	const hasPartialData = $derived(result.parsed != null || hasRawBytes);
+
+	$effect(() => {
+		if (result.status !== 'running' || result.startedAt == null) {
+			elapsedSec = 0;
+			return;
+		}
+		const start = result.startedAt;
+		const update = () => {
+			elapsedSec = Math.max(0, Math.floor((Date.now() - start) / 1000));
+		};
+		update();
+		const id = setInterval(update, 1000);
+		return () => clearInterval(id);
+	});
+
+	const liveCountLabel = $derived.by(() => {
+		if (result.parsed) {
+			switch (result.parsed.kind) {
+				case 'bgp_paths': {
+					const n = result.parsed.data.paths.length;
+					return `${n.toLocaleString()} path${n === 1 ? '' : 's'}`;
+				}
+				case 'bgp_summary': {
+					const n = result.parsed.data.peers.length;
+					return `${n.toLocaleString()} peer${n === 1 ? '' : 's'}`;
+				}
+				case 'traceroute': {
+					const n = result.parsed.data.hops.length;
+					return `${n} hop${n === 1 ? '' : 's'}`;
+				}
+				case 'ping': {
+					const s = result.parsed.data;
+					return `${s.packetsReceived}/${s.packetsSent} probes`;
+				}
+			}
+		}
+		if (result.bytes && result.bytes.byteLength > 0) {
+			return result.bytes.byteLength >= 1024
+				? `${Math.round(result.bytes.byteLength / 1024)} KiB`
+				: `${result.bytes.byteLength} B`;
+		}
+		return '';
+	});
 
 	const pastRuns = $derived.by(() => {
 		if (!result || !result.timestamp) return [];
@@ -73,7 +135,36 @@
 		return decode(bytes).replace(/\n+$/, '').split('\n');
 	}
 
-	const lines = $derived(splitLines(result.bytes));
+	function looksLikeJSON(bytes: Uint8Array | null | undefined): boolean {
+		if (!bytes) return false;
+		for (let i = 0; i < bytes.byteLength; i++) {
+			const b = bytes[i];
+			if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+			return b === 0x7b;
+		}
+		return false;
+	}
+
+	function getTextString(r: ExecResult): string {
+		if (r.bytes && r.bytes.byteLength > 0) {
+			return decode(r.bytes);
+		}
+		return r.parsed ? formatParsedAsAscii(r.parsed) : '';
+	}
+
+	function getTextLines(r: ExecResult): string[] {
+		if (r.bytes && r.bytes.byteLength > 0) {
+			return splitLines(r.bytes);
+		}
+		return r.parsed ? formatParsedAsAsciiLines(r.parsed) : [];
+	}
+
+	const needsTextLines = $derived(
+		(compareWith !== null && (diffViewMode === 'diff' || diffViewMode === 'raw-split')) ||
+			!canStructured ||
+			viewMode === 'raw'
+	);
+	const lines = $derived(needsTextLines ? getTextLines(result) : []);
 	const filteredLines = $derived.by(() => {
 		const q = search.trim().toLowerCase();
 		if (!q) return lines;
@@ -82,7 +173,11 @@
 	const visibleLines = $derived(filteredLines.slice(0, windowLimit));
 	const hasMore = $derived(filteredLines.length > windowLimit);
 
-	const compareLines = $derived(splitLines(compareWith?.bytes));
+	const compareLines = $derived(
+		compareWith && (diffViewMode === 'diff' || diffViewMode === 'raw-split')
+			? getTextLines(compareWith)
+			: []
+	);
 	const filteredCompareLines = $derived.by(() => {
 		const q = search.trim().toLowerCase();
 		if (!q) return compareLines;
@@ -109,9 +204,10 @@
 	}
 
 	async function copyAll() {
-		if (!result.bytes) return;
+		const text = getTextString(result);
+		if (!text) return;
 		try {
-			await navigator.clipboard.writeText(decode(result.bytes));
+			await navigator.clipboard.writeText(text);
 			copied = true;
 			setTimeout(() => (copied = false), 1500);
 		} catch (err) {
@@ -131,24 +227,32 @@
 	}
 
 	function downloadTxt() {
-		if (!result.bytes) return;
-		triggerDownload(new Blob([result.bytes as unknown as BlobPart], { type: 'text/plain' }), 'txt');
+		if (hasRawBytes && result.bytes) {
+			triggerDownload(
+				new Blob([result.bytes as unknown as BlobPart], { type: 'text/plain' }),
+				'txt'
+			);
+			return;
+		}
+		if (!result.parsed) return;
+		triggerDownload(formatParsedAsAsciiBlob(result.parsed), 'txt');
+	}
+
+	function formatDuration(ms: number): string {
+		if (ms < 1000) return `${Math.round(ms)}ms`;
+		return `${(ms / 1000).toFixed(1)}s`;
 	}
 
 	function downloadJson() {
 		if (!result.parsed) return;
-		const json = JSON.stringify(
-			result.parsed.data,
-			(_k, v) => (typeof v === 'bigint' ? v.toString() : v),
-			2
-		);
-		triggerDownload(new Blob([json], { type: 'application/json' }), 'json');
+		triggerDownload(formatParsedAsJsonBlob(result.parsed), 'json');
 	}
 </script>
 
 <article
-	class="lg-card flex flex-col overflow-hidden"
-	style="max-height: calc(var(--sheet-body-height) - 2rem);"
+	id={`lg-result-${result.routerId}`}
+	class="lg-card flex scroll-mt-3 flex-col overflow-hidden {fillHeight ? 'min-h-0 flex-1' : ''}"
+	style={fillHeight ? undefined : 'max-height: calc(var(--sheet-body-height) - 2rem);'}
 	in:fade={{ duration: transitionDuration(150) }}
 >
 	<header
@@ -165,16 +269,37 @@
 			{/if}
 		</div>
 
-		{#if result.status === 'pending' || result.status === 'running'}
-			<span class="lg-badge">
-				{#if result.status === 'pending'}
-					queued
-				{:else if result.retryAttempt > 0}
+		{#if result.status === 'pending'}
+			<span class="lg-badge">queued</span>
+		{:else if result.status === 'running'}
+			<span class="lg-badge lg-badge-info gap-1.5">
+				<span class="h-1.5 w-1.5 animate-pulse rounded-full" style="background-color: currentColor;"
+				></span>
+				{#if result.retryAttempt > 0}
 					retrying (#{result.retryAttempt})…
 				{:else}
-					running…
+					streaming…
+					{#if liveCountLabel}
+						<span class="font-mono">· {liveCountLabel}</span>
+					{/if}
+					{#if elapsedSec > 0}
+						<span class="font-mono opacity-80">· {elapsedSec}s</span>
+					{/if}
 				{/if}
 			</span>
+			{#if !singleRouter}
+				<button
+					type="button"
+					class="lg-btn lg-btn-ghost h-6 !px-1.5 text-[11px]"
+					style="color: var(--color-danger);"
+					aria-label="Stop {result.routerName}"
+					title="Stop streaming from {result.routerName}"
+					onclick={() => cancelRouter(result.routerId)}
+				>
+					<Square size={10} />
+					Stop
+				</button>
+			{/if}
 		{:else if result.status === 'done'}
 			<span class="lg-badge lg-badge-success">
 				<CircleCheck size={12} />
@@ -183,29 +308,46 @@
 		{:else if result.errorKind === 'timeout'}
 			<span class="lg-badge lg-badge-warning">
 				<Clock size={12} />
-				timed out
+				timed out{result.partial ? ' (partial)' : ''}
+			</span>
+		{:else if result.errorKind === 'canceled'}
+			<span class="lg-badge">
+				stopped{result.partial ? ' (partial)' : ''}
 			</span>
 		{:else}
 			<span class="lg-badge lg-badge-danger">
 				<CircleX size={12} />
-				error
+				error{result.partial ? ' (partial)' : ''}
 			</span>
 		{/if}
 
 		<div class="ml-auto flex items-center gap-2">
 			{#if pastRuns.length > 0}
-				<select
-					class="lg-input h-7 min-w-[100px] px-2 py-1 text-xs"
-					style="background-color: var(--color-bg-inset);"
-					aria-label="Compare with previous run"
-					value={compareEntryId}
-					onchange={(e) => (compareEntryId = e.currentTarget.value)}
-				>
-					<option value="">Compare…</option>
-					{#each pastRuns as past (past.entryId)}
-						<option value={past.entryId}>vs {relativeTime(past.timestamp, $now)}</option>
-					{/each}
-				</select>
+				<div class="flex items-center gap-1">
+					<select
+						class="lg-input h-7 min-w-[100px] px-2 py-1 text-xs"
+						style="background-color: var(--color-bg-inset);"
+						aria-label="Compare with previous run"
+						value={compareEntryId}
+						onchange={(e) => (compareEntryId = e.currentTarget.value)}
+					>
+						<option value="">Compare…</option>
+						{#each pastRuns as past (past.entryId)}
+							<option value={past.entryId}>vs {relativeTime(past.timestamp, $now)}</option>
+						{/each}
+					</select>
+					{#if compareEntryId}
+						<button
+							type="button"
+							class="lg-btn lg-btn-ghost h-7 w-7 shrink-0 !p-0"
+							aria-label="Exit comparison mode"
+							title="Exit comparison mode"
+							onclick={() => (compareEntryId = '')}
+						>
+							<X size={13} />
+						</button>
+					{/if}
+				</div>
 			{/if}
 
 			{#if result.cached}
@@ -228,17 +370,39 @@
 					{relativeTime(result.timestamp, $now)}
 				</time>
 			{/if}
+
+			{#if result.durationMs != null}
+				<span
+					class="font-mono text-[11px]"
+					style="color: var(--color-fg-subtle);"
+					title="Query duration"
+				>
+					· {formatDuration(result.durationMs)}
+				</span>
+			{/if}
+
+			{#if !singleRouter && (result.status === 'done' || result.status === 'error')}
+				<button
+					type="button"
+					class="lg-btn lg-btn-ghost h-6 w-6 !p-0"
+					aria-label={`Re-run ${result.routerName}`}
+					title={`Re-run query on ${result.routerName}`}
+					onclick={() => void rerunRouter(result.routerId)}
+				>
+					<RotateCcw size={12} />
+				</button>
+			{/if}
 		</div>
 	</header>
 
-	{#if result.status === 'pending' || result.status === 'running'}
+	{#if result.status === 'pending' || (result.status === 'running' && result.parsed == null && ((result.bytes?.byteLength ?? 0) === 0 || looksLikeJSON(result.bytes)))}
 		<div class="flex justify-center p-8">
 			<Loader
 				label={result.retryAttempt > 0 ? `retrying (${result.retryAttempt})` : result.status}
 				size="sm"
 			/>
 		</div>
-	{:else if result.status === 'error'}
+	{:else if result.status === 'error' && !hasPartialData}
 		{#if result.errorKind === 'timeout'}
 			<div
 				class="flex items-start gap-2 p-4 text-sm"
@@ -257,10 +421,26 @@
 			</div>
 		{/if}
 	{:else}
+		{#if result.status === 'error' && hasPartialData}
+			<div
+				class="flex items-start gap-2 border-b px-3 py-2 text-xs"
+				style={result.errorKind === 'error'
+					? 'border-color: var(--color-border); color: var(--color-danger); background-color: color-mix(in oklab, var(--color-danger) 8%, transparent);'
+					: 'border-color: var(--color-border); color: var(--color-warning); background-color: color-mix(in oklab, var(--color-warning) 10%, transparent);'}
+			>
+				<Clock size={14} class="mt-0.5 shrink-0" />
+				<span class="font-mono break-words whitespace-pre-wrap">
+					{result.error} — showing partial results
+				</span>
+			</div>
+		{/if}
+
 		<ResultToolbar
 			comparing={compareWith !== null}
 			{canStructured}
 			compareHasParsed={compareWith?.parsed != null}
+			hasRaw={hasRawBytes}
+			isRunning={result.status === 'running'}
 			{viewMode}
 			{diffViewMode}
 			{parserLabel}
@@ -279,8 +459,8 @@
 		{#if compareWith}
 			{#if diffViewMode === 'diff'}
 				<RawDiffView
-					oldStr={decode(compareWith.bytes)}
-					newStr={decode(result.bytes)}
+					oldStr={getTextString(compareWith)}
+					newStr={getTextString(result)}
 					windowStep={WINDOW_STEP}
 				/>
 			{:else if diffViewMode === 'raw-split'}
@@ -324,6 +504,7 @@
 			/>
 		{:else}
 			<RawOutputView
+				streaming={result.status === 'running'}
 				{visibleLines}
 				filteredCount={filteredLines.length}
 				{hasMore}

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Check from '@lucide/svelte/icons/check';
+	import Columns2 from '@lucide/svelte/icons/columns-2';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import FileJson from '@lucide/svelte/icons/file-json';
@@ -14,6 +16,8 @@
 		comparing: boolean;
 		canStructured: boolean;
 		compareHasParsed: boolean;
+		hasRaw?: boolean;
+		isRunning?: boolean;
 		viewMode: ViewMode;
 		diffViewMode: DiffViewMode;
 		parserLabel: string;
@@ -33,6 +37,8 @@
 		comparing,
 		canStructured,
 		compareHasParsed,
+		hasRaw = true,
+		isRunning = false,
 		viewMode,
 		diffViewMode,
 		parserLabel,
@@ -47,6 +53,25 @@
 		onDownload,
 		onDownloadJson
 	}: Props = $props();
+
+	const compareStructuredAvailable = $derived(canStructured || compareHasParsed);
+	const compareFormat = $derived<'structured' | 'raw'>(
+		compareStructuredAvailable &&
+			(diffViewMode === 'structured-diff' || diffViewMode === 'structured-split')
+			? 'structured'
+			: 'raw'
+	);
+	const compareLayout = $derived<'diff' | 'split'>(
+		diffViewMode === 'raw-split' || diffViewMode === 'structured-split' ? 'split' : 'diff'
+	);
+
+	function setCompareMode(fmt: 'structured' | 'raw', layout: 'diff' | 'split') {
+		if (fmt === 'structured') {
+			onDiffViewModeChange(layout === 'split' ? 'structured-split' : 'structured-diff');
+		} else {
+			onDiffViewModeChange(layout === 'split' ? 'raw-split' : 'diff');
+		}
+	}
 </script>
 
 <div
@@ -54,17 +79,52 @@
 	style="border-color: var(--color-border);"
 >
 	{#if comparing}
+		{#if compareStructuredAvailable}
+			<div
+				class="inline-flex overflow-hidden rounded-md border"
+				style="border-color: var(--color-border);"
+				role="group"
+				aria-label="Compare data format"
+			>
+				<button
+					type="button"
+					class="flex items-center gap-1 px-2 py-1 text-xs"
+					class:font-semibold={compareFormat === 'structured'}
+					style:background-color={compareFormat === 'structured'
+						? 'var(--color-bg-inset)'
+						: 'transparent'}
+					onclick={() => setCompareMode('structured', compareLayout)}
+					title="Compare structured tables"
+				>
+					<Table2 size={12} />
+					Structured
+				</button>
+				<button
+					type="button"
+					class="flex items-center gap-1 px-2 py-1 text-xs"
+					class:font-semibold={compareFormat === 'raw'}
+					style:background-color={compareFormat === 'raw' ? 'var(--color-bg-inset)' : 'transparent'}
+					onclick={() => setCompareMode('raw', compareLayout)}
+					title={hasRaw ? 'Compare raw output' : 'Compare plain text'}
+				>
+					<FileText size={12} />
+					{hasRaw ? 'Raw' : 'Text'}
+				</button>
+			</div>
+		{/if}
 		<div
 			class="inline-flex overflow-hidden rounded-md border"
 			style="border-color: var(--color-border);"
+			role="group"
+			aria-label="Compare layout"
 		>
 			<button
 				type="button"
 				class="flex items-center gap-1 px-2 py-1 text-xs"
-				class:font-semibold={diffViewMode === 'diff'}
-				style:background-color={diffViewMode === 'diff' ? 'var(--color-bg-inset)' : 'transparent'}
-				onclick={() => onDiffViewModeChange('diff')}
-				title="Unified Diff"
+				class:font-semibold={compareLayout === 'diff'}
+				style:background-color={compareLayout === 'diff' ? 'var(--color-bg-inset)' : 'transparent'}
+				onclick={() => setCompareMode(compareFormat, 'diff')}
+				title="Unified diff view"
 			>
 				<FileDiff size={12} />
 				Diff
@@ -72,45 +132,16 @@
 			<button
 				type="button"
 				class="flex items-center gap-1 px-2 py-1 text-xs"
-				class:font-semibold={diffViewMode === 'raw-split'}
-				style:background-color={diffViewMode === 'raw-split'
-					? 'var(--color-bg-inset)'
-					: 'transparent'}
-				onclick={() => onDiffViewModeChange('raw-split')}
-				title="Raw Side-by-Side"
+				class:font-semibold={compareLayout === 'split'}
+				style:background-color={compareLayout === 'split' ? 'var(--color-bg-inset)' : 'transparent'}
+				onclick={() => setCompareMode(compareFormat, 'split')}
+				title="Side-by-side comparison"
 			>
-				<FileText size={12} />
-				Raw Split
+				<Columns2 size={12} />
+				Split
 			</button>
-			{#if canStructured || compareHasParsed}
-				<button
-					type="button"
-					class="flex items-center gap-1 px-2 py-1 text-xs"
-					class:font-semibold={diffViewMode === 'structured-diff'}
-					style:background-color={diffViewMode === 'structured-diff'
-						? 'var(--color-bg-inset)'
-						: 'transparent'}
-					onclick={() => onDiffViewModeChange('structured-diff')}
-					title="Structured Diff"
-				>
-					<Table2 size={12} />
-					Struct Diff
-				</button>
-				<button
-					type="button"
-					class="flex items-center gap-1 px-2 py-1 text-xs"
-					class:font-semibold={diffViewMode === 'structured-split'}
-					style:background-color={diffViewMode === 'structured-split'
-						? 'var(--color-bg-inset)'
-						: 'transparent'}
-					onclick={() => onDiffViewModeChange('structured-split')}
-					title="Structured Side-by-Side"
-				>
-					<Table2 size={12} />
-					Struct Split
-				</button>
-			{/if}
 		</div>
+		<span class="ml-auto"></span>
 	{:else}
 		{#if canStructured}
 			<div
@@ -136,10 +167,10 @@
 					class:font-semibold={viewMode === 'raw'}
 					style:background-color={viewMode === 'raw' ? 'var(--color-bg-inset)' : 'transparent'}
 					onclick={() => onViewModeChange('raw')}
-					title="Raw output"
+					title={hasRaw ? 'Raw output' : 'Plain text view'}
 				>
 					<FileText size={12} />
-					Raw
+					{hasRaw ? 'Raw' : 'Text'}
 				</button>
 			</div>
 			{#if parserLabel}
@@ -182,35 +213,43 @@
 		{:else}
 			<span class="ml-auto"></span>
 		{/if}
+	{/if}
 
-		<button
-			type="button"
-			class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
-			onclick={onCopy}
-			title="Copy full output to clipboard"
-		>
+	<button
+		type="button"
+		class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
+		disabled={isRunning}
+		onclick={onCopy}
+		title="Copy full output to clipboard"
+	>
+		{#if copied}
+			<Check size={12} style="color: var(--color-success);" />
+			Copied
+		{:else}
 			<Copy size={12} />
-			{copied ? 'Copied' : 'Copy'}
-		</button>
+			Copy
+		{/if}
+	</button>
+	<button
+		type="button"
+		class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
+		disabled={isRunning}
+		onclick={onDownload}
+		title="Download full output as .txt"
+	>
+		<Download size={12} />
+		Download
+	</button>
+	{#if canStructured && onDownloadJson}
 		<button
 			type="button"
 			class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
-			onclick={onDownload}
-			title="Download full output as .txt"
+			disabled={isRunning}
+			onclick={onDownloadJson}
+			title="Export structured payload as .json"
 		>
-			<Download size={12} />
-			Download
+			<FileJson size={12} />
+			JSON
 		</button>
-		{#if canStructured && onDownloadJson}
-			<button
-				type="button"
-				class="lg-btn lg-btn-outline h-8 !px-2.5 text-xs"
-				onclick={onDownloadJson}
-				title="Export structured payload as .json"
-			>
-				<FileJson size={12} />
-				JSON
-			</button>
-		{/if}
 	{/if}
 </div>

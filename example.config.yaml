@@ -1,23 +1,27 @@
 devices:                                                                  # List of devices
     - name: "Example Device"                                              #   freetext name
-      type: "Example Device Type"                                         #   device model to use (frrouting, cisco, juniper, ...)
+      type: "Example Device Type"                                         #   device model to use (frrouting, bird, cisco_ios, arista_eos, juniper_junos, nokia_sros, mikrotik_routeros)
       location: "Stockholm, Sweden"                                       #   freetext location for grouping/display in UI
       hostname: "rt.example.com:22"                                       #   hostname or IP as well as SSH Port
+      bmp_address: "192.168.1.1"                                          #   optional BMP source IP/CIDR/hostname (if different from hostname)
       username: "rouser"                                                  #   username
-      password: "password123"                                             #   password (optional) or
+      password: "password123"                                             #   password (optional; ignored when ssh_key is set)
       ssh_key: "/path/to/ssh_key"                                         #   SSH private key path (optional)
       ssh_cert: "/path/to/ssh_key-cert.pub"                               #   OpenSSH certificate for ssh_key (optional, requires ssh_key)
-      source4: "192.168.1.1"                                              #   IPv4 source, such as your rt's loopback (required)
-      source6: "2001:db8::1"                                              #   IPv6 source, such as your rt's loopback (required)
-      vrf: "vrf1"                                                         #   VRF name, most platforms use 'default' if no VRF is used (required)
-      ssh_pool_size: 5                                                    #   maximum open SSH connections to this device, idle ones are pooled, 0 disables pooling (optional)
-      command_timeout: "60s"                                              #   per-device command execution timeout override (optional; inherits grpc.command_timeout)
+      host_key: ""                                                        #   optional SSH host public key ("ssh-ed25519 AAAA...", mutually exclusive with known_hosts)
+      known_hosts: ""                                                     #   optional OpenSSH known_hosts path (mutually exclusive with host_key)
+      source4: "192.168.1.1"                                              #   IPv4 source, such as your rt's loopback (defaults to 127.0.0.1 if omitted)
+      source6: "2001:db8::1"                                              #   IPv6 source, such as your rt's loopback (defaults to ::1 if omitted)
+      vrf: "vrf1"                                                         #   VRF name, e.g. 'default'/'main'/'Base' for VRF-aware templates (not used by bird)
+      ssh_pool_size: 5                                                    #   maximum open SSH connections to this device (defaults to 5 when omitted/0; negative disables pooling)
+      command_timeout: "60s"                                              #   per-device unary timeout / streaming idle-read timeout override (optional; inherits grpc.command_timeout)
 
 grpc:                                                                     # gRPC Server Settings
     enabled: true                                                         #   Enable or disable GRPC endpoints
     listen: ":8080"                                                       #   gRPC listener
-    command_timeout: "60s"                                                #   default command timeout for devices that omit command_timeout (optional; default 60s for SSH exec, 10m for NETCONF)
-    tls:                                                                  #   TLS Settings often required for h2c
+    command_timeout: "60s"                                                #   default unary timeout / streaming idle-read timeout (optional; when omitted/0: 60s SSH, 10m NETCONF; non-zero overrides all devices without command_timeout)
+    cors_allowed_origins: []                                              #   allowed cross-origin browser origins (empty denies cross-origin CORS; set explicit origins or ["*"] if needed)
+    tls:                                                                  #   TLS Settings (when enabled: false, listener runs h2c cleartext HTTP/2)
         enabled: false                                                    #     Enable or disable TLS
         self_signed: true                                                 #     Generate self-signed dummy certificate on-the-fly, this usually suffices for most ingress/proxy setups
         cert: "/path/to/cert"                                             #     certificate path (becomes optional if self_signed is true)
@@ -29,18 +33,22 @@ logging:                                                                  # Logg
     output: stdout                                                        #   sink: stdout (default) | stderr | <file path>
     source: false                                                         #   add file:line annotations to each record
     components:                                                           #   optional per-component level overrides
+        server: info                                                      #     server: startup, runtime tuning, and shutdown events
         ssh: info                                                         #     ssh: SSH client (publickey/password/keyboard-interactive)
         netconf: info                                                     #     netconf: NETCONF sessions and RPCs (templates with transport: netconf)
         http: info                                                        #     http: listener / TLS / Sentry / Redis wiring
         httpaccess: info                                                  #     httpaccess: per-request structured access log
-        cache: info                                                       #     cache: Redis response cache middleware
-        rpc: info                                                         #     rpc: per-RPC failure diagnostics
+        rpccache: info                                                    #     rpccache: Redis response cache
+        rpc: info                                                         #     rpc: per-RPC start/ok/failure diagnostics
+        version: info                                                     #     version: API microversion negotiation
+        bmp: info                                                         #     bmp: BMP collector listener & telemetry
         health: info                                                      #     health: background router health-check loop
         routers: info                                                     #     routers: device-to-template binding
         yaml: info                                                        #     yaml: router-template YAML loader
         tpl: info                                                         #     tpl: vendor-template command rendering
         parse: info                                                       #     parse: textfsm/native_json/builtin output parsers
         communities: info                                                 #     communities: draft-ietf-grow-yang-bgp-communities-10 decoder & discovery
+        stdlog: info                                                      #     stdlog: stdlib log bridge (e.g. net/http server errors)
 
 communities:                                                              # BGP Community Decoding & Discovery (draft-ietf-grow-yang-bgp-communities-10)
     enabled: true                                                         #   Enable community decoding (default: true)
@@ -50,9 +58,9 @@ communities:                                                              # BGP 
     well_known_iana: true                                                 #   Enable built-in IANA/RFC well-known communities (default: true)
     rpki_cdr:                                                             #   RPKI Community Definition Reference (CDR) discovery (optional)
         enabled: false                                                    #     Enable RPKI CDR ingestion
-        feed_url: ""                                                      #     HTTP(S) Relying Party JSON CDR export URL (optional)
+        feed_url: ""                                                      #     HTTPS Relying Party JSON CDR export URL (optional)
         feed_file: ""                                                     #     Local Relying Party JSON CDR export file (optional)
-        cdr_dir: ""                                                       #     Directory of signed .cdr DER/CMS files (optional)
+        cdr_dir: ""                                                       #     Directory of Relying-Party-validated .cdr DER/CMS files (optional)
         refresh_interval: "30m"                                           #     Periodic refresh interval for CDR feed/dir
     well_known_http:                                                      #   HTTP /.well-known/bgp-communities.json discovery (optional)
         enabled: false                                                    #     Enable HTTPS /.well-known/bgp-communities.json discovery
@@ -67,12 +75,23 @@ communities:                                                              # BGP 
 
 redis:                                                                    #   Redis Cache Settings
     enabled: true                                                         #     Enable or disable cache
-    ttl: 5m                                                               #     Cache TTL in seconds
+    ttl: 5m                                                               #     Cache TTL as a Go duration (e.g. 5m, 60s; defaults to 60s if omitted/invalid)
     uri: "redis://redis-svc:6379/0?protocol=3"                            #     Redis host URI
+
+bmp:                                                                      # Optional BMP Collector Settings (requires redis.enabled: true)
+    enabled: false                                                        #   Enable or disable BMP TCP listener
+    listen: ":11019"                                                      #   BMP TCP listen address
+    max_connections: 256                                                  #   Max concurrent BMP TCP connections
+    read_timeout: "0s"                                                    #   Optional idle read timeout (0 relies on TCP keepalive)
+    stale_ttl: "90s"                                                      #   Session heartbeat & disconnect grace TTL
+    flush_interval: "100ms"                                               #   Write-coalescing flush interval
+    flush_batch_size: 256                                                 #   Max route updates buffered per flush
+    allowed_cidrs: []                                                     #   Optional IP/CIDR allowlist for incoming BMP feeds
+    strict_router_match: false                                            #   Reject unmatched BMP feeds when true
 
 web:                                                                      # WebUI Settings, Most if not all of these are entirely optional
     enabled: true                                                         #   Enable or disable web interface
-    grpc_url: ""                                                          #   URI of the GRCP server; uses current host as viewed by the browser if not set (optional)
+    grpc_url: ""                                                          #   URI of the gRPC server; uses current host as viewed by the browser if not set (optional)
     title: "Example Web Page"                                             #   Freetext web page title (recommended)
     header:                                                               #   Header navbar definitions (recommended)
         text: "Welcome to Example Website"                                #     Freetext header text, will be centered (recommended)
@@ -81,7 +100,7 @@ web:                                                                      # WebU
             - text: "Example Link"                                        #       Example link text
               url: "https://example.com"                                  #       Example link URL
     footer:                                                               #   Footer navbar definitions (optional)
-        text: "© 2024 Example Company"                                    #     Freetext footer text, will be centered (optional)
+        text: "© 2026 Example Company"                                    #     Freetext footer text, will be centered (optional)
         logo: "/path/to/footer_logo"                                      #     Example footer logo path (optional)
         links:                                                            #     List of links to add to the footer (optional)
             - text: "Privacy Policy"                                      #       Example link text
@@ -89,7 +108,7 @@ web:                                                                      # WebU
     sentry:                                                               #   Sentry error reporting settings (optional)
         enabled: false                                                    #     Enable or disable Sentry error reporting
         dsn: "https://xxx.sentry.io/yyy"                                  #     DSN (optional, URL is not validated for correctness)
-        environment: "production"                                         #     Environment (optional, defaults to nothing which is interpreted by sentry as 'production')
+        environment: "production"                                         #     Environment (optional; backend leaves blank for Sentry default 'production', WebUI defaults blank to 'dev')
         sample_rate: 1.0                                                  #     Trace sample rate (optional, defaults to 0.0 which disables trace sampling but not error reporting)
         replay: false                                                     #     Enable Sentry Session Replay in the WebUI (optional, defaults to false)
 
@@ -100,7 +119,7 @@ security.txt:                                                             # See 
     contact: "mailto:security@example.com"
     csaf: "https://example.com/.well-known/csaf/provider-metadata.json"   # https://docs.oasis-open.org/csaf/csaf/v2.0/os/csaf-v2.0-os.html#718-requirement-8-securitytxt
     encryption: "https://keybase.io/example.com"
-    expires: "2023-12-31T23:59:59Z"                                       # Optional expiration date, will auto-generate one within 1 year if not set
+    expires: "2027-12-31T23:59:59Z"                                       # Optional expiration date, will auto-generate +1 year from startup if not set
     hiring: "https://example.com/careers"
     policy: "https://example.com/security-policy"
     preferred-languages: "en, fr"

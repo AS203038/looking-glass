@@ -1,10 +1,16 @@
 package utils
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // TestVersion verifies that the Version function behaves correctly in untracked and tagged modes.
@@ -344,5 +350,206 @@ communities:
 	}
 	if err := ValidateConfig(bad); err == nil {
 		t.Fatal("expected invalid well_known_http.resolver error")
+	}
+}
+
+// TestBMPConfigValidation verifies BMPConfig and RouterConfig.BMPAddress parsing and validation.
+func TestBMPConfigValidation(t *testing.T) {
+	writeTmp := func(t *testing.T, body string) string {
+		t.Helper()
+		f, err := os.CreateTemp("", "lg-config-bmp-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(f.Name()) })
+		if _, err := f.WriteString(body); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		return f.Name()
+	}
+
+	cfg, err := ParseConfigYaml(writeTmp(t, `
+devices:
+  - name: "rt1"
+    hostname: "10.0.0.1:22"
+    bmp_address: "198.51.100.0/24"
+bmp:
+  enabled: true
+  listen: ":11019"
+  max_connections: 128
+  read_timeout: 5m
+  stale_ttl: 2m
+  flush_interval: 200ms
+  flush_batch_size: 512
+  allowed_cidrs:
+    - "198.51.100.0/24"
+    - "2001:db8::1"
+  strict_router_match: true
+`))
+	if err != nil {
+		t.Fatalf("ParseConfigYaml valid BMP config: %v", err)
+	}
+	if cfg.Devices[0].BMPAddress != "198.51.100.0/24" {
+		t.Errorf("BMPAddress = %q, want 198.51.100.0/24", cfg.Devices[0].BMPAddress)
+	}
+	if !cfg.Bmp.Enabled || cfg.Bmp.Listen != ":11019" || cfg.Bmp.MaxConnections != 128 ||
+		cfg.Bmp.ReadTimeout != 5*time.Minute || cfg.Bmp.StaleTTL != 2*time.Minute ||
+		cfg.Bmp.FlushInterval != 200*time.Millisecond || cfg.Bmp.FlushBatchSize != 512 ||
+		!cfg.Bmp.StrictRouterMatch || len(cfg.Bmp.AllowedCIDRs) != 2 {
+		t.Errorf("unexpected BMP config: %+v", cfg.Bmp)
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "negative max_connections",
+			yaml: "bmp:\n  max_connections: -1\ndevices: []\n",
+			want: "bmp.max_connections must not be negative",
+		},
+		{
+			name: "negative read_timeout",
+			yaml: "bmp:\n  read_timeout: -1s\ndevices: []\n",
+			want: "bmp.read_timeout must not be negative",
+		},
+		{
+			name: "negative stale_ttl",
+			yaml: "bmp:\n  stale_ttl: -1s\ndevices: []\n",
+			want: "bmp.stale_ttl must not be negative",
+		},
+		{
+			name: "negative flush_interval",
+			yaml: "bmp:\n  flush_interval: -1ms\ndevices: []\n",
+			want: "bmp.flush_interval must not be negative",
+		},
+		{
+			name: "negative flush_batch_size",
+			yaml: "bmp:\n  flush_batch_size: -10\ndevices: []\n",
+			want: "bmp.flush_batch_size must not be negative",
+		},
+		{
+			name: "invalid allowed_cidrs entry",
+			yaml: "bmp:\n  allowed_cidrs:\n    - \"not-an-ip\"\ndevices: []\n",
+			want: "bmp.allowed_cidrs entry \"not-an-ip\": invalid IP or CIDR",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseConfigYaml(writeTmp(t, tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ParseConfigYaml err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestSSHHostKeyConfigValidation verifies optional host_key and known_hosts validation.
+func TestSSHHostKeyConfigValidation(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
+
+	dir := t.TempDir()
+	khPath := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(khPath, []byte(knownhosts.Line([]string{"10.0.0.1:22"}, sshPub)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeCfg := func(t *testing.T, body string) string {
+		t.Helper()
+		p := filepath.Join(dir, strings.ReplaceAll(t.Name(), "/", "_")+".yaml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	if cfg, err := ParseConfigYaml(writeCfg(t, "devices:\n  - name: rt1\n    hostname: 10.0.0.1:22\n    host_key: \""+authKey+"\"\n")); err != nil {
+		t.Fatalf("valid host_key failed: %v", err)
+	} else if cfg.Devices[0].HostKey != authKey {
+		t.Errorf("HostKey = %q, want %q", cfg.Devices[0].HostKey, authKey)
+	}
+
+	if cfg, err := ParseConfigYaml(writeCfg(t, "devices:\n  - name: rt1\n    hostname: 10.0.0.1:22\n    known_hosts: \""+khPath+"\"\n")); err != nil {
+		t.Fatalf("valid known_hosts failed: %v", err)
+	} else if cfg.Devices[0].KnownHosts != khPath {
+		t.Errorf("KnownHosts = %q, want %q", cfg.Devices[0].KnownHosts, khPath)
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "invalid-host-key",
+			yaml: "devices:\n  - name: rt1\n    hostname: 10.0.0.1:22\n    host_key: not-a-key\n",
+			want: "invalid host_key",
+		},
+		{
+			name: "missing-known-hosts",
+			yaml: "devices:\n  - name: rt1\n    hostname: 10.0.0.1:22\n    known_hosts: " + filepath.Join(dir, "missing") + "\n",
+			want: "invalid known_hosts",
+		},
+		{
+			name: "mutually-exclusive",
+			yaml: "devices:\n  - name: rt1\n    hostname: 10.0.0.1:22\n    host_key: \"" + authKey + "\"\n    known_hosts: \"" + khPath + "\"\n",
+			want: "mutually exclusive",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseConfigYaml(writeCfg(t, tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestDefaultSSHPoolSizeConfig verifies omitted/0 ssh_pool_size defaults to DefaultSSHPoolSize,
+// explicit positive values are preserved, and negative values disable pooling.
+func TestDefaultSSHPoolSizeConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "pool.yaml")
+	err := os.WriteFile(cfgPath, []byte(`
+devices:
+  - name: omitted
+    hostname: 10.0.0.1:22
+  - name: zero
+    hostname: 10.0.0.2:22
+    ssh_pool_size: 0
+  - name: positive
+    hostname: 10.0.0.3:22
+    ssh_pool_size: 12
+  - name: disabled
+    hostname: 10.0.0.4:22
+    ssh_pool_size: -1
+`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseConfigYaml(cfgPath)
+	if err != nil {
+		t.Fatalf("ParseConfigYaml: %v", err)
+	}
+	if cfg.Devices[0].SSHPoolSize != DefaultSSHPoolSize {
+		t.Errorf("omitted SSHPoolSize = %d, want %d", cfg.Devices[0].SSHPoolSize, DefaultSSHPoolSize)
+	}
+	if cfg.Devices[1].SSHPoolSize != DefaultSSHPoolSize {
+		t.Errorf("zero SSHPoolSize = %d, want %d", cfg.Devices[1].SSHPoolSize, DefaultSSHPoolSize)
+	}
+	if cfg.Devices[2].SSHPoolSize != 12 {
+		t.Errorf("positive SSHPoolSize = %d, want 12", cfg.Devices[2].SSHPoolSize)
+	}
+	if cfg.Devices[3].SSHPoolSize != -1 {
+		t.Errorf("disabled SSHPoolSize = %d, want -1", cfg.Devices[3].SSHPoolSize)
 	}
 }

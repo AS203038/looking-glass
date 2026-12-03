@@ -35,7 +35,7 @@
 	--color-bg: var(--color-ctp-base);
 	--color-bg-mantle: var(--color-ctp-mantle);
 	--color-bg-crust: var(--color-ctp-crust);
-	--color-bg-elevated: var(--color-ctp-mantle);
+	--color-bg-elevated: #ffffff;
 	--color-bg-inset: var(--color-ctp-crust);
 
 	--color-surface: var(--color-ctp-surface-0);
@@ -159,14 +159,48 @@ body {
 	scrollbar-width: thin;
 }
 
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+select:not(:disabled) {
+	cursor: pointer;
+}
+
 @layer components {
 	.lg-card {
 		@apply rounded-xl border bg-(--color-bg-elevated) text-(--color-fg) shadow-sm;
 		border-color: var(--color-border);
 	}
 
+	.lg-pivot {
+		@apply -mx-0.5 rounded px-0.5 text-left transition-colors;
+	}
+	.lg-pivot:hover {
+		color: var(--color-accent);
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	.lg-table-row {
+		@apply transition-colors;
+	}
+	.lg-table-row:hover {
+		background-color: color-mix(in oklab, var(--color-surface) 45%, transparent);
+	}
+
+	.lg-kbd {
+		@apply inline-flex items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium select-none;
+		background-color: var(--color-bg-inset);
+		border-color: var(--color-border);
+		color: var(--color-fg-subtle);
+	}
+
 	.lg-btn {
-		@apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors;
+		@apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.lg-btn:active:not(:disabled):not([aria-disabled='true']) {
+			transform: scale(0.98);
+		}
 	}
 	.lg-btn:disabled,
 	.lg-btn[aria-disabled='true'] {

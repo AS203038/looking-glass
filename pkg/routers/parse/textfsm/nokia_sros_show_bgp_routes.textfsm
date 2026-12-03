@@ -6,10 +6,10 @@ Value peer_ip ([0-9a-fA-F:.]+)
 Value peer_asn (\d+)
 Value local_pref (\d+)
 Value med (\d+)
-Value communities (\d+:\d+(?:\s+\d+:\d+)*)
-Value large_communities (\d+:\d+:\d+(?:\s+\d+:\d+:\d+)*)
+Value communities (\S+(?:\s+\S+)*)
+Value large_communities (\S+(?:\s+\S+)*)
 Value best (Best)
-Value as_path (\d+(?:\s+\d+)*)
+Value as_path ((?:[\d{}()]+\s*)+)
 Value age (\S+)
 
 Start
@@ -19,16 +19,21 @@ Start
   ^Network\s*:\s+${prefix} -> Routes
 
 Routes
-  ^Network\s*:\s+${prefix}
-  ^Nexthop\s*:\s+${nexthop}
-  ^From\s*:\s+${peer_ip}
-  ^Local\s+Pref\.\s*:\s+${local_pref}
-  ^Atomic\s+Aggr\..*MED\s*:\s+${med}
+  ^Network\s*: -> Continue.Record
+  ^-+\s*$$ -> Continue.Record
+  ^Network\s*:\s+${prefix}\s*$$
+  ^Nexthop\s*:\s+${nexthop}\s*$$
+  ^From\s*:\s+${peer_ip}\s*$$
+  ^Local\s+Pref\.\s*:\s+${local_pref}\b
+  ^Atomic\s+Aggr\..*MED\s*:\s+${med}\b
+  ^MED\s*:\s+${med}\b
+  ^Community\s*:\s+No\s+Community\s+Members\s*$$
   ^Community\s*:\s+${communities}\s*$$
+  ^Large\s+Community\s*:\s+No\s+Large\s+Community\s+Members\s*$$
   ^Large\s+Community:\s+${large_communities}\s*$$
   ^Flags\s*:\s+[^\n]*?${best}
   ^Flags\s*:\s+
+  ^AS-Path\s*:\s+No\s+As-Path\s*$$
   ^AS-Path\s*:\s+${as_path}\s*$$
-  ^Peer\s+AS\s*:\s+${peer_asn}
-  ^Age\s*:\s+${age} -> Record
-  ^-+\s*$$
+  ^Peer\s+AS\s*:\s+${peer_asn}\s*$$
+  ^Age\s*:\s+${age}\s*$$

@@ -1,6 +1,6 @@
 # Looking Glass WebUI
 
-SvelteKit 5 static web application for [AS203038/looking-glass](https://github.com/AS203038/looking-glass). It builds into `../cmd/server/dist` and is embedded directly into the Go server binary.
+SvelteKit 3 + Svelte 5 static web application for [AS203038/looking-glass](https://github.com/AS203038/looking-glass). It builds into `../cmd/server/dist` and is embedded directly into the Go server binary.
 
 ## Architecture
 
@@ -9,8 +9,9 @@ SvelteKit 5 static web application for [AS203038/looking-glass](https://github.c
 - **Runtime Config**: Read from `/_app/env.js` (`$app/env/public`) served by `pkg/http/webui` so a single static build works across environments.
 - **State & Views**:
   - `src/lib/stores/routers.ts` — paginated router catalogue, periodic health refresh, and selection state.
-  - `src/lib/stores/query.ts` — command execution, bounded retries, abort support, peer-route pagination, and interactive pivoting.
-  - `src/lib/stores/history.ts` — localStorage-backed execution history (last 15 runs with quota recovery).
+  - `src/lib/stores/query.ts` — microversion `1.1` server-streaming RPC execution (`*Stream` with incremental ping/traceroute/BGP updates, `1.0` unary fallback on `Unimplemented`, throttled live updates, 4 MiB browser raw-output cap, bounded retries, abort support, and interactive pivoting).
+  - `src/lib/stores/history.ts` — localStorage-backed execution history (last 15 runs with persisted row/byte caps and quota recovery).
+  - `src/lib/stores/communities.ts` — persisted `decoded`/`raw` community display preference (`localStorage`), lazy community autocomplete catalog (`ListCommunityDefinitions`), and community lookup/label helpers.
   - `src/lib/stores/sheet.ts` — resizable bottom results sheet state.
   - `src/lib/components/views/` — structured and diff views for Ping, Traceroute, BGP Summary, and BGP Paths.
 

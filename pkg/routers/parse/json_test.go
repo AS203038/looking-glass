@@ -1,6 +1,8 @@
 package parse
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
@@ -568,5 +570,148 @@ func TestJSONParserEdgeCases(t *testing.T) {
 	errStr := errParseDuration.Error()
 	if errStr != "parse duration" {
 		t.Errorf("unexpected stringErr, got %q", errStr)
+	}
+}
+
+func TestJSONStreamIncrementalMidCommand(t *testing.T) {
+	t.Run("routes", func(t *testing.T) {
+		p := JSONParser{}
+		st := p.NewStream(OpBGPRoute, Config{Schema: "frr_bgp_route_v1"})
+		defer st.Close()
+
+		var paths []*pb.BGPPath
+		emit := func(ev StreamEvent) error {
+			paths = append(paths, ev.Paths...)
+			return nil
+		}
+
+		// Feed first prefix entry while holding second prefix and closing braces.
+		c1 := `{"routes":{"192.0.2.0/24":[{"valid":true,"bestpath":true,"aspath":"65001","origin":"igp","nexthops":[{"ip":"10.0.0.1"}],"peer":{"peerId":"10.0.0.1","asn":65001}}],`
+		if err := st.Feed([]byte(c1), emit); err != nil {
+			t.Fatalf("Feed c1: %v", err)
+		}
+		if len(paths) != 1 || paths[0].GetPrefix() != "192.0.2.0/24" {
+			t.Fatalf("expected 1 path emitted mid-JSON before rest arrives, got %+v", paths)
+		}
+
+		c2 := `"198.51.100.0/24":[{"valid":true,"bestpath":false,"aspath":"65002","origin":"igp","nexthops":[{"ip":"10.0.0.2"}],"peer":{"peerId":"10.0.0.2","asn":65002}}]}}`
+		if err := st.Feed([]byte(c2), emit); err != nil {
+			t.Fatalf("Feed c2: %v", err)
+		}
+		res, err := st.Finish(emit)
+		if err != nil {
+			t.Fatalf("Finish: %v", err)
+		}
+		if res.Status != pb.ParseStatus_PARSE_STATUS_OK || len(paths) != 2 || paths[1].GetPrefix() != "198.51.100.0/24" {
+			t.Fatalf("res=%v paths=%+v", res, paths)
+		}
+	})
+
+	t.Run("summary", func(t *testing.T) {
+		p := JSONParser{}
+		st := p.NewStream(OpBGPSummary, Config{Schema: "frr_bgp_summary_v1"})
+		defer st.Close()
+
+		var (
+			peers    []*pb.BGPPeer
+			localASN uint32
+			routerID string
+		)
+		emit := func(ev StreamEvent) error {
+			peers = append(peers, ev.Peers...)
+			if ev.LocalASN != 0 {
+				localASN = ev.LocalASN
+			}
+			if ev.RouterID != "" {
+				routerID = ev.RouterID
+			}
+			return nil
+		}
+
+		c1 := `{"ipv4Unicast":{"routerId":"10.0.0.1","as":65000,"peers":{"10.0.0.2":{"remoteAs":65001,"state":"Established","peerUptimeMsec":5000,"pfxRcd":10,"pfxSnt":2},`
+		if err := st.Feed([]byte(c1), emit); err != nil {
+			t.Fatalf("Feed c1: %v", err)
+		}
+		if len(peers) != 1 || localASN != 65000 || routerID != "10.0.0.1" {
+			t.Fatalf("expected peer+meta mid-JSON, got peers=%d asn=%d rid=%q", len(peers), localASN, routerID)
+		}
+
+		c2 := `"10.0.0.3":{"remoteAs":65002,"state":"Active","peerUptimeMsec":1000,"pfxRcd":0,"pfxSnt":0}}}}`
+		if err := st.Feed([]byte(c2), emit); err != nil {
+			t.Fatalf("Feed c2: %v", err)
+		}
+		res, err := st.Finish(emit)
+		if err != nil {
+			t.Fatalf("Finish: %v", err)
+		}
+		if res.Status != pb.ParseStatus_PARSE_STATUS_OK || len(peers) != 2 {
+			t.Fatalf("res=%v peers=%d", res, len(peers))
+		}
+	})
+
+	t.Run("early_close", func(t *testing.T) {
+		p := JSONParser{}
+		st := p.NewStream(OpBGPRoute, Config{Schema: "frr_bgp_route_v1"})
+		if err := st.Feed([]byte(`{"routes":{"192.0.2.0/24":[{"valid":true`), func(StreamEvent) error { return nil }); err != nil {
+			t.Fatalf("Feed partial: %v", err)
+		}
+		st.Close()
+	})
+}
+
+// TestJSONStreamBatchingAfterFirstRow verifies immediate first-route emission followed by DefaultStreamBatchSize batching across chunks.
+func TestJSONStreamBatchingAfterFirstRow(t *testing.T) {
+	st := JSONParser{}.NewStream(OpBGPRoute, Config{Schema: "frr_bgp_route_v1"})
+	defer st.Close()
+
+	var batches []int
+	total := 0
+	emit := func(ev StreamEvent) error {
+		if len(ev.Paths) > 0 {
+			batches = append(batches, len(ev.Paths))
+			total += len(ev.Paths)
+		}
+		return nil
+	}
+
+	makeRoute := func(i int) string {
+		return fmt.Sprintf(
+			`"10.%d.%d.0/24":[{"valid":true,"bestpath":true,"aspath":"65001","origin":"igp","nexthops":[{"ip":"10.0.0.1"}],"peer":{"peerId":"10.0.0.1","asn":65001}}]`,
+			(i>>8)&0xff, i&0xff,
+		)
+	}
+
+	if err := st.Feed([]byte(`{"routes":{`+makeRoute(0)+`,`), emit); err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 || batches[0] != 1 {
+		t.Fatalf("expected immediate first batch of 1 route, got %v", batches)
+	}
+
+	// Multiple Feed chunks smaller than DefaultStreamBatchSize must coalesce into 500-row batches.
+	for base := 1; base <= 510; base += 10 {
+		var sb strings.Builder
+		for j := 0; j < 10; j++ {
+			sb.WriteString(makeRoute(base + j))
+			if base+j < 510 {
+				sb.WriteByte(',')
+			}
+		}
+		if err := st.Feed([]byte(sb.String()), emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Feed([]byte(`}}`), emit); err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 2 || batches[1] != DefaultStreamBatchSize {
+		t.Fatalf("expected second batch of %d routes before Finish, got %v", DefaultStreamBatchSize, batches)
+	}
+	res, err := st.Finish(emit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != pb.ParseStatus_PARSE_STATUS_OK || total != 511 || len(batches) != 3 || batches[2] != 10 {
+		t.Fatalf("unexpected final batches=%v total=%d res=%+v", batches, total, res)
 	}
 }

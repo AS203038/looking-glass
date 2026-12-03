@@ -212,6 +212,14 @@ func (s *netconfTestServer) serveNetconf(ch ssh.Channel, stall func()) {
 			}
 			return
 		case rpc.SROSInput != nil:
+			if strings.Contains(*rpc.SROSInput, "streamchunked") && s.base11 {
+				s.writeChunkedStream(ch, rpc.MessageID)
+				continue
+			}
+			if strings.Contains(*rpc.SROSInput, "trickle_forever") && s.base11 {
+				s.writeTrickleForever(ch, rpc.MessageID)
+				return
+			}
 			body = s.reply(*rpc.SROSInput, true)
 		case rpc.JunosCommand != nil:
 			body = s.reply(*rpc.JunosCommand, false)
@@ -240,6 +248,9 @@ func (s *netconfTestServer) reply(cmd string, sros bool) string {
 	s.commands = append(s.commands, cmd)
 	s.mu.Unlock()
 
+	if strings.Contains(cmd, "slowreply") {
+		time.Sleep(160 * time.Millisecond)
+	}
 	var esc strings.Builder
 	xml.EscapeText(&esc, []byte(cmd))
 	switch {
@@ -251,6 +262,8 @@ func (s *netconfTestServer) reply(cmd string, sros bool) string {
 		return netconfTestPartial
 	case strings.Contains(cmd, "nooutput"):
 		return "<ok/>"
+	case strings.Contains(cmd, "big"):
+		return `<results><md-cli-output-block>` + strings.Repeat("b", 512) + `</md-cli-output-block></results>`
 	case sros && strings.Contains(cmd, "twomessages"):
 		return `<results><md-cli-output-block></md-cli-output-block></results><error-message>MINOR: CLI first</error-message><error-message>MINOR: CLI second</error-message>`
 	case sros && strings.Contains(cmd, "busy"):
@@ -278,6 +291,31 @@ func (s *netconfTestServer) write(ch ssh.Channel, msgID, body string) {
 		return
 	}
 	io.WriteString(ch, msg+netconfTestEOM)
+}
+
+func (s *netconfTestServer) writeChunkedStream(ch ssh.Channel, msgID string) {
+	head := `<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="` + msgID + `"><results><md-cli-output-block>chunk1` + "\n" + `</md-cli-output-block>`
+	fmt.Fprintf(ch, "\n#%d\n%s", len(head), head)
+	time.Sleep(35 * time.Millisecond)
+	mid := `<md-cli-output-block>chunk2` + "\n" + `</md-cli-output-block>`
+	fmt.Fprintf(ch, "\n#%d\n%s", len(mid), mid)
+	time.Sleep(35 * time.Millisecond)
+	tail := `<md-cli-output-block>chunk3` + "\n" + `</md-cli-output-block></results></rpc-reply>`
+	fmt.Fprintf(ch, "\n#%d\n%s\n##\n", len(tail), tail)
+}
+
+func (s *netconfTestServer) writeTrickleForever(ch ssh.Channel, msgID string) {
+	head := `<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="` + msgID + `"><results><md-cli-output-block>t0` + "\n" + `</md-cli-output-block>`
+	if _, err := fmt.Fprintf(ch, "\n#%d\n%s", len(head), head); err != nil {
+		return
+	}
+	block := `<md-cli-output-block>t` + "\n" + `</md-cli-output-block>`
+	for {
+		time.Sleep(25 * time.Millisecond)
+		if _, err := fmt.Fprintf(ch, "\n#%d\n%s", len(block), block); err != nil {
+			return
+		}
+	}
 }
 
 // writePartial sends the start of a reply and then waits for the client to
@@ -768,7 +806,7 @@ func TestNetconfCommandAfterExpiredDeadline(t *testing.T) {
 	spec := netconfTestSpec(t, netconfTestSROSRPC, "md-cli-output-block")
 	router := netconfTestRouter("nc-expired", srv.addr, 1)
 
-	_, err := withSSHClient(router, 1, false, func(client *ssh.Client) ([]string, error) {
+	_, err := withSSHClient(context.Background(), router, 1, false, func(client *ssh.Client) ([]string, error) {
 		tr, err := ncssh.NewTransport(client)
 		if err != nil {
 			return nil, err
@@ -780,7 +818,7 @@ func TestNetconfCommandAfterExpiredDeadline(t *testing.T) {
 		defer client.Close()
 		dl := &netconfDeadlines{ctx: context.Background(), client: client}
 		dl.clientClosed.Store(true)
-		_, err = netconfCommand(dl, sess, router, spec, 0, "show version")
+		_, err = netconfCommand(dl, sess, router, spec, 0, "show version", true)
 		return nil, err
 	})
 	if !errors.Is(err, errs.ExecTimeout) {
@@ -1080,5 +1118,151 @@ func TestNetconfOutputMaxBytes(t *testing.T) {
 	l.Warn("forwarded at debug", "x", "y")
 	if !strings.Contains(logBuf.String(), "forwarded at debug") || !strings.Contains(logBuf.String(), "g.x=y") {
 		t.Errorf("unexpected debugHandler output: %q", logBuf.String())
+	}
+}
+
+// TestNetconfExecStream verifies NetconfExecStream emits per-command output chunks and propagates callback errors.
+func TestNetconfExecStream(t *testing.T) {
+	srv := startNetconfServer(t, true, false)
+	spec := netconfTestSpec(t, netconfTestSROSRPC, "md-cli-output-block")
+	router := netconfTestRouter("nc-stream", srv.addr, 0)
+
+	var byCmd [2]strings.Builder
+	var saw0, saw1 bool
+	err := NetconfExecStream(context.Background(), router, spec, []string{"show one", "show two"}, func(cmdIndex int, chunk []byte) error {
+		switch cmdIndex {
+		case 0:
+			if saw1 {
+				t.Fatalf("received cmdIndex 0 chunk after cmdIndex 1")
+			}
+			saw0 = true
+		case 1:
+			saw1 = true
+		default:
+			t.Fatalf("unexpected cmdIndex %d", cmdIndex)
+		}
+		byCmd[cmdIndex].Write(chunk)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("NetconfExecStream err = %v", err)
+	}
+	if !saw0 || !saw1 || byCmd[0].String() != "\nout: show one\n" || byCmd[1].String() != "\nout: show two\n" {
+		t.Fatalf("unexpected stream output: cmd0=%q cmd1=%q", byCmd[0].String(), byCmd[1].String())
+	}
+
+	abortErr := errors.New("abort stream")
+	err = NetconfExecStream(context.Background(), router, spec, []string{"show one", "show two"}, func(_ int, _ []byte) error {
+		return abortErr
+	})
+	if !errors.Is(err, abortErr) {
+		t.Errorf("NetconfExecStream abort err = %v, want %v", err, abortErr)
+	}
+}
+
+// TestNetconfExecStreamIdleAndUncapped verifies NetconfExecStream streams base:1.1 XML
+// chunks incrementally without an output cap, enforces a sliding idle-read timeout
+// and hard stream ceiling, and unwinds cleanly on caller cancel.
+func TestNetconfExecStreamIdleAndUncapped(t *testing.T) {
+	srv := startNetconfServer(t, true, false)
+	spec := netconfTestSpec(t, netconfTestSROSRPC, "md-cli-output-block")
+	router := netconfTestRouter("nc-stream-idle", srv.addr, 1)
+	router.CommandTimeout = 50 * time.Millisecond
+
+	// Streaming runs past CommandTimeout total duration when chunks keep arriving incrementally.
+	var chunks []string
+	err := NetconfExecStream(context.Background(), router, spec, []string{"show streamchunked"}, func(_ int, chunk []byte) error {
+		chunks = append(chunks, string(chunk))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("NetconfExecStream streamchunked err = %v, want nil", err)
+	}
+	if len(chunks) < 3 || strings.Join(chunks, "") != "chunk1\nchunk2\nchunk3\n" {
+		t.Fatalf("NetconfExecStream chunks = %q, want 3+ chunks totaling chunk1/2/3", chunks)
+	}
+
+	// Slow downstream onChunk backpressure exceeding CommandTimeout must NOT falsely trigger ExecTimeout.
+	var bpChunks []string
+	var slowed bool
+	err = NetconfExecStream(context.Background(), router, spec, []string{"show streamchunked"}, func(_ int, chunk []byte) error {
+		if !slowed {
+			slowed = true
+			time.Sleep(90 * time.Millisecond)
+		}
+		bpChunks = append(bpChunks, string(chunk))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("NetconfExecStream backpressure err = %v, want nil", err)
+	}
+	if strings.Join(bpChunks, "") != "chunk1\nchunk2\nchunk3\n" {
+		t.Fatalf("NetconfExecStream backpressure chunks = %q", bpChunks)
+	}
+
+	// Verify NetconfExecStream is not capped by maxSSHOutputBytes (unary-only bound).
+	oldMax := maxSSHOutputBytes
+	maxSSHOutputBytes = 128
+	var bigOut strings.Builder
+	err = NetconfExecStream(context.Background(), router, spec, []string{"show big"}, func(_ int, chunk []byte) error {
+		bigOut.Write(chunk)
+		return nil
+	})
+	maxSSHOutputBytes = oldMax
+	if err != nil || bigOut.Len() != 512 {
+		t.Fatalf("NetconfExecStream big err=%v len=%d, want nil and 512", err, bigOut.Len())
+	}
+
+	// Silent stall longer than CommandTimeout fails with errs.ExecTimeout and frees pool slot.
+	err = NetconfExecStream(context.Background(), router, spec, []string{"show slowreply"}, func(_ int, _ []byte) error {
+		return nil
+	})
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Fatalf("NetconfExecStream silent stall err = %v, want errs.ExecTimeout", err)
+	}
+	pool := getPool(router)
+	pool.mu.Lock()
+	openAfterIdle := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterIdle != 0 {
+		t.Errorf("pool numOpen after idle timeout = %d, want 0", openAfterIdle)
+	}
+
+	// Trickling stream exceeding streamMaxDuration fails with errs.ExecTimeout and frees pool slot.
+	oldMaxDur := streamMaxDuration
+	streamMaxDuration = 110 * time.Millisecond
+	t.Cleanup(func() { streamMaxDuration = oldMaxDur })
+	err = NetconfExecStream(context.Background(), router, spec, []string{"show trickle_forever"}, func(_ int, _ []byte) error {
+		return nil
+	})
+	streamMaxDuration = oldMaxDur
+	if !errors.Is(err, errs.ExecTimeout) {
+		t.Fatalf("NetconfExecStream trickle_forever err = %v, want errs.ExecTimeout", err)
+	}
+	pool.mu.Lock()
+	openAfterMax := pool.numOpen
+	pool.mu.Unlock()
+	if openAfterMax != 0 {
+		t.Errorf("pool numOpen after max duration = %d, want 0", openAfterMax)
+	}
+
+	// Mid-stream caller cancel aborts with errs.ExecCanceled without waiting to drain.
+	cancelRouter := netconfTestRouter("nc-stream-cancel", srv.addr, 1)
+	cancelRouter.CommandTimeout = 500 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err = NetconfExecStream(ctx, cancelRouter, spec, []string{"show trickle_forever"}, func(_ int, _ []byte) error {
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, errs.ExecCanceled) {
+		t.Errorf("canceled NetconfExecStream err = %v, want errs.ExecCanceled", err)
+	}
+	cancelPool := getPool(cancelRouter)
+	cancelPool.mu.Lock()
+	idle, open := len(cancelPool.conns), cancelPool.numOpen
+	cancelPool.mu.Unlock()
+	if idle != 0 || open != 0 {
+		t.Errorf("pool idle=%d open=%d after cancel, want 0/0", idle, open)
 	}
 }

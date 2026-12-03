@@ -9,6 +9,7 @@
 .opencode
 memory-bank
 .DS_Store
+.goreleaser.yaml
 
 # Secrets and local configuration
 .env
@@ -51,6 +52,8 @@ protobuf/versionintercept
 docs
 README.md
 webui/README.md
+protobuf/README.md
+protobuf/LICENSE
 mkdocs.yml
 Makefile
 LICENSE

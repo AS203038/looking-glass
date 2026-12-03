@@ -17,8 +17,8 @@ The binary is the same in every case; only the wrapper differs.
 
 ## Build & release artefacts
 
-* **GitHub Releases** publish prebuilt `looking-glass` and `lg-cli` binaries for several `GOOS/GOARCH` combinations along with `example.config.yaml`.
-* **GitHub Container Registry** publishes the multi-arch image as `ghcr.io/as203038/looking-glass:<tag>`. `:latest` floats with main; tagged releases get an immutable tag.
+* **GitHub Releases** publish `.tar.gz` / `.zip` archives of `looking-glass` (bundling `LICENSE` and `example.config.yaml`) and `lg-cli` for `linux`, `darwin`, and `windows` (`amd64` / `arm64`), alongside `checksums.txt` and Syft SPDX JSON SBOMs (`*.spdx.json`).
+* **GitHub Container Registry** publishes the multi-arch image as `ghcr.io/as203038/looking-glass:<tag>`. `:latest` tracks the latest stable release, `:next` floats with the `next` branch and pre-releases, and tagged releases get an immutable tag.
 * **Source builds** via `make build` produce identical binaries provided you pin the same Go toolchain and pass `VERSION=v…` so the embedded version string matches the release tag.
 
 ## Bare metal (systemd)
@@ -60,7 +60,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=
+ReadWritePaths=                        # empty when logging.output is stdout; add log dir if writing to a file
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
@@ -247,7 +247,7 @@ spec:
 A few things worth pointing out:
 
 * **`workingDir: /`** is essential. `config.yaml` is mounted at `/config.yaml` via `subPath`, and the binary reads from CWD.
-* **`readOnlyRootFilesystem: true`** works because nothing the server writes outside `/dev/stdout` — there is no on-disk state.
+* **`readOnlyRootFilesystem: true`** works with the default `logging.output: stdout` — there is no on-disk state. (If `logging.output` targets a file path, mount a writable directory for it.)
 * **`replicas: 3`** is sized to your fault tolerance, not your load: even a single replica handles thousands of requests per minute.
 * **`redis` is required for >1 replica** in any deployment that cares about router login pressure. The shared Redis is not just a response cache: the background health-check loop also uses it to elect a per-router prober every 60 s. Without Redis, every replica probes every router every minute (legacy uncoordinated behaviour); with Redis, exactly one replica per tick opens an SSH session to a given router and the rest read the published outcome. See [Multi-replica health coordination](#multi-replica-health-coordination) below.
 
@@ -264,7 +264,8 @@ metadata:
   name: looking-glass
   namespace: looking-glass
   annotations:
-    # NGINX needs an explicit hint that the upstream is HTTP/2.
+    # Use HTTP/1.1 upstream so both WebUI routes and ConnectRPC (HTTP/1.1 + gRPC-Web)
+    # work on the same Ingress; use "GRPC" only if routing gRPC-only over HTTP/2.
     nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
     # If using TLS:
     cert-manager.io/cluster-issuer: "letsencrypt"
@@ -302,20 +303,20 @@ Concretely, for `N` replicas and `M` routers:
 | N replicas, no Redis      | **N every 60 s**       |
 | N replicas, shared Redis  | 1 every 60 s           |
 
-The startup behaviour matches: there is no boot-time per-router probe goroutine. The first probe for a given router fires on the first 60-second tick after the leader-of-the-moment elects itself via Redis, which prevents an N×M login storm during rolling updates.
+The startup behaviour matches: on startup each replica immediately runs one coordinated sweep across all routers with bounded concurrency (instead of waiting 60 seconds for the first ticker). When uncoordinated (`redis.enabled: false`), every replica probes right away. When coordinated (`redis.enabled: true`), the replica that wins a router's `SETNX` lease probes that router immediately and publishes the outcome, while losing replicas skip probing and immediately adopt already-published peer state from Redis — eliminating the 60-second warmup without triggering an N×M login storm during rolling updates.
 
 Operational implications:
 
 * **Always point all replicas at the same Redis instance / DB.** Different `/N` slot per *deployment*, but the same slot within one deployment.
 * **Redis outages degrade gracefully.** A lease-acquire or state-read error is logged at `WARN` on the `health` component and the replica probes locally for that tick. Health is never wrong; it can only fall back to "every replica probes every router" for the duration of the Redis outage.
-* **gRPC health status is still per-process.** Each replica answers `/grpc.health.v1.Health/Check` from its own in-memory state, which is updated by the loop above. A replica that has only just started will report `NOT_SERVING` for each router until it has either won a lease or read a peer's state — typically within one 60-second tick.
+* **gRPC health status is still per-process.** Each replica answers `/grpc.health.v1.Health/Check` from its own in-memory state, which is updated by the loop above. On startup it immediately runs a coordinated sweep: an uncoordinated replica or lease winner probes right away, while a follower adopts any peer state already published in Redis (or waits up to one 60-second tick if no peer has published yet).
 * **Kubernetes `livenessProbe` and `readinessProbe` are unaffected.** The service-level health endpoint goes `SERVING` immediately at startup; only the per-router sub-statuses depend on the coordination loop.
 
 If you need leader-election semantics stronger than a SETNX lease (e.g. fencing, leader monitoring, fairness), put a different prober binary in front and have the looking-glass replicas read state only. For the typical "N stateless replicas behind a Service" topology the Redis lease is sufficient.
 
 ## Reverse proxy
 
-Looking Glass deliberately ships **no authentication, no rate limiting, and no IP allowlisting**. If you need any of these, put a reverse proxy in front.
+Looking Glass deliberately ships **no authentication, no rate limiting, and no HTTP/gRPC IP allowlisting** (only the optional BMP collector supports `bmp.allowed_cidrs`). If you need auth, rate limiting, or HTTP allowlisting, put a reverse proxy in front.
 
 ### Caddy
 
@@ -373,6 +374,10 @@ server {
     location /lookingglass.v0.LookingGlassService/ {
         limit_req zone=lg burst=20 nodelay;
         proxy_pass http://looking_glass;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
     }
 }
 ```
@@ -426,7 +431,7 @@ Production deployments should use a managed Redis or a replicated sentinel setup
 
 Tuning notes:
 
-* **TTL** is set per-instance via `redis.ttl`. 5 minutes is a sane default. Lower it if you have very dynamic BGP tables; raise it for pure-public-LG workloads.
+* **TTL** is set per-instance via `redis.ttl` (5 minutes in `example.config.yaml`; omitted or unparseable values fall back to `60s` with a warning). Lower it if you have very dynamic BGP tables; raise it for pure-public-LG workloads.
 * **`maxmemory-policy allkeys-lru`** is the right Redis policy: cache entries have no "must keep" property, evicting the LRU is safe.
 * **Sharing across instances** — multiple Looking Glass replicas pointed at the same Redis share *both* the response cache and the per-router health-probe lease (see [Multi-replica health coordination](#multi-replica-health-coordination)). Multiple unrelated deployments must *not* share the same Redis DB — the lease keys are namespaced as `lg:health:lease:<router>` and `lg:health:state:<router>`, so two deployments sharing a DB will fight over each other's leases. Use different `/N` slots in the URI (`redis://host:6379/0` vs `…/1`) per deployment.
 
@@ -441,17 +446,18 @@ web:
     dsn: "https://abc123@o0.ingest.sentry.io/0"
     environment: "production"
     sample_rate: 0.1     # 10% of traces; errors are always captured
+    replay: false        # optional Sentry Session Replay in the WebUI
 ```
 
-The server's release tag is `utils.Version()` minus the nanosecond suffix, so Sentry groups events by the `-X .../release=` value the binary was built with.
+The server's release tag strips any `+…` build suffix from `utils.Version()` (tagged builds return bare `<release>`, while `untracked` builds append `+<unix-nanos-hex>`), so Sentry groups events by the `-X .../release=` value the binary was built with.
 
 ## Observability without Sentry
 
 Even without Sentry the server is reasonably observable through logs alone:
 
 * **Access log** — Structured `slog` JSON format on stdout (under the `httpaccess` component), including the `X-Cache` value (HIT / empty) and the request duration. This is enough to compute cache hit rate, p95 latency, and request volume from logs alone.
-* **SSH log** — every dial / auth / exec failure is logged with a router tag (`router=… host=… user=…`) and any captured stderr (truncated to 512 bytes).
-* **Health-check log** — state transitions only: `Router X is healthy` / `Router X is unhealthy: <reason>`. Steady-state probes are silent.
+* **SSH log** — every dial / auth / exec failure is logged with structured `slog` fields (`component="ssh"`, `router=…`, `host=…`, `user=…`) and any captured stderr (truncated to 512 bytes).
+* **Health-check log** — state transitions only (`component="health"`): `"router healthy"` (`INFO`) and `"router unhealthy"` (`WARN`, with `router`, `source`, `err` fields). Steady-state probes are silent.
 
 The standard `grpc.health.v1.Health/Check` endpoint is also wired up; per-router sub-statuses live at `<service>/<router name>`. It is a real gRPC service, so **every call must be `POST`** — the three supported wire formats (native gRPC over HTTP/2, gRPC-Web, and Connect / Connect-JSON) are all POST-only. A bare `GET` returns `405 Method Not Allowed`.
 
@@ -502,8 +508,8 @@ Looking Glass has no persistent state. The only thing to back up is `config.yaml
 
 | Symptom                                              | Probable cause / fix                                                                                  |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Pod CrashLoopBackOff, log says "failed to parse config" | `config.yaml` not present in CWD. Check `workingDir` and `volumeMounts` paths.                       |
-| All routers stuck "unhealthy"                        | First probe fires on the first 60-second tick (no boot-time probe). With shared Redis the lease holder probes; followers adopt the state. Past that, check `SSH:` log lines for the real reason. |
+| Pod CrashLoopBackOff, log says `"config parse failed"` | `config.yaml` not present in CWD, invalid YAML, or failed validation. Check `workingDir` and `volumeMounts` paths. |
+| All routers stuck "unhealthy"                        | An immediate startup sweep runs on boot (then repeats every 60 seconds); with shared Redis the lease holder probes and followers adopt the state. Check `"component":"ssh"` / `"component":"health"` log lines (`"dial failed"`, `"checkout failed"`, etc.) for the real reason. |
 | Ingress 502 on gRPC requests                         | Reverse proxy not speaking HTTP/2 / h2c. See [Reverse proxy](#reverse-proxy).                         |
 | `X-Cache: HIT` never appears                         | Redis URL parse error logged at startup; cache silently disabled.                                     |
 | Looking Glass restarts every minute                  | The binary doesn't watch `config.yaml`. Restarts come from your supervisor — check liveness probes.   |

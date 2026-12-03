@@ -1,6 +1,6 @@
 # Looking Glass — Documentation
 
-Looking Glass is a modern, stateless network-diagnostic platform: a single self-contained Go binary that fronts a fleet of routers over SSH and exposes ping / traceroute / BGP lookups through a gRPC (ConnectRPC) API, a CLI client (`lg-cli`), and an embedded SvelteKit web UI.
+Looking Glass is a modern, stateless network-diagnostic platform: a single self-contained Go binary that fronts a fleet of routers over SSH / NETCONF (plus optional BMP telemetry) and exposes ping / traceroute / BGP lookups through a gRPC (ConnectRPC) API, a CLI client (`lg-cli`), and an embedded SvelteKit web UI.
 
 This `docs/` tree is the authoritative documentation for operators, contributors, and integrators. It is intentionally task-oriented: each file answers a specific question rather than describing the codebase in the abstract.
 
@@ -31,20 +31,23 @@ This `docs/` tree is the authoritative documentation for operators, contributors
 ```
 .
 ├── cmd/                     # Binary entry points
-│   ├── server/main.go       # Looking Glass HTTP/2 daemon (embeds WebUI)
+│   ├── server/              # Looking Glass HTTP/2 daemon (main.go, runtime.go, embeds WebUI)
 │   └── cli/                 # lg-cli (cobra subcommands)
 ├── pkg/                     # Reusable Go packages
+│   ├── bmp/                 # RFC 7854 BMP collector & Redis RIB store
+│   ├── communities/         # BGP community decoder (draft-10), IANA, RPKI CDR & .well-known
 │   ├── errs/                # Sentinel errors surfaced to clients
 │   ├── http/                # HTTP/2 listener, middleware chain
-│   │   ├── grpc/            # ConnectRPC service + health checker
-│   │   └── webui/           # /_app/env.js runtime-config injector
-│   ├── routers/             # Template registry + bundled *.yml
-│   └── utils/               # Config, SSH, IP/CIDR, sanitisers, TLS, version
+│   │   ├── grpc/            # ConnectRPC service, RPC cache, communities, versioning & health checker
+│   │   └── webui/           # /_app/env.js & /site.webmanifest runtime injectors
+│   ├── logging/             # Component-tagged structured slog logger
+│   ├── routers/             # Template registry, bundled *.yml & parse/ parsers
+│   └── utils/               # Config, SSH, NETCONF, IP/CIDR, sanitisers, TLS, version
 ├── protobuf/                # buf-managed .proto + generated Go/TS
-├── webui/                   # SvelteKit 5 + Tailwind 4 + Catppuccin UI
+├── webui/                   # SvelteKit 3 + Svelte 5 + Tailwind 4 + Catppuccin UI
 ├── example.config.yaml      # Annotated reference config
 ├── public_index.yaml        # Registry of public Looking Glass instances
-├── Dockerfile               # Multi-stage build: buf → pnpm → go
+├── Dockerfile               # Multi-stage build: buf → pnpm → go → scratch
 ├── Makefile                 # All local-dev tasks (`make help`)
 └── docs/                    # ← you are here
 ```
@@ -52,7 +55,7 @@ This `docs/` tree is the authoritative documentation for operators, contributors
 ## Quick links
 
 * **Demo instance:** <https://lg.as203038.net/>
-* **Public index:** [`public_index.yaml`](../public_index.yaml)
+* **Public index:** [`public_index.yaml`](https://github.com/AS203038/looking-glass/blob/next/public_index.yaml)
 * **Issue tracker:** <https://github.com/AS203038/looking-glass/issues>
 * **License:** GPL-3.0-or-later
 

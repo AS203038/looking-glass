@@ -6,20 +6,27 @@ Value peer_asn (\d+)
 Value med (\d+)
 Value local_pref (\d+)
 Value age (\S+(?:\s+\d{1,2}:\d{2}:\d{2})?)
-Value as_path (\d+(?:\s+\d+)*)
+Value as_path ((?:[\d{}()]+\s*)*)
 Value origin ([IE?])
-Value communities (\d+:\d+(?:\s+\d+:\d+)*)
-Value large_communities (\d+:\d+:\d+(?:\s+\d+:\d+:\d+)*)
+Value communities (\S+(?:\s+\S+)*)
+Value large_communities (\S+(?:\s+\S+)*)
 
 Start
   ^\S+\.0:\s+\d+\s+destinations
-  ^${prefix}\s+\(\d+\s+entries
+  ^${prefix}\s+\(\d+\s+entr
+  ^\s+${best}\s+Preference: -> InPath
+
+InPath
+  ^[0-9a-fA-F:.]+/\d+\s+\(\d+\s+entr -> Continue.Record
+  ^\s+\*?BGP\s+Preference: -> Continue.Record
+  ^${prefix}\s+\(\d+\s+entr
   ^\s+${best}\s+Preference:
-  ^\s+Source:\s+${peer_ip}
+  ^\s+Source:\s+${peer_ip}\b
   ^\s+Next\s+hop:\s+${nexthop}\s+via
-  ^\s+Local\s+AS:\s+\d+\s+Peer\s+AS:\s+${peer_asn}
+  ^\s+Local\s+AS:\s+\d+\s+Peer\s+AS:\s+${peer_asn}\b
   ^\s+Age:\s+${age}(?:\s+Metric:\s+${med})?
-  ^\s+AS\s+path:\s+${as_path}\s+${origin}\s*$$
+  ^\s+AS\s+path:\s+${origin}(?:\s+\([^\n]*\))?\s*$$
+  ^\s+AS\s+path:\s+${as_path}\s+${origin}(?:\s+\([^\n]*\))?\s*$$
   ^\s+Communities:\s+${communities}\s*$$
   ^\s+Large\s+Communities:\s+${large_communities}\s*$$
-  ^\s+Localpref:\s+${local_pref} -> Record
+  ^\s+Localpref:\s+${local_pref}\b

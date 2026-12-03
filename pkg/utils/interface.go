@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -46,10 +47,26 @@ type RouterInstance struct {
 
 // HealthCheck records the outcome of the most recent reachability probe.
 type HealthCheck struct {
+	mu sync.RWMutex
 	// Checked is the timestamp of the last completed probe attempt.
 	Checked time.Time
 	// Healthy reports whether the last probe completed without an SSH error.
 	Healthy bool
+}
+
+// Snapshot returns a race-free copy of the latest health state and probe timestamp.
+func (h *HealthCheck) Snapshot() (healthy bool, checked time.Time) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.Healthy, h.Checked
+}
+
+// Set atomically updates the health state and probe timestamp.
+func (h *HealthCheck) Set(healthy bool, checked time.Time) {
+	h.mu.Lock()
+	h.Healthy = healthy
+	h.Checked = checked
+	h.mu.Unlock()
 }
 
 // exec runs cmd over the transport of the router's template: NETCONF when
@@ -63,17 +80,23 @@ func (rt *RouterInstance) exec(ctx context.Context, cmd []string) ([]string, err
 	return SSHExec(ctx, rt.Config, cmd)
 }
 
+// execStream runs cmd over the transport of the router's template, forwarding
+// stdout chunks to onChunk as they arrive.
+func (rt *RouterInstance) execStream(ctx context.Context, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	if nr, ok := rt.Router.(NetconfRouter); ok {
+		if spec := nr.Netconf(); spec != nil {
+			return NetconfExecStream(ctx, rt.Config, spec, cmd, onChunk)
+		}
+	}
+	return SSHExecStream(ctx, rt.Config, cmd, onChunk)
+}
+
 // Healthcheck connects to the router without running a command and updates
 // the [HealthCheck] record with the timestamp and outcome. For a NETCONF
 // router it also opens and closes a NETCONF session.
 func (rt *RouterInstance) Healthcheck(ctx context.Context) error {
 	_, err := rt.exec(ctx, []string{})
-	rt.HealthCheck.Checked = time.Now()
-	if err == nil {
-		rt.HealthCheck.Healthy = true
-	} else {
-		rt.HealthCheck.Healthy = false
-	}
+	rt.HealthCheck.Set(err == nil, time.Now())
 	return err
 }
 
@@ -147,6 +170,78 @@ func (rt *RouterInstance) BGPPeerRoutes(ctx context.Context, peerIP, peerName, q
 		return nil, err
 	}
 	return rt.exec(ctx, cmd)
+}
+
+// PingStream renders and streams the ping command sequence for this router.
+func (rt *RouterInstance) PingStream(ctx context.Context, param *IPNet, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.Ping(rt.Config, param)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// TracerouteStream renders and streams the traceroute command sequence.
+func (rt *RouterInstance) TracerouteStream(ctx context.Context, param *IPNet, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.Traceroute(rt.Config, param)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// BGPSummaryStream renders and streams the neighbour-summary command sequence.
+func (rt *RouterInstance) BGPSummaryStream(ctx context.Context, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.BGPSummary(rt.Config)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// BGPRouteStream renders and streams the BGP-route lookup command sequence.
+func (rt *RouterInstance) BGPRouteStream(ctx context.Context, param *IPNet, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.BGPRoute(rt.Config, param)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// BGPCommunityStream renders and streams the standard-community lookup command sequence.
+func (rt *RouterInstance) BGPCommunityStream(ctx context.Context, param string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.BGPCommunity(rt.Config, param)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// BGPLargeCommunityStream renders and streams the large-community lookup command sequence.
+func (rt *RouterInstance) BGPLargeCommunityStream(ctx context.Context, param string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.BGPLargeCommunity(rt.Config, param)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// BGPASPathStream renders and streams the AS-path regex lookup command sequence.
+func (rt *RouterInstance) BGPASPathStream(ctx context.Context, param string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.BGPASPath(rt.Config, param)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
+}
+
+// BGPPeerRoutesStream renders and streams the peer session route lookup command sequence.
+func (rt *RouterInstance) BGPPeerRoutesStream(ctx context.Context, peerIP, peerName, queryType string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	cmd, err := rt.Router.BGPPeerRoutes(rt.Config, peerIP, peerName, queryType)
+	if err != nil {
+		return err
+	}
+	return rt.execStream(ctx, cmd, onChunk)
 }
 
 // RouterMap is the in-memory catalogue of every configured router.

@@ -4,52 +4,127 @@ on:
   push:
     branches:
       - next
-  release:
-    types: [prereleased]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
 
 permissions:
-    contents: write
-    packages: write
+  contents: read
 
 jobs:
   docker-release:
     name: Release Docker Images
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
-    - uses: actions/checkout@v7
-    - name: Set up QEMU
-      uses: docker/setup-qemu-action@v4
-      with:
-        platforms: arm64
-    - name: Set up Docker Buildx
-      id: buildx
-      uses: docker/setup-buildx-action@v4
-      with:
-        platforms: linux/amd64,linux/arm64
-    - name: Log in to the Container registry
-      uses: docker/login-action@v4
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Docker meta
-      id: meta
-      uses: docker/metadata-action@v6
-      with:
-        images: ghcr.io/as203038/looking-glass
-        tags: |
-          next
-          ${{ github.event.release.tag_name }}
-    - name: Build and Push
-      uses: docker/build-push-action@v7
-      with:
-        context: .
-        platforms: linux/amd64,linux/arm64
-        push: true
-        sbom: true
-        tags: ${{ steps.meta.outputs.tags }}
-        labels: ${{ steps.meta.outputs.labels }}
-        cache-from: type=gha
-        cache-to: type=gha,mode=max
-        build-args: |
-          VERSION=next-${{ github.sha }}
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Compute rolling version
+        id: version
+        run: echo "value=next-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=next
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.value }}
+
+      - name: Build and Push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=docker
+          cache-to: type=gha,mode=max,scope=docker
+          build-args: |
+            VERSION=${{ steps.version.outputs.value }}
+
+      - name: Write job summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          {
+            echo "### Docker Next Image Published"
+            echo ""
+            echo "- **Version:** \`${VERSION}\`"
+            echo "- **Digest:** \`${DIGEST}\`"
+            echo "- **Tags:**"
+            while IFS= read -r tag; do
+              [ -n "$tag" ] && echo "  - \`${tag}\`"
+            done <<< "$TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  buf-release:
+    name: Publish Protobuf to BSR (next)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint Protobuf
+        working-directory: protobuf
+        run: buf lint
+
+      - name: Push Protobuf Module to BSR
+        working-directory: protobuf
+        env:
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+          SOURCE_CONTROL_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          if [ -z "$BUF_TOKEN" ]; then
+            echo "::error::BUF_TOKEN secret is not set; configure it in repository settings to publish to buf.build."
+            exit 1
+          fi
+          buf push \
+            --create \
+            --create-visibility public \
+            --create-default-label main \
+            --source-control-url "$SOURCE_CONTROL_URL" \
+            --label next
+          {
+            echo "### Buf Schema Registry Published (next)"
+            echo ""
+            echo "- **Module:** [buf.build/as203038/looking-glass](https://buf.build/as203038/looking-glass)"
+            echo "- **Label:** \`next\`"
+            echo "- **Source commit:** [\`${GITHUB_SHA::7}\`](${SOURCE_CONTROL_URL})"
+          } >> "$GITHUB_STEP_SUMMARY"

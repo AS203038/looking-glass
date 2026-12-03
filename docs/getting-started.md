@@ -6,7 +6,7 @@ This guide walks you from a fresh checkout to a running Looking Glass server in 
 
 | Tool       | Why                                       | Minimum version    |
 | ---------- | ----------------------------------------- | ------------------ |
-| Go         | Server + CLI build                        | 1.26+              |
+| Go         | Server + CLI build                        | 1.26.4+            |
 | Node.js    | WebUI build (SvelteKit)                   | 22.17+             |
 | pnpm       | WebUI package manager (workspace-linked)  | 11.x               |
 | `buf`      | Protobuf codegen (only if you regenerate) | latest             |
@@ -22,13 +22,14 @@ The fastest path is to grab a published release.
 ```bash
 # Pick the latest release from
 #   https://github.com/AS203038/looking-glass/releases
-curl -L -o looking-glass \
-  https://github.com/AS203038/looking-glass/releases/latest/download/looking-glass-linux-amd64
-chmod +x looking-glass
+# Releases are distributed as versioned .tar.gz archives (or .zip on Windows)
+# containing the binary, LICENSE, and example.config.yaml:
+VERSION="$(curl -fsSL https://api.github.com/repos/AS203038/looking-glass/releases/latest | sed -n 's/.*"tag_name": "\([^"]*\)".*/\1/p')"
+curl -fLO "https://github.com/AS203038/looking-glass/releases/download/${VERSION}/looking-glass-${VERSION}-linux-amd64.tar.gz"
+tar -xzf "looking-glass-${VERSION}-linux-amd64.tar.gz"
 
-# Drop the example config next to the binary and edit it
-curl -L -o config.yaml \
-  https://raw.githubusercontent.com/AS203038/looking-glass/main/example.config.yaml
+# Copy the bundled example config and edit it
+cp example.config.yaml config.yaml
 $EDITOR config.yaml
 
 # Run
@@ -37,7 +38,7 @@ $EDITOR config.yaml
 
 The server reads `config.yaml` from its **working directory**, not from a path argument — so always start it from a directory that contains `config.yaml`.
 
-Open <http://localhost:8080/> in a browser. You should see the WebUI; if the configured router(s) are reachable, the picker will show green health badges within ~60 seconds.
+Open <http://localhost:8080/> in a browser. You should see the WebUI; an initial health-check sweep runs immediately at startup (and repeats every 60 seconds), so reachable routers show green health badges right away.
 
 ## Option B — Build from source
 
@@ -45,7 +46,7 @@ Open <http://localhost:8080/> in a browser. You should see the WebUI; if the con
 git clone https://github.com/AS203038/looking-glass.git
 cd looking-glass
 
-# 1. Install all dependencies (Go modules, pnpm workspace, protobuf npm package)
+# 1. Install all dependencies (Go modules, pnpm workspace, protobuf deps, and buf)
 make install
 
 # 2. Build the full production artifact (WebUI + server + CLI)
@@ -68,15 +69,17 @@ Run `make help` for the full target listing.
 
 ## Option C — Docker
 
-A multi-stage Dockerfile is included that builds the protobuf, WebUI, and Go binary in isolated stages, then ships a `scratch` image with just the static binary and CA bundle.
+A multi-stage Dockerfile is included that builds the protobuf, WebUI, and Go binary in isolated stages, then ships a `scratch` image (`USER 65532:65532`) with the static binary, CA bundle, and pre-created `VOLUME` directories (`/etc/looking-glass/{communities,routers,rpki}`, `/run/secrets`). `Dockerfile` declares `EXPOSE 8080`; add `-p 11019:11019` if you enable the optional BMP collector.
 
 ```bash
 make docker-build              # builds looking-glass:<git-describe> + :latest
 make docker-run                # runs it with ./config.yaml mounted read-only
+make docker-run DOCKER_ARGS="-v /path/to/ssh-key:/ssh-key:ro"  # pass extra docker run flags
 
 # Or run by hand:
 docker run --rm -it \
   -p 8080:8080 \
+  -p 11019:11019 \
   -v "$PWD/config.yaml:/config.yaml:ro" \
   ghcr.io/as203038/looking-glass:latest
 ```
@@ -118,6 +121,7 @@ That's it. Every other section in `example.config.yaml` (`redis`, `security.txt`
 
 | Template name        | File                              | Vendor / platform                        |
 | -------------------- | --------------------------------- | ---------------------------------------- |
+| `bird`               | `pkg/routers/bird.yml`            | BIRD 2 daemon / route server (`birdc`)   |
 | `frrouting`          | `pkg/routers/frrouting.yml`       | FRRouting on Linux (vtysh + iputils)     |
 | `cisco_ios`          | `pkg/routers/cisco_ios.yml`       | Cisco IOS / IOS-XE                       |
 | `arista_eos`         | `pkg/routers/arista_eos.yml`      | Arista EOS                               |
@@ -140,24 +144,32 @@ Production deployments should *always* use a bespoke role; never point the LG at
 ### From the WebUI
 
 1. Open <http://localhost:8080/>.
-2. Wait ~60 seconds for the first health check to complete.
+2. Wait a moment for the initial startup health sweep to complete (probes also re-run every 60 seconds).
 3. The router picker should show your routers with green badges.
 4. Pick a router, choose `ping`, type `1.1.1.1`, hit **Execute**.
 5. The results sheet at the bottom should show the router's ping output.
 
 ### From the CLI
 
-```bash
-# Probe the server itself
-./lg-cli --help
+Install `lg-cli` on Linux / macOS (verifies SHA-256 against `checksums.txt`, installs to `$XDG_BIN_HOME` or `~/.local/bin` by default):
 
-# Hit it directly (use http://… for a non-TLS local instance)
-./lg-cli info http://localhost:8080
-./lg-cli routers http://localhost:8080
-./lg-cli ping http://localhost:8080 rt1 1.1.1.1
+```bash
+curl -fsSL https://as203038.github.io/looking-glass/install-cli.sh | sh
 ```
 
-`lg-cli` resolves the first positional argument either as an entry in the public index (e.g. `as203038`), an ASN (`AS203038` / `203038`), or a full URL. See [cli.md](./cli.md) for the full reference.
+Then probe the server (if you built from source with `make build`, use `./lg-cli` instead of `lg-cli`):
+
+```bash
+# Probe the server itself
+lg-cli --help
+
+# Hit it directly (use http://… for a non-TLS local instance)
+lg-cli info http://localhost:8080
+lg-cli routers http://localhost:8080
+lg-cli ping http://localhost:8080 rt1 1.1.1.1
+```
+
+`lg-cli` resolves the first positional argument either as an entry in the public index (exact name like `quxlabs` or ASN like `as203038` / `203038`), or a full URL. See [cli.md](./cli.md) for the full reference.
 
 ### Through gRPC directly
 
@@ -168,15 +180,15 @@ curl -s -X POST \
   -H 'Content-Type: application/json' \
   --data '{}' \
   http://localhost:8080/lookingglass.v0.LookingGlassService/GetInfo
-# → {"hostname":"…","version":"untracked+…"}
+# → {"hostname":"…","version":"untracked+…"}   # or "v1.0.0" for tagged release / make build binaries
 ```
 
 ## Common first-run issues
 
 * **Browser shows "ERR_HTTP2_PROTOCOL_ERROR"** — you have TLS enabled but the certificate is invalid or self-signed without browser trust. Disable TLS for local testing or set `tls.self_signed: true` and accept the cert.
-* **All routers stay red** — the first health probe runs after the 60-second ticker fires. Check server logs for `SSH: dial failed` or `auth failed` lines; the operator log is detailed even though the RPC client only sees `connection error` / `authentication error`.
-* **`failed to parse config: ...`** — `config.yaml` is missing from the CWD. The path is currently hardcoded; start the server from the directory holding the file.
-* **gRPC-Web from the WebUI fails with `connection refused`** — the WebUI calls back to the same origin by default. If you're running the WebUI through `vite dev` on port 5173 against a backend on 8080, set `web.grpc_url: "http://localhost:8080"` in `config.yaml`.
+* **All routers stay red** — check server logs (`"component":"ssh"`) for `"dial failed"` (unpooled), `"checkout failed"` (pooled), or key/cert errors (`"read ssh key failed"`, `"parse ssh key failed"`, `"read ssh cert failed"`); the operator log is detailed even though the RPC client only sees `"execution error"`.
+* **`config parse failed`** — `config.yaml` is missing from the CWD (or has invalid YAML / validation errors). The path is currently hardcoded; start the server from the directory holding the file.
+* **gRPC-Web from the WebUI fails with `connection refused`** — the WebUI calls back to the same origin by default. If you're running the WebUI through `vite dev` on port 5173 against a backend on 8080, `vite dev` does not read `config.yaml` or proxy `/_app/env.js`; set `PUBLIC_GRPC_URL=http://localhost:8080` in your environment or `webui/.env`. For the embedded WebUI served by the Go server, set `web.grpc_url` in `config.yaml` if gRPC is hosted on another origin.
 
 ## Next steps
 

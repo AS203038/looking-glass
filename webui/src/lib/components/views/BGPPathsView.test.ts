@@ -121,10 +121,58 @@ describe('BGPPathsView', () => {
 		expect(container.textContent).toContain('203.0.113.0/24');
 		expect(container.textContent).not.toContain('198.51.100.0/24');
 
-		// Toggle to Raw shows numeric communities instead of decoded labels.
-		await fireEvent.click(getByRole('button', { name: 'Raw' }));
+		// Toggle to Numeric shows numeric communities instead of decoded labels.
+		await fireEvent.click(getByRole('button', { name: 'Numeric' }));
 		expect(container.textContent).toContain('65535:666');
 		expect(container.textContent).toContain('64497:4:64496');
 		expect(queryByRole('tooltip')).toBeTruthy();
+	});
+
+	it('filters by Best only, cycles 3-state sort with aria-sort, pivots on ASNs, and offers Clear filters on empty match', async () => {
+		const paths = fromJson(Pb.BGPPathsSchema, {
+			paths: [
+				{
+					prefix: '203.0.113.0/24',
+					nexthop: '192.0.2.1',
+					med: 20,
+					asPath: [64496, 203038],
+					best: true
+				},
+				{
+					prefix: '198.51.100.0/24',
+					nexthop: '192.0.2.2',
+					med: 10,
+					asPath: [64497],
+					best: false
+				}
+			]
+		});
+		const { container, getByLabelText, getByRole } = render(BGPPathsView, { paths });
+
+		const medBtn = getByRole('button', { name: /^MED/ });
+		const medTh = medBtn.closest('th')!;
+		expect(medTh.getAttribute('aria-sort')).toBe('none');
+		await fireEvent.click(medBtn);
+		expect(medTh.getAttribute('aria-sort')).toBe('ascending');
+		await fireEvent.click(medBtn);
+		expect(medTh.getAttribute('aria-sort')).toBe('descending');
+		await fireEvent.click(medBtn);
+		expect(medTh.getAttribute('aria-sort')).toBe('none');
+
+		await fireEvent.click(getByRole('button', { name: 'Best only' }));
+		expect(container.textContent).toContain('203.0.113.0/24');
+		expect(container.textContent).not.toContain('198.51.100.0/24');
+
+		const asPathTd = getByRole('button', { name: '64496' }).closest('td')!;
+		expect(asPathTd.textContent?.replace(/\s+/g, ' ').trim()).toBe('64496 203038');
+		expect(asPathTd.textContent).not.toContain('64496203038');
+
+		await fireEvent.click(getByRole('button', { name: '64496' }));
+		expect(get(command)).toBe('bgp_aspath_regex');
+		expect(get(parameter)).toBe('_64496_');
+
+		await fireEvent.input(getByLabelText('Filter BGP paths'), { target: { value: 'no-match' } });
+		await fireEvent.click(getByRole('button', { name: 'Clear filters' }));
+		expect(container.textContent).toContain('198.51.100.0/24');
 	});
 });

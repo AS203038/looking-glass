@@ -81,4 +81,39 @@ describe('history store', () => {
 		clearHistory();
 		expect(get(history)).toHaveLength(0);
 	});
+
+	it('strips >1 MiB bytes and >2000 parsed rows before localStorage serialization while keeping in-memory entry intact', () => {
+		const rt = makeRouter(1, 'rt-1');
+		const hugeBytes = new Uint8Array(1024 * 1024 + 64).fill(65);
+		const manyPaths = Array.from(
+			{ length: 2005 },
+			(_, i) =>
+				fromJson(Pb.BGPPathsSchema, {
+					paths: [{ prefix: `10.${(i >> 8) & 255}.${i & 255}.0/24`, nexthop: '10.0.0.1' }]
+				}).paths[0]
+		);
+		const parsed = fromJson(Pb.BGPPathsSchema, {});
+		parsed.paths = manyPaths;
+
+		pushHistory('bgp_community', '65000:100', [rt], {
+			'1': makeResult({
+				queryCommand: 'bgp_community',
+				queryParameter: '65000:100',
+				bytes: hugeBytes,
+				parsed: { kind: 'bgp_paths', data: parsed }
+			})
+		});
+
+		const inMem = get(history)[0].results['1'];
+		expect(inMem.bytes?.byteLength).toBe(1024 * 1024 + 64);
+		expect(inMem.parsed?.kind).toBe('bgp_paths');
+		if (inMem.parsed?.kind === 'bgp_paths') {
+			expect(inMem.parsed.data.paths).toHaveLength(2005);
+		}
+
+		const persisted = JSON.parse(localStorage.getItem('lg-history') ?? '[]');
+		expect(persisted).toHaveLength(1);
+		expect(persisted[0].results['1'].bytes).toBeNull();
+		expect(persisted[0].results['1'].parsed).toBeNull();
+	});
 });

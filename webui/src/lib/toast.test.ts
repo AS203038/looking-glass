@@ -37,4 +37,18 @@ describe('toast store', () => {
 			'Toast 7'
 		]);
 	});
+
+	it('stores optional interactive action payloads on toasts', () => {
+		const onClick = vi.fn();
+		pushToast({
+			kind: 'info',
+			title: 'Query ready',
+			action: { label: 'Run', onClick }
+		});
+		const items = get(toasts);
+		expect(items).toHaveLength(1);
+		expect(items[0].action?.label).toBe('Run');
+		items[0].action?.onClick();
+		expect(onClick).toHaveBeenCalledOnce();
+	});
 });

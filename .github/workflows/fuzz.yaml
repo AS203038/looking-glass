@@ -22,7 +22,7 @@ jobs:
   fuzz:
     name: Deep Fuzzers
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -32,6 +32,12 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: true
+
+      - name: Set up Buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Resolve Go Fuzz Cache Path
         id: fuzz-cache
@@ -45,6 +51,9 @@ jobs:
           restore-keys: |
             go-fuzz-${{ runner.os }}-
 
+      - name: Generate Protobuf Bindings
+        run: make generate
+
       - name: Run Deep Go Fuzzers
         env:
           FUZZTIME: ${{ inputs.fuzztime || '2000000x' }}
@@ -57,3 +66,4 @@ jobs:
           name: fuzz-crashers-nightly
           path: '**/testdata/fuzz/**'
           if-no-files-found: ignore
+          retention-days: 30

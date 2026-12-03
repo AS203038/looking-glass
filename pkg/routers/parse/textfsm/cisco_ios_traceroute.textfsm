@@ -1,17 +1,30 @@
-Value Filldown target ([^)\s]+)
-Value Filldown source (\S+)
-Value Required ttl (\d+)
+Value Filldown target ([^),\s]+)
+Value Filldown source ([^,\s]+)
+Value Filldown,Required ttl (\d+)
 Value ip1 ([0-9a-fA-F:.]+)
-Value hostname1 ([\w.\-]+)
-Value asn1 (\d+)
+Value hostname1 ([\w.:\-]+)
+Value meta1 ((?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\])(?:\s+(?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\]))*)
 Value rtt_ms1 (\d+(?:\.\d+)?)
+Value ann1 (!\S+(?:\s+!\S+)*)
+Value ip2 ([0-9a-fA-F:.]+)
+Value hostname2 ([\w.:\-]+)
+Value meta2 ((?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\])(?:\s+(?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\]))*)
 Value rtt_ms2 (\d+(?:\.\d+)?)
+Value ann2 (!\S+(?:\s+!\S+)*)
+Value ip3 ([0-9a-fA-F:.]+)
+Value hostname3 ([\w.:\-]+)
+Value meta3 ((?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\])(?:\s+(?:<MPLS:[^>]*>|\[MPLS:[^\]]*\]|\[AS[^\]]*\]))*)
 Value rtt_ms3 (\d+(?:\.\d+)?)
+Value ann3 (!\S+(?:\s+!\S+)*)
 
+# Each probe prints "*" or its RTT; ECMP hops may include multiple responders
+# inline or on indented continuation lines inheriting Filldown ttl.
+# Probes may carry [MPLS: Label ... Exp ...], [AS ...], and ICMP !H/!N/!P flags.
 Start
-  ^Tracing\s+the\s+route\s+to\s+(?:\S+\s+\()?${target}\)?
-  ^\s*${ttl}\s+${hostname1}\s+\(${ip1}\)(?:\s+\[AS\s+${asn1}\])?\s+${rtt_ms1}\s+msec\s+${rtt_ms2}\s+msec\s+${rtt_ms3}\s+msec -> Record
-  ^\s*${ttl}\s+${ip1}(?:\s+\[AS\s+${asn1}\])?\s+${rtt_ms1}\s+msec\s+${rtt_ms2}\s+msec\s+${rtt_ms3}\s+msec -> Record
-  ^\s*${ttl}\s+${ip1}(?:\s+\[AS\s+${asn1}\])?\s+${rtt_ms1}\s+msec\s+${rtt_ms2}\s+msec\s+\* -> Record
-  ^\s*${ttl}\s+${ip1}(?:\s+\[AS\s+${asn1}\])?\s+${rtt_ms1}\s+msec\s+\*\s+\* -> Record
-  ^\s*${ttl}\s+\*\s+\*\s+\* -> Record
+  ^Tracing\s+the\s+route\s+to\s+(?:\S+\s+\()?${target}(?:\s*\))?(?:\s+from\s+${source})?
+  ^\s*\d+(?:\s+\*)*\s+\d+(?:\.\d+)?\s+mse?c?\b -> Error "first probe that answered has no address"
+  ^\s*${ttl}\s+(?:(?:(?:${hostname1}\s+\()?${ip1}\s*\)?(?:\s+${meta1})?\s+)?${rtt_ms1}\s+mse?c?(?:\s+${ann1})?|\*)(?:\s+(?:(?:(?:${hostname2}\s+\()?${ip2}\s*\)?(?:\s+${meta2})?\s+)?${rtt_ms2}\s+mse?c?(?:\s+${ann2})?|\*))?(?:\s+(?:(?:(?:${hostname3}\s+\()?${ip3}\s*\)?(?:\s+${meta3})?\s+)?${rtt_ms3}\s+mse?c?(?:\s+${ann3})?|\*))?\s*$$ -> Record
+  ^\s+(?:${hostname1}\s+\()?${ip1}\s*\)?(?:\s+${meta1})?\s+${rtt_ms1}\s+mse?c?(?:\s+${ann1})?(?:\s+(?:(?:(?:${hostname2}\s+\()?${ip2}\s*\)?(?:\s+${meta2})?\s+)?${rtt_ms2}\s+mse?c?(?:\s+${ann2})?|\*))?(?:\s+(?:(?:(?:${hostname3}\s+\()?${ip3}\s*\)?(?:\s+${meta3})?\s+)?${rtt_ms3}\s+mse?c?(?:\s+${ann3})?|\*))?\s*$$ -> Record
+  ^\s*\d+\s -> Error "unknown hop line"
+
+EOF

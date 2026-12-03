@@ -26,10 +26,13 @@ type LookingGlass struct {
 	URL  string `yaml:"url"  json:"url"`
 }
 
+// maxIndexBytes bounds downloaded public_index.yaml payloads (2 MiB).
+const maxIndexBytes = 2 << 20
+
 func getCacheDir() string {
 	cdir, err := os.UserCacheDir()
 	if err != nil {
-		cdir = os.TempDir()
+		return filepath.Join(os.TempDir(), fmt.Sprintf("looking-glass-%d", os.Getuid()))
 	}
 	return filepath.Join(cdir, "looking-glass")
 }
@@ -78,9 +81,12 @@ func fetchIndex(ctx context.Context) (*LookingGlassIndex, error) {
 		return nil, fmt.Errorf("fetch index: HTTP %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxIndexBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read index: %w", err)
+	}
+	if len(data) > maxIndexBytes {
+		return nil, fmt.Errorf("fetch index: response exceeds %d bytes", maxIndexBytes)
 	}
 
 	var idx LookingGlassIndex
@@ -88,8 +94,8 @@ func fetchIndex(ctx context.Context) (*LookingGlassIndex, error) {
 		return nil, fmt.Errorf("decode index: %w", err)
 	}
 
-	if err := os.MkdirAll(cdir, 0755); err == nil {
-		_ = os.WriteFile(cachePath, data, 0644)
+	if err := os.MkdirAll(cdir, 0o700); err == nil {
+		_ = os.WriteFile(cachePath, data, 0o600)
 	}
 
 	return &idx, nil

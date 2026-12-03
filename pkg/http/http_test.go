@@ -3,6 +3,8 @@ package http
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -13,12 +15,36 @@ import (
 	"testing/fstest"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/AS203038/looking-glass/pkg/http/grpc"
 	"github.com/AS203038/looking-glass/pkg/utils"
+	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
+	"github.com/AS203038/looking-glass/protobuf/lookingglass/v0/lookingglassconnect"
 	"github.com/redis/go-redis/v9"
 )
 
-// TestHttpWriter verifies that httpwriter correctly wraps ResponseWriter and intercepts status codes.
+type nonFlushableResponseWriter struct {
+	header http.Header
+	code   int
+}
+
+func (w *nonFlushableResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *nonFlushableResponseWriter) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (w *nonFlushableResponseWriter) WriteHeader(statusCode int) {
+	w.code = statusCode
+}
+
+// TestHttpWriter verifies that httpwriter correctly wraps ResponseWriter, intercepts status codes, and delegates Flusher.
 func TestHttpWriter(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writer := &httpwriter{ResponseWriter: rec, Status: 200}
@@ -34,6 +60,22 @@ func TestHttpWriter(t *testing.T) {
 
 	if writer.Unwrap() != rec {
 		t.Errorf("Unwrap did not return the original ResponseWriter")
+	}
+
+	flusher, ok := http.ResponseWriter(writer).(http.Flusher)
+	if !ok {
+		t.Fatalf("*httpwriter does not implement http.Flusher")
+	}
+	flusher.Flush()
+	if !rec.Flushed {
+		t.Errorf("rec.Flushed = false after Flush(), want true")
+	}
+
+	plain := &nonFlushableResponseWriter{}
+	plainWriter := &httpwriter{ResponseWriter: plain}
+	plainWriter.Flush()
+	if err := http.NewResponseController(plainWriter).Flush(); !errors.Is(err, http.ErrNotSupported) {
+		t.Errorf("ResponseController.Flush() error = %v, want %v", err, http.ErrNotSupported)
 	}
 }
 
@@ -106,13 +148,71 @@ func TestLoggingHandler(t *testing.T) {
 		t.Errorf("expected 304 Not Modified, got %d", recCached.Code)
 	}
 
-	// /_app/env.js must bypass the binary-version ETag shortcut so config edits take effect.
-	reqEnv := httptest.NewRequest("GET", "/_app/env.js", nil)
-	reqEnv.Header.Set("If-None-Match", etag)
-	recEnv := httptest.NewRecorder()
-	logged.ServeHTTP(recEnv, reqEnv)
-	if recEnv.Code != http.StatusTeapot {
-		t.Errorf("expected /_app/env.js to reach inner handler (418), got %d", recEnv.Code)
+	// /_app/env.js and /site.webmanifest must bypass the binary-version ETag shortcut so config edits take effect.
+	for _, path := range []string{"/_app/env.js", "/site.webmanifest"} {
+		reqDynamic := httptest.NewRequest("GET", path, nil)
+		reqDynamic.Header.Set("If-None-Match", etag)
+		recDynamic := httptest.NewRecorder()
+		logged.ServeHTTP(recDynamic, reqDynamic)
+		if recDynamic.Code != http.StatusTeapot {
+			t.Errorf("expected %s to reach inner handler (418), got %d", path, recDynamic.Code)
+		}
+	}
+}
+
+type apiVersionHeaderTransport struct {
+	base  http.RoundTripper
+	value string
+}
+
+func (t apiVersionHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.value != "" {
+		r2 := req.Clone(req.Context())
+		r2.Header.Set("Api-Version", t.value)
+		req = r2
+	}
+	return t.base.RoundTrip(req)
+}
+
+// TestLoggingHandlerStreamingFlusher verifies that loggingHandler preserves http.Flusher for direct handlers and Connect streaming RPCs.
+func TestLoggingHandlerStreamingFlusher(t *testing.T) {
+	direct := loggingHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			t.Fatalf("inner ResponseWriter (%T) does not implement http.Flusher", w)
+		}
+		w.WriteHeader(http.StatusOK)
+		flusher.Flush()
+	}))
+	rec := httptest.NewRecorder()
+	direct.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+	if !rec.Flushed {
+		t.Errorf("expected underlying ResponseRecorder to be flushed through loggingHandler")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	mux := http.NewServeMux()
+	done := grpc.Mux(ctx, mux, utils.RouterMap{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	srv := httptest.NewServer(loggingHandler(securityHeadersHandler(mux)))
+	t.Cleanup(srv.Close)
+
+	http11 := &http.Client{Transport: apiVersionHeaderTransport{base: srv.Client().Transport, value: "lookingglass 1.1"}}
+	cli := lookingglassconnect.NewLookingGlassServiceClient(connect.NewClient(
+		connecthttp.NewTransport(http11, srv.URL),
+	))
+
+	st, err := cli.PingStream(context.Background(), &pb.PingStreamRequest{RouterId: 1, Target: "192.0.2.1"})
+	if err == nil {
+		_, err = st.Receive()
+		_ = st.Close()
+	}
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("PingStream through loggingHandler error = %v (code %v), want CodeNotFound", err, connect.CodeOf(err))
 	}
 }
 
@@ -134,6 +234,12 @@ func TestSecurityHeadersHandler(t *testing.T) {
 	}
 	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
 		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("Content-Security-Policy = %q, want default-src 'self' and frame-ancestors 'none'", csp)
+	}
+	if hsts := rec.Header().Get("Strict-Transport-Security"); hsts != "" {
+		t.Errorf("Strict-Transport-Security on plaintext request = %q, want empty", hsts)
 	}
 }
 
@@ -481,5 +587,67 @@ func TestListenAndServeRedactsRedisPassword(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCORSCSPAndFullAccessLog(t *testing.T) {
+	// 1. Logging handler records both remote (RemoteAddr) and xff (X-Forwarded-For).
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+	buf := &syncLogBuffer{}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, nil)))
+
+	logged := loggingHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+	req.RemoteAddr = "198.51.100.10:54321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.5, 198.51.100.10")
+	logged.ServeHTTP(httptest.NewRecorder(), req)
+	logLine := buf.String()
+	if !strings.Contains(logLine, `"remote":"198.51.100.10:54321"`) || !strings.Contains(logLine, `"xff":"203.0.113.5, 198.51.100.10"`) {
+		t.Errorf("expected both remote and xff in log, got:\n%s", logLine)
+	}
+
+	// 2. securityHeadersHandlerWithConfig includes dynamic connect-src and emits HSTS over TLS.
+	cfg := &utils.Config{}
+	cfg.Web.GrpcURL = "https://api.lg.example.net/rpc"
+	cfg.Web.Sentry.Enabled = true
+	cfg.Web.Sentry.DSN = "https://abc@sentry.example.net/1"
+	secHandler := securityHeadersHandlerWithConfig(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	tlsReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	tlsReq.TLS = &tls.ConnectionState{}
+	tlsRec := httptest.NewRecorder()
+	secHandler.ServeHTTP(tlsRec, tlsReq)
+	csp := tlsRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "https://api.lg.example.net") || !strings.Contains(csp, "https://sentry.example.net") {
+		t.Errorf("CSP missing configured connect-src origins: %q", csp)
+	}
+	if hsts := tlsRec.Header().Get("Strict-Transport-Security"); !strings.Contains(hsts, "max-age=31536000") {
+		t.Errorf("Strict-Transport-Security on TLS = %q, want max-age=31536000", hsts)
+	}
+
+	// 3. CORS blocks arbitrary cross-origin by default and allows explicit origins when configured.
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	defaultCORS := newCORSHandler(nil).Handler(okHandler)
+	corsReq := httptest.NewRequest(http.MethodPost, "/", nil)
+	corsReq.Header.Set("Origin", "https://evil.example")
+	corsRec := httptest.NewRecorder()
+	defaultCORS.ServeHTTP(corsRec, corsReq)
+	if acao := corsRec.Header().Get("Access-Control-Allow-Origin"); acao != "" {
+		t.Errorf("default CORS returned Access-Control-Allow-Origin = %q, want empty", acao)
+	}
+
+	cfgCORS := &utils.Config{}
+	cfgCORS.Grpc.CORSAllowedOrigins = []string{"https://ui.example.net"}
+	customCORS := newCORSHandler(cfgCORS).Handler(okHandler)
+	allowedReq := httptest.NewRequest(http.MethodPost, "/", nil)
+	allowedReq.Header.Set("Origin", "https://ui.example.net")
+	allowedRec := httptest.NewRecorder()
+	customCORS.ServeHTTP(allowedRec, allowedReq)
+	if acao := allowedRec.Header().Get("Access-Control-Allow-Origin"); acao != "https://ui.example.net" {
+		t.Errorf("configured CORS Access-Control-Allow-Origin = %q, want https://ui.example.net", acao)
 	}
 }

@@ -1,5 +1,5 @@
 import { fromJson, type JsonObject } from '@bufbuild/protobuf';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import DiffBGPSummaryView from './DiffBGPSummaryView.svelte';
@@ -101,5 +101,23 @@ describe('DiffBGPSummaryView', () => {
 			['-', '198.51.100.3 AS64496', 'idle', '0'],
 			['+', '198.51.100.4 AS64496', 'connect', '0']
 		]);
+	});
+
+	it('filters out unchanged peers when Changes only is toggled', async () => {
+		const { container, getByRole } = render(DiffBGPSummaryView, {
+			oldSummary: summary([
+				peer('192.0.2.1', 'inet.0', 'established', 10),
+				peer('192.0.2.2', 'inet.0', 'established', 20)
+			]),
+			newSummary: summary([
+				peer('192.0.2.1', 'inet.0', 'established', 10),
+				peer('192.0.2.2', 'inet.0', 'established', 25)
+			])
+		});
+
+		expect(container.textContent).toContain('192.0.2.1');
+		await fireEvent.click(getByRole('button', { name: 'Changes only' }));
+		expect(container.textContent).not.toContain('192.0.2.1');
+		expect(container.textContent).toContain('192.0.2.2');
 	});
 });
