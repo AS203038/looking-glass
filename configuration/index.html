@@ -1,0 +1,2107 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://as203038.github.io/looking-glass/configuration/">
+      
+      
+        <link rel="prev" href="../getting-started/">
+      
+      
+        <link rel="next" href="../bmp/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Configuration - Looking Glass</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#configuration-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Looking Glass" class="md-header__button md-logo" aria-label="Looking Glass" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Looking Glass
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Configuration
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="blue"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="blue"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/AS203038/looking-glass" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Looking Glass" class="md-nav__button md-logo" aria-label="Looking Glass" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Looking Glass
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AS203038/looking-glass" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Welcome
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#top-level-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Top-level shape
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#devices-required" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        devices (required)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="devices (required)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#field-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field semantics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-note-on-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A note on credentials
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grpc-http2-listener" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        grpc (HTTP/2 listener)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#web-embedded-webui" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        web (embedded WebUI)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#redis-rpc-cache-health-coordination-bmp-community-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        redis (RPC cache, health coordination, BMP &amp; community cache)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bmp-optional-bgp-monitoring-protocol-collector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bmp (optional BGP Monitoring Protocol collector)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#logging-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        logging (optional)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="logging (optional)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#components" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Components
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#process-exit-codes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Process exit codes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#securitytxt-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        security.txt (optional)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#communities-bgp-community-decoding-discovery-publishing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        communities (BGP community decoding, discovery &amp; publishing)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#router-templates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Router templates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-complete-reference-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A complete reference example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-not-configurable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is not configurable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#validation-behaviour-cheat-sheet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validation behaviour cheat sheet
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bmp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BMP Support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../router-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Router Templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../router-hardening/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Router Hardening
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#top-level-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Top-level shape
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#devices-required" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        devices (required)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="devices (required)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#field-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field semantics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-note-on-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A note on credentials
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grpc-http2-listener" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        grpc (HTTP/2 listener)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#web-embedded-webui" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        web (embedded WebUI)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#redis-rpc-cache-health-coordination-bmp-community-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        redis (RPC cache, health coordination, BMP &amp; community cache)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bmp-optional-bgp-monitoring-protocol-collector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bmp (optional BGP Monitoring Protocol collector)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#logging-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        logging (optional)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="logging (optional)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#components" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Components
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#process-exit-codes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Process exit codes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#securitytxt-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        security.txt (optional)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#communities-bgp-community-decoding-discovery-publishing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        communities (BGP community decoding, discovery &amp; publishing)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#router-templates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Router templates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-complete-reference-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A complete reference example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-not-configurable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is not configurable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#validation-behaviour-cheat-sheet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validation behaviour cheat sheet
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="configuration-reference">Configuration Reference<a class="headerlink" href="#configuration-reference" title="Permanent link">&para;</a></h1>
+<p>Looking Glass is configured by a single YAML file: <code>config.yaml</code> in the server's working directory. There is no command-line flag for config path, no environment-variable equivalents for individual keys, and no runtime reload — restart the server to apply changes.</p>
+<p>The application-specific environment variable consulted by the server itself is <strong><code>ROUTER_DIR</code></strong> (see <a href="#router-templates">Router templates</a>). At startup, <code>cmd/server</code> also honors Go's standard <strong><code>GOMAXPROCS</code></strong> and <strong><code>GOMEMLIMIT</code></strong> environment variables as well as <strong><code>AUTOMEMLIMIT</code></strong> (<code>0.0</code>–<code>1.0</code> cgroup memory ratio, default <code>0.9</code>, or <code>off</code> to disable automatic memory-limit tuning).</p>
+<p>The canonical, fully-annotated example lives at <a href="https://github.com/AS203038/looking-glass/blob/next/example.config.yaml"><code>example.config.yaml</code></a>. This page is the spec.</p>
+<h2 id="top-level-shape">Top-level shape<a class="headerlink" href="#top-level-shape" title="Permanent link">&para;</a></h2>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">devices</span><span class="p">:</span><span class="w">        </span><span class="p p-Indicator">[]</span><span class="w">          </span><span class="c1"># required (may be empty but key must exist)</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nt">grpc</span><span class="p">:</span><span class="w">           </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># gRPC/HTTP listener</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nt">web</span><span class="p">:</span><span class="w">            </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># embedded WebUI + runtime env</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="nt">redis</span><span class="p">:</span><span class="w">          </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># optional Redis store (RPC cache, health coordination, BMP, community cache)</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="nt">bmp</span><span class="p">:</span><span class="w">            </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># optional BGP Monitoring Protocol listener</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="nt">communities</span><span class="p">:</span><span class="w">    </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># optional BGP community decoding, discovery &amp; publishing</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="nt">logging</span><span class="p">:</span><span class="w">        </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># optional slog-based event-stream settings</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="nt">security.txt</span><span class="p">:</span><span class="w">   </span><span class="p p-Indicator">{}</span><span class="w">          </span><span class="c1"># optional RFC 9116 endpoint</span>
+</span></code></pre></div>
+<p>YAML unknown keys are ignored (yaml.v2 default), so older configs keep working after upgrades. Validation happens once at startup in <code>utils.ValidateConfig</code>:</p>
+<ul>
+<li>Devices without a <code>hostname</code> are silently dropped (shifting subsequent IDs).</li>
+<li>Devices without <code>source4</code> default to <code>127.0.0.1</code>.</li>
+<li>Devices without <code>source6</code> default to <code>::1</code>.</li>
+<li>Devices omitting <code>ssh_pool_size</code> (or setting <code>0</code>) default to <code>5</code>.</li>
+<li>Invalid IP/CIDR values in <code>source4</code>/<code>source6</code> (including explicit <code>""</code>), <code>ssh_cert</code> set without <code>ssh_key</code>, invalid <code>host_key</code> / unreadable <code>known_hosts</code> (or setting both simultaneously), negative durations or connection/batch limits (<code>grpc.command_timeout</code>, <code>devices[].command_timeout</code>, <code>communities.refresh_interval</code>, <code>communities.rpki_cdr.refresh_interval</code>, <code>communities.well_known_http.{cache_ttl,negative_ttl}</code>, <code>bmp.{max_connections,read_timeout,stale_ttl,flush_interval,flush_batch_size}</code>), invalid <code>communities.well_known_http.resolver</code> (<code>""</code>, <code>"none"</code>, <code>"peeringdb"</code>, or <code>"rdap"</code>), and invalid <code>bmp.allowed_cidrs</code> entries fail startup with exit code <code>3</code>.</li>
+</ul>
+<h2 id="devices-required"><code>devices</code> (required)<a class="headerlink" href="#devices-required" title="Permanent link">&para;</a></h2>
+<p>A list of routers. Order matters: a router's ID is its 1-based position in the active <code>RouterMap</code> (<code>1</code>, <code>2</code>, …) — meaning if earlier devices are dropped for an empty <code>hostname</code> or skipped for an unknown <code>type</code>, subsequent devices' IDs shift down. The ID is exposed to clients via gRPC, the CLI, and in WebUI URLs.</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">devices</span><span class="p">:</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="s">"rt1.sto1.example"</span><span class="w">          </span><span class="c1"># required, free text</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="s">"frrouting"</span><span class="w">                 </span><span class="c1"># required, must match a template</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span><span class="nt">location</span><span class="p">:</span><span class="w"> </span><span class="s">"Stockholm,</span><span class="nv"> </span><span class="s">Sweden"</span><span class="w">     </span><span class="c1"># optional, used to group in WebUI</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">    </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="s">"10.0.0.1:22"</span><span class="w">           </span><span class="c1"># required, host:port</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">    </span><span class="nt">bmp_address</span><span class="p">:</span><span class="w"> </span><span class="s">"10.0.0.1"</span><span class="w">           </span><span class="c1"># optional BMP source IP/CIDR/hostname</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">    </span><span class="nt">username</span><span class="p">:</span><span class="w"> </span><span class="s">"lg"</span><span class="w">                    </span><span class="c1"># required for SSH login</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span><span class="nt">password</span><span class="p">:</span><span class="w"> </span><span class="s">"secret"</span><span class="w">                </span><span class="c1"># optional (ignored when ssh_key is set)</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span><span class="nt">ssh_key</span><span class="p">:</span><span class="w">  </span><span class="s">"/run/secrets/lg-key"</span><span class="w">   </span><span class="c1"># optional, key-only auth when set</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">    </span><span class="nt">ssh_cert</span><span class="p">:</span><span class="w"> </span><span class="s">"/run/secrets/lg-key-cert.pub"</span><span class="w"> </span><span class="c1"># optional OpenSSH certificate for ssh_key</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">    </span><span class="nt">host_key</span><span class="p">:</span><span class="w"> </span><span class="s">"ssh-ed25519</span><span class="nv"> </span><span class="s">AAAA..."</span><span class="w">   </span><span class="c1"># optional pinned SSH host public key</span>
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">    </span><span class="nt">known_hosts</span><span class="p">:</span><span class="w"> </span><span class="s">"/etc/lg/known_hosts"</span><span class="w"> </span><span class="c1"># optional OpenSSH known_hosts path (mutually exclusive with host_key)</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">    </span><span class="nt">source4</span><span class="p">:</span><span class="w">  </span><span class="s">"192.0.2.1"</span><span class="w">             </span><span class="c1"># optional, defaults to 127.0.0.1</span>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">    </span><span class="nt">source6</span><span class="p">:</span><span class="w">  </span><span class="s">"2001:db8::1"</span><span class="w">           </span><span class="c1"># optional, defaults to ::1</span>
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">    </span><span class="nt">vrf</span><span class="p">:</span><span class="w">      </span><span class="s">"default"</span><span class="w">               </span><span class="c1"># VRF name for VRF-aware templates (not used by bird)</span>
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">    </span><span class="nt">ssh_pool_size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5</span><span class="w">                  </span><span class="c1"># optional maximum open connections (defaults to 5 when omitted/0; negative disables pooling)</span>
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="w">    </span><span class="nt">command_timeout</span><span class="p">:</span><span class="w"> </span><span class="s">"60s"</span><span class="w">            </span><span class="c1"># optional command execution timeout override (Go duration)</span>
+</span></code></pre></div>
+<h3 id="field-semantics">Field semantics<a class="headerlink" href="#field-semantics" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>string</td>
+<td>—</td>
+<td>Shown in the picker and CLI. No syntax restrictions.</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td>string</td>
+<td>—</td>
+<td>Must equal the <code>name:</code> field of a loaded router template. Unknown types log an error and the device is skipped (shifting subsequent devices' IDs; server still starts).</td>
+</tr>
+<tr>
+<td><code>location</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Free-form site label. Routers sharing a <code>location</code> are grouped in the WebUI picker; missing/empty becomes "Other".</td>
+</tr>
+<tr>
+<td><code>hostname</code></td>
+<td>string</td>
+<td>—</td>
+<td>SSH endpoint in <code>host:port</code> form. The port is required: use <code>:22</code> for SSH exec, or the NETCONF port (usually <code>:830</code>) for a template with <code>transport: netconf</code>. Devices without this are dropped at validation.</td>
+</tr>
+<tr>
+<td><code>bmp_address</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Optional IP address, CIDR prefix, or hostname identifying the source address used by this device's BMP feed.</td>
+</tr>
+<tr>
+<td><code>username</code></td>
+<td>string</td>
+<td>—</td>
+<td>SSH login. For a template with <code>transport: netconf</code>, the user needs NETCONF access on the device.</td>
+</tr>
+<tr>
+<td><code>password</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>When non-empty <strong>and</strong> <code>ssh_key</code> is unset, configures <code>ssh.Password</code> and <code>ssh.KeyboardInteractive</code> auth methods (ignored when <code>ssh_key</code> is set).</td>
+</tr>
+<tr>
+<td><code>ssh_key</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Filesystem path to a PEM-encoded private key. Read at every new connection and offered exclusively via <code>ssh.PublicKeys</code> (password/keyboard-interactive fallback is omitted when <code>ssh_key</code> is set).</td>
+</tr>
+<tr>
+<td><code>ssh_cert</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Filesystem path to an OpenSSH user certificate (<code>*-cert.pub</code>) for <code>ssh_key</code>. Read at every connection and offered before the plain key. Requires <code>ssh_key</code>: without it, the server does not start. A certificate for another key fails the connection with an authentication error.</td>
+</tr>
+<tr>
+<td><code>host_key</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Optional SSH host public key in OpenSSH authorized-key format (<code>ssh-ed25519 AAAA...</code>) pinned with <code>ssh.FixedHostKey</code>. Mutually exclusive with <code>known_hosts</code>. When both <code>host_key</code> and <code>known_hosts</code> are omitted, falls back to <code>ssh.InsecureIgnoreHostKey</code> for backward compatibility.</td>
+</tr>
+<tr>
+<td><code>known_hosts</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Optional path to an OpenSSH <code>known_hosts</code> file checked during SSH handshake. Mutually exclusive with <code>host_key</code>. Validated at startup.</td>
+</tr>
+<tr>
+<td><code>source4</code></td>
+<td>IPNet</td>
+<td><code>127.0.0.1</code></td>
+<td>IPv4 source address bound on ping/traceroute. Used as <code>{{.Cfg.Source4.IP}}</code> in templates.</td>
+</tr>
+<tr>
+<td><code>source6</code></td>
+<td>IPNet</td>
+<td><code>::1</code></td>
+<td>IPv6 source address bound on ping/traceroute.</td>
+</tr>
+<tr>
+<td><code>vrf</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Routing-instance name interpolated as <code>{{.Cfg.VRF}}</code> in VRF-aware templates (<code>bird.yml</code> does not use it; <code>frrouting.yml</code> uses it on BGP only; <code>mikrotik_routeros.yml</code> uses it on ping/traceroute only; <code>juniper_junos.yml</code> uses it on ping/traceroute/BGP except <code>peer_routes.{received,rejected,advertised}</code> and appends <code>.inet.0</code>/<code>.inet6.0</code> — do not pass <code>inet</code> for JunOS). Use the platform default (<code>default</code> for IOS/EOS/FRR, <code>main</code> for RouterOS, <code>Base</code> for SR OS, or your JunOS routing-instance name) when not using custom VRFs.</td>
+</tr>
+<tr>
+<td><code>ssh_pool_size</code></td>
+<td>int</td>
+<td><code>5</code></td>
+<td>Maximum number of open SSH connections to this device. Omitted or <code>0</code> defaults to <code>5</code> (<code>utils.DefaultSSHPoolSize</code>); negative values (e.g. <code>-1</code>) explicitly disable pooling. With a value <code>&gt; 0</code>, SSH exec keeps idle connections open and uses them again. When all connections are in use, a request fails at once with a <code>resource_exhausted</code> error, and the health check marks the device unhealthy unless BMP is active for it. A NETCONF template never uses a connection again, see <a href="../router-templates/#connection-and-sessions">Connection and sessions</a>.</td>
+</tr>
+<tr>
+<td><code>command_timeout</code></td>
+<td>duration</td>
+<td><code>grpc.command_timeout</code> (or <code>60s</code> SSH / <code>10m</code> NETCONF)</td>
+<td>Optional Go <a href="https://pkg.go.dev/time#ParseDuration"><code>time.ParseDuration</code></a> string bounding unary command execution for this device (capped at 64 MiB per command; applied across the command sequence for SSH or per command RPC for NETCONF). On streaming RPCs (<code>SSHExecStream</code> and <code>NetconfExecStream</code>), output size is uncapped to support full BGP tables and <code>command_timeout</code> acts as a sliding idle-read timeout, bounded overall by <code>max(30m, command_timeout)</code>. Negative values fail startup validation.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-note-on-credentials">A note on credentials<a class="headerlink" href="#a-note-on-credentials" title="Permanent link">&para;</a></h3>
+<p>Credentials are stored in plain text in the config file. The recommended deployment posture is:</p>
+<ul>
+<li>Restrict the file's permissions (<code>chmod 0600</code> and a dedicated user/group).</li>
+<li>In Kubernetes, project the file in from a <code>Secret</code> (not a <code>ConfigMap</code>).</li>
+<li>Use SSH keys (<code>ssh_key:</code>) over passwords where possible, and put the key in a <code>Secret</code> too.</li>
+<li>For short-lived credentials, let an SSH CA sign the key and set <code>ssh_cert:</code> to the certificate file. Looking Glass reads the key and the certificate at every new connection, so a renewal that replaces the file in place needs no restart. Pooled idle connections keep the certificate from their handshake.</li>
+<li>Bind a per-router, read-only account on the router. Looking Glass never issues configuration commands, but defence in depth is cheap.</li>
+</ul>
+<h2 id="grpc-http2-listener"><code>grpc</code> (HTTP/2 listener)<a class="headerlink" href="#grpc-http2-listener" title="Permanent link">&para;</a></h2>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nt">grpc</span><span class="p">:</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">listen</span><span class="p">:</span><span class="w"> </span><span class="s">":8080"</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">command_timeout</span><span class="p">:</span><span class="w"> </span><span class="s">"60s"</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">cors_allowed_origins</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">tls</span><span class="p">:</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">    </span><span class="nt">self_signed</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">    </span><span class="nt">cert</span><span class="p">:</span><span class="w"> </span><span class="s">"/path/to/fullchain.pem"</span>
+</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">    </span><span class="nt">key</span><span class="p">:</span><span class="w">  </span><span class="s">"/path/to/privkey.pem"</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When false, the gRPC service handlers are not mounted. The WebUI can still serve, but it will be useless.</td>
+</tr>
+<tr>
+<td><code>listen</code></td>
+<td>string</td>
+<td>—</td>
+<td>Bind address. <code>:8080</code> for "all interfaces, port 8080".</td>
+</tr>
+<tr>
+<td><code>command_timeout</code></td>
+<td>duration</td>
+<td><code>60s</code> (SSH) / <code>10m</code> (NETCONF)</td>
+<td>Default Go <a href="https://pkg.go.dev/time#ParseDuration"><code>time.ParseDuration</code></a> string copied at startup onto any device that omits <code>command_timeout</code> (so setting a non-zero <code>grpc.command_timeout</code> also overrides NETCONF's <code>10m</code> default). Bounds unary command execution (64 MiB output cap; per sequence for SSH, per RPC for NETCONF); on streaming RPCs (<code>SSHExecStream</code> and <code>NetconfExecStream</code>), output size is uncapped and <code>command_timeout</code> acts as a sliding idle-read timeout bounded overall by <code>max(30m, command_timeout)</code>. Negative values fail startup validation.</td>
+</tr>
+<tr>
+<td><code>cors_allowed_origins</code></td>
+<td>[]string</td>
+<td><code>[]</code></td>
+<td>Cross-origin CORS allowlist. When empty, cross-origin browser requests are denied by default (same-origin WebUI and CLI/gRPC clients still work). Set explicit origins (or <code>["*"]</code>) when WebUI and gRPC run on separate origins.</td>
+</tr>
+<tr>
+<td><code>tls.enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When false the listener runs h2c (HTTP/2 cleartext). Required for gRPC clients that won't downgrade. When true, responses also include <code>Strict-Transport-Security: max-age=31536000; includeSubDomains</code>.</td>
+</tr>
+<tr>
+<td><code>tls.self_signed</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Generate an in-memory cert at startup via <code>utils.GenerateSelfSignedPair</code>. Useful behind an ingress that re-terminates TLS.</td>
+</tr>
+<tr>
+<td><code>tls.cert</code></td>
+<td>string</td>
+<td>—</td>
+<td>PEM-encoded chain. Ignored when <code>self_signed</code> is true.</td>
+</tr>
+<tr>
+<td><code>tls.key</code></td>
+<td>string</td>
+<td>—</td>
+<td>PEM-encoded private key. Ignored when <code>self_signed</code> is true.</td>
+</tr>
+</tbody>
+</table>
+<p>Every HTTP response also carries baseline security headers (<code>X-Content-Type-Options: nosniff</code>, <code>Referrer-Policy: strict-origin-when-cross-origin</code>, <code>X-Frame-Options: DENY</code>, and a <code>Content-Security-Policy</code> dynamically allowing <code>web.grpc_url</code> and <code>web.sentry.dsn</code> origins in <code>connect-src</code>).</p>
+<p>The listener serves <em>all</em> HTTP surfaces from this one port:</p>
+<ul>
+<li><code>/lookingglass.v0.LookingGlassService/*</code> — ConnectRPC handlers (when <code>grpc.enabled</code>)</li>
+<li><code>/grpc.health.v1.Health/*</code> — gRPC health protocol (when <code>grpc.enabled</code>)</li>
+<li><code>/_app/env.js</code> — WebUI runtime-config injector (when <code>web.enabled</code>)</li>
+<li><code>/site.webmanifest</code> — WebUI web app manifest injector (when <code>web.enabled</code>)</li>
+<li><code>/.well-known/security.txt</code> — only when <code>security.txt.enabled</code></li>
+<li><code>/.well-known/bgp-communities.json</code> — RFC 7951 YANG JSON when both <code>communities.enabled</code> and <code>communities.publish.enabled</code> are true</li>
+<li><code>/*</code> — embedded SvelteKit static bundle (when <code>web.enabled</code>)</li>
+</ul>
+<p>All mounted HTTP surfaces share the single <code>grpc.listen</code> port; toggle <code>grpc.enabled</code> and <code>web.enabled</code> independently to control which handlers are mounted.</p>
+<h2 id="web-embedded-webui"><code>web</code> (embedded WebUI)<a class="headerlink" href="#web-embedded-webui" title="Permanent link">&para;</a></h2>
+<p>The WebUI is a SvelteKit static build embedded into the Go binary at compile time. This section controls a small runtime configuration object (<code>/_app/env.js</code>) the WebUI fetches on boot.</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">web</span><span class="p">:</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">grpc_url</span><span class="p">:</span><span class="w"> </span><span class="s">""</span><span class="w">                        </span><span class="c1"># empty = same origin as the page</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">title</span><span class="p">:</span><span class="w"> </span><span class="s">"AS203038</span><span class="nv"> </span><span class="s">Looking</span><span class="nv"> </span><span class="s">Glass"</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nt">header</span><span class="p">:</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="nt">text</span><span class="p">:</span><span class="w"> </span><span class="s">"AS203038"</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span><span class="nt">logo</span><span class="p">:</span><span class="w"> </span><span class="s">"/logo.svg"</span><span class="w">                 </span><span class="c1"># optional URL</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="nt">links</span><span class="p">:</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">text</span><span class="p">:</span><span class="w"> </span><span class="s">"Status"</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">        </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="s">"https://status.example.net"</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span><span class="nt">footer</span><span class="p">:</span>
+</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">    </span><span class="nt">text</span><span class="p">:</span><span class="w"> </span><span class="s">"©</span><span class="nv"> </span><span class="s">2026</span><span class="nv"> </span><span class="s">Example"</span>
+</span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">    </span><span class="nt">logo</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+</span><span id="__span-3-14"><a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="w">    </span><span class="nt">links</span><span class="p">:</span>
+</span><span id="__span-3-15"><a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">text</span><span class="p">:</span><span class="w"> </span><span class="s">"Source"</span>
+</span><span id="__span-3-16"><a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="w">        </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="s">"https://github.com/AS203038/looking-glass"</span>
+</span><span id="__span-3-17"><a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="w">  </span><span class="nt">sentry</span><span class="p">:</span>
+</span><span id="__span-3-18"><a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-3-19"><a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="w">    </span><span class="nt">dsn</span><span class="p">:</span><span class="w"> </span><span class="s">"https://...sentry.io/..."</span>
+</span><span id="__span-3-20"><a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="w">    </span><span class="nt">environment</span><span class="p">:</span><span class="w"> </span><span class="s">"production"</span>
+</span><span id="__span-3-21"><a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a><span class="w">    </span><span class="nt">sample_rate</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.1</span>
+</span><span id="__span-3-22"><a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a><span class="w">    </span><span class="nt">replay</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When false, <code>/_app/env.js</code>, <code>/site.webmanifest</code>, and static WebUI files are not mounted.</td>
+</tr>
+<tr>
+<td><code>grpc_url</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Origin the WebUI dials for gRPC-Web. Empty means "same origin as the served page". Set when the WebUI and gRPC live on different hosts.</td>
+</tr>
+<tr>
+<td><code>title</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td><code>&lt;title&gt;</code> of the page.</td>
+</tr>
+<tr>
+<td><code>header.text</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Brand bar text.</td>
+</tr>
+<tr>
+<td><code>header.logo</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>URL to a logo image; renders next to <code>header.text</code>.</td>
+</tr>
+<tr>
+<td><code>header.links</code></td>
+<td>list</td>
+<td><code>[]</code></td>
+<td>Links rendered in the header. Each entry is <code>{ text, url }</code>.</td>
+</tr>
+<tr>
+<td><code>footer.text</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Footer text.</td>
+</tr>
+<tr>
+<td><code>footer.logo</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>URL to a logo image; renders next to <code>footer.text</code>.</td>
+</tr>
+<tr>
+<td><code>footer.links</code></td>
+<td>list</td>
+<td><code>[]</code></td>
+<td>Links rendered in the footer.</td>
+</tr>
+<tr>
+<td><code>sentry.enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Toggles <strong>both</strong> the server-side <code>sentry-go</code> middleware AND the WebUI's lazy <code>@sentry/svelte</code> init.</td>
+</tr>
+<tr>
+<td><code>sentry.dsn</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Sentry project DSN. Forwarded to the browser when <code>sentry.enabled</code> is true.</td>
+</tr>
+<tr>
+<td><code>sentry.environment</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Tag attached to every event. The Go backend passes <code>""</code> (treated by Sentry as <code>"production"</code>), while the WebUI defaults a blank <code>PUBLIC_SENTRY_ENV</code> to <code>"dev"</code>.</td>
+</tr>
+<tr>
+<td><code>sentry.sample_rate</code></td>
+<td>float</td>
+<td><code>0.0</code></td>
+<td>Traces-sample-rate <code>[0,1]</code>. <code>0</code> keeps error reporting but disables performance tracing.</td>
+</tr>
+<tr>
+<td><code>sentry.replay</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Enables Sentry Session Replay in the browser when <code>sentry.enabled</code> is true.</td>
+</tr>
+</tbody>
+</table>
+<p>The link list is serialised into a <code>"name|href,name|href"</code> string in <code>/_app/env.js</code> (see <code>utils.HFBlock.LinksString</code>). This is an implementation detail of the env bridge and not part of any public API.</p>
+<h2 id="redis-rpc-cache-health-coordination-bmp-community-cache"><code>redis</code> (RPC cache, health coordination, BMP &amp; community cache)<a class="headerlink" href="#redis-rpc-cache-health-coordination-bmp-community-cache" title="Permanent link">&para;</a></h2>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">redis</span><span class="p">:</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">ttl</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5m</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">uri</span><span class="p">:</span><span class="w"> </span><span class="s">"redis://redis-svc.lg.svc.cluster.local:6379/0?protocol=3"</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When false, disables the RPC response cache, multi-replica health-check coordination, the BMP collector, and shared Redis community caching.</td>
+</tr>
+<tr>
+<td><code>uri</code></td>
+<td>string</td>
+<td>—</td>
+<td>Parsed by <code>redis.ParseURL</code>. Standard <code>redis://</code> and <code>rediss://</code> schemes; <code>?protocol=3</code> enables RESP3. Parse failure disables Redis wiring and logs an error.</td>
+</tr>
+<tr>
+<td><code>ttl</code></td>
+<td>string</td>
+<td><code>60s</code></td>
+<td>Go <a href="https://pkg.go.dev/time#ParseDuration"><code>time.ParseDuration</code></a> string for the RPC response cache. Omitted or malformed values fall back to <code>60s</code> and log a warning.</td>
+</tr>
+</tbody>
+</table>
+<p>When <code>redis.enabled</code> is true, Redis backs four subsystems:</p>
+<ol>
+<li><strong>RPC response cache</strong> (<code>pkg/http/grpc/cache.go</code>; entries larger than 8 MiB are skipped).</li>
+<li><strong>Multi-replica router health coordination</strong> (<code>lg:health:lease:&lt;router&gt;</code>, <code>lg:health:state:&lt;router&gt;</code>).</li>
+<li><strong>BMP collector datastore</strong> (<code>lg:bmp:*</code>).</li>
+<li><strong>Shared external BGP community definition cache</strong> (<code>lg:commdef:v1:&lt;asn&gt;</code>).</li>
+</ol>
+<p>RPC payloads are cached inside the ConnectRPC layer (under <code>pkg/http/grpc/</code>). The cache keys are method-specific and structured as follows:</p>
+<ul>
+<li><code>Ping</code> / <code>PingStream</code>: <code>lg:rpc:&lt;version&gt;:ping:&lt;router_id&gt;:&lt;canonical_ip&gt;</code> (CIDR suffix stripped, e.g. <code>1.1.1.1</code>)</li>
+<li><code>Traceroute</code> / <code>TracerouteStream</code>: <code>lg:rpc:&lt;version&gt;:traceroute:&lt;router_id&gt;:&lt;canonical_ip&gt;</code></li>
+<li><code>BGPSummary</code> / <code>BGPSummaryStream</code>: <code>lg:rpc:&lt;version&gt;:bgpsummary:&lt;router_id&gt;</code></li>
+<li><code>BGPRoute</code> / <code>BGPRouteStream</code>: <code>lg:rpc:&lt;version&gt;:bgproute:&lt;router_id&gt;:&lt;canonical_target&gt;</code></li>
+<li><code>BGPCommunity</code> / <code>BGPCommunityStream</code>: <code>lg:rpc:&lt;version&gt;:bgpcommunity:&lt;router_id&gt;:&lt;community&gt;</code></li>
+<li><code>BGPLargeCommunity</code> / <code>BGPLargeCommunityStream</code>: <code>lg:rpc:&lt;version&gt;:bgplargecommunity:&lt;router_id&gt;:&lt;community&gt;</code></li>
+<li><code>BGPASPath</code> / <code>BGPASPathStream</code>: <code>lg:rpc:&lt;version&gt;:bgpaspath:&lt;router_id&gt;:&lt;md5(pattern)&gt;</code></li>
+<li><code>BGPPeerRoutes</code> / <code>BGPPeerRoutesStream</code> (BMP): <code>lg:rpc:&lt;version&gt;:peerroutes:&lt;router_id&gt;:&lt;peer_ip&gt;:&lt;peer_name&gt;:&lt;query_type&gt;:&lt;cursor&gt;:&lt;limit&gt;</code></li>
+<li><code>BGPPeerRoutes</code> / <code>BGPPeerRoutesStream</code> (SSH): <code>lg:rpc:&lt;version&gt;:peerroutes:&lt;router_id&gt;:&lt;peer_ip&gt;:&lt;peer_name&gt;:&lt;query_type&gt;:ssh</code></li>
+<li><code>STREAM_MODE_RAW_ONLY</code> stream responses are cached under <code>&lt;key&gt;:raw</code> without overwriting parsed keys.</li>
+</ul>
+<p>Hits serve the cached protobuf message and set the <code>X-Cache: HIT</code> response header so the structured access log shows cache effectiveness (logging both the TCP peer address in <code>remote</code> and any <code>X-Forwarded-For</code> header in <code>xff</code>):</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span><span class="nt">"time"</span><span class="p">:</span><span class="s2">"2026-05-16T06:00:00Z"</span><span class="p">,</span><span class="nt">"level"</span><span class="p">:</span><span class="s2">"INFO"</span><span class="p">,</span><span class="nt">"msg"</span><span class="p">:</span><span class="s2">"http access"</span><span class="p">,</span><span class="nt">"component"</span><span class="p">:</span><span class="s2">"httpaccess"</span><span class="p">,</span><span class="nt">"remote"</span><span class="p">:</span><span class="s2">"10.0.0.5:51234"</span><span class="p">,</span><span class="nt">"xff"</span><span class="p">:</span><span class="s2">"192.0.2.42"</span><span class="p">,</span><span class="nt">"method"</span><span class="p">:</span><span class="s2">"POST"</span><span class="p">,</span><span class="nt">"proto"</span><span class="p">:</span><span class="s2">"HTTP/2.0"</span><span class="p">,</span><span class="nt">"uri"</span><span class="p">:</span><span class="s2">"/lookingglass.v0.LookingGlassService/Ping"</span><span class="p">,</span><span class="nt">"status"</span><span class="p">:</span><span class="mi">200</span><span class="p">,</span><span class="nt">"duration"</span><span class="p">:</span><span class="mi">12400000</span><span class="p">,</span><span class="nt">"content_length"</span><span class="p">:</span><span class="mi">18</span><span class="p">,</span><span class="nt">"referer"</span><span class="p">:</span><span class="s2">""</span><span class="p">,</span><span class="nt">"user_agent"</span><span class="p">:</span><span class="s2">"lg-cli/1.0"</span><span class="p">,</span><span class="nt">"cache"</span><span class="p">:</span><span class="s2">"HIT"</span><span class="p">}</span>
+</span></code></pre></div>
+<p>There is no manual invalidation API. Wait for the TTL or flush the Redis database.</p>
+<h2 id="bmp-optional-bgp-monitoring-protocol-collector"><code>bmp</code> (optional BGP Monitoring Protocol collector)<a class="headerlink" href="#bmp-optional-bgp-monitoring-protocol-collector" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>⚠️ <strong>Security Note — Privileged Interface</strong>: The BMP TCP listener (<code>bmp.listen</code>, default <code>:11019</code>) is a privileged, unauthenticated telemetry port. Operators must restrict access at the network/host firewall level (and/or use <code>bmp.allowed_cidrs</code> and <code>bmp.strict_router_match: true</code>) so untrusted sources cannot inject arbitrary RIB telemetry.</p>
+</blockquote>
+<p>The server integrates a vendor-agnostic BGP Monitoring Protocol (BMP, RFC 7854 / RFC 8671 / RFC 9069) collector that ingests real-time routing tables (Adj-RIB-In, Adj-RIB-Out, and Loc-RIB) and peer notifications, caching them in Redis to serve queries in <code>&lt; 1ms</code> with zero router CPU overhead.</p>
+<p>For full architectural details, benefits, drawbacks, and mutual exclusivity considerations with SSH execution, please see the dedicated <a href="../bmp/">BMP Support Guide</a>.</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">bmp</span><span class="p">:</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">listen</span><span class="p">:</span><span class="w"> </span><span class="s">":11019"</span><span class="w">             </span><span class="c1"># standard or custom TCP listen port</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">max_connections</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span><span class="w">         </span><span class="c1"># max concurrent BMP feeds</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">read_timeout</span><span class="p">:</span><span class="w"> </span><span class="s">"0s"</span><span class="w">           </span><span class="c1"># optional idle read deadline (0 = TCP keepalives)</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="nt">stale_ttl</span><span class="p">:</span><span class="w"> </span><span class="s">"90s"</span><span class="w">             </span><span class="c1"># session heartbeat &amp; disconnect grace TTL</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span><span class="nt">flush_interval</span><span class="p">:</span><span class="w"> </span><span class="s">"100ms"</span><span class="w">      </span><span class="c1"># write-coalescing flush interval</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span><span class="nt">flush_batch_size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span><span class="w">        </span><span class="c1"># max updates buffered per flush</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span><span class="nt">allowed_cidrs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span><span class="w">            </span><span class="c1"># optional IP/CIDR allowlist</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span><span class="nt">strict_router_match</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">   </span><span class="c1"># reject unmatched BMP feeds when true</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When true, starts the background TCP listener and enables real-time RIB caching. Requires <code>redis.enabled: true</code>.</td>
+</tr>
+<tr>
+<td><code>listen</code></td>
+<td>string</td>
+<td><code>":11019"</code></td>
+<td>Bind address. BMP-capable routers/route-servers must be configured to dial this endpoint as a BMP Collector.</td>
+</tr>
+<tr>
+<td><code>max_connections</code></td>
+<td>int</td>
+<td><code>256</code></td>
+<td>Maximum concurrent BMP TCP connections (<code>&lt;= 0</code> uses default <code>256</code>; negative values fail startup validation).</td>
+</tr>
+<tr>
+<td><code>read_timeout</code></td>
+<td>duration</td>
+<td><code>0s</code></td>
+<td>Optional idle read timeout per BMP frame (<code>0</code> relies on 30s OS TCP keepalives; negative values fail startup validation).</td>
+</tr>
+<tr>
+<td><code>stale_ttl</code></td>
+<td>duration</td>
+<td><code>90s</code></td>
+<td>Session heartbeat TTL and disconnect grace window before stale peer/RIB state expires (<code>&lt;= 0</code> uses <code>90s</code>; negative fails validation).</td>
+</tr>
+<tr>
+<td><code>flush_interval</code></td>
+<td>duration</td>
+<td><code>100ms</code></td>
+<td>Coalescing interval for batching <code>RouteMonitoring</code> writes into Redis (<code>&lt;= 0</code> uses <code>100ms</code>; negative fails validation).</td>
+</tr>
+<tr>
+<td><code>flush_batch_size</code></td>
+<td>int</td>
+<td><code>256</code></td>
+<td>Maximum route mutations buffered before flushing to Redis (<code>&lt;= 0</code> uses <code>256</code>; negative fails validation).</td>
+</tr>
+<tr>
+<td><code>allowed_cidrs</code></td>
+<td>[]string</td>
+<td><code>[]</code></td>
+<td>Optional IP/CIDR allowlist for incoming BMP TCP connections; invalid entries fail startup validation.</td>
+</tr>
+<tr>
+<td><code>strict_router_match</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When true, closes BMP connections that do not match a configured device by <code>bmp_address</code>, <code>hostname</code> (IP or DNS), <code>source4</code>/<code>source6</code>, or <code>Initiation</code> <code>sysName</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="logging-optional"><code>logging</code> (optional)<a class="headerlink" href="#logging-optional" title="Permanent link">&para;</a></h2>
+<p>The server emits every diagnostic event through <code>log/slog</code>. Records are filtered by a configurable minimum level (default <code>info</code>), encoded in a configurable format (default <code>json</code>), and written to a configurable sink (default <code>stdout</code>). Each event carries a <code>component=&lt;name&gt;</code> attribute identifying the subsystem so operators can grep / filter / aggregate by subsystem.</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nt">logging</span><span class="p">:</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">level</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">info</span><span class="w">               </span><span class="c1"># debug | info | warn | error</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">format</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">json</span><span class="w">              </span><span class="c1"># json | text</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">output</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">stdout</span><span class="w">            </span><span class="c1"># stdout | stderr | &lt;file path&gt;</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">  </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">             </span><span class="c1"># add file:line annotations</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">  </span><span class="nt">components</span><span class="p">:</span><span class="w">               </span><span class="c1"># per-component level overrides</span>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">    </span><span class="nt">ssh</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">debug</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="nt">parse</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">warn</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>level</code></td>
+<td>string</td>
+<td><code>info</code></td>
+<td>Default minimum level for all components.</td>
+</tr>
+<tr>
+<td><code>format</code></td>
+<td>string</td>
+<td><code>json</code></td>
+<td><code>json</code> for machine-parseable output; <code>text</code> for slog's <code>key=value</code> form when tailing a terminal.</td>
+</tr>
+<tr>
+<td><code>output</code></td>
+<td>string</td>
+<td><code>stdout</code></td>
+<td>Sink. <code>stdout</code>, <code>stderr</code>, or a filesystem path. Files are opened with <code>O_APPEND|O_CREATE</code>; rotate them out-of-process.</td>
+</tr>
+<tr>
+<td><code>source</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>When true, each record carries <code>source</code> (file:line). Useful for debugging at higher cost.</td>
+</tr>
+<tr>
+<td><code>components</code></td>
+<td>map</td>
+<td><code>{}</code></td>
+<td>Per-component level overrides; a component's threshold replaces <code>level</code> for that subsystem. Unknown components are accepted (no-op).</td>
+</tr>
+</tbody>
+</table>
+<p>The HTTP access log, previously emitted in Apache Common Log Format, is now a structured <code>INFO</code> record on the <code>httpaccess</code> component carrying every field the old single-line format carried.</p>
+<h3 id="components">Components<a class="headerlink" href="#components" title="Permanent link">&para;</a></h3>
+<p>Each component emits events at the levels below. Setting <code>level: debug</code> globally (or for one component via <code>components: { name: debug }</code>) turns on the additional per-request / per-tick / per-render visibility marked "DEBUG". The default <code>level: info</code> is appropriate for production.</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>DEBUG events</th>
+<th>INFO/WARN/ERROR events</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>server</code></td>
+<td>—</td>
+<td><code>maxprocs:</code> / <code>GOMEMLIMIT</code> startup messages; <code>automaxprocs failed</code> (WARN); <code>server starting</code> (<code>version</code>, <code>pid</code>, <code>devices</code>, <code>gomaxprocs</code>, <code>gomemlimit</code>) / <code>server shutting down</code>.</td>
+</tr>
+<tr>
+<td><code>http</code></td>
+<td>—</td>
+<td><code>listening</code> / <code>connecting to redis</code> / TLS choice / Sentry init; Redis/BMP/config errors.</td>
+</tr>
+<tr>
+<td><code>httpaccess</code></td>
+<td>—</td>
+<td>One <code>INFO http access</code> record per request.</td>
+</tr>
+<tr>
+<td><code>rpccache</code></td>
+<td><code>cache hit</code> / <code>cache miss</code> / <code>cache store ok</code> / <code>cache skip oversized entry</code> / <code>cache get failed</code> / <code>cache entry unmarshal failed</code> / <code>cache marshal failed</code> / <code>cache set failed</code>.</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rpc</code></td>
+<td><code>rpc start</code> (per handler entry).</td>
+<td><code>rpc ok</code> (INFO per success: op, router, duration, parser kind/status); <code>rpc failed</code> (WARN).</td>
+</tr>
+<tr>
+<td><code>version</code></td>
+<td><code>version-intercept</code> microversion negotiation diagnostics.</td>
+<td>Rejected or mismatched <code>Api-Version</code> requests.</td>
+</tr>
+<tr>
+<td><code>health</code></td>
+<td><code>healthcheck tick</code> (per minute) / <code>healthcheck probe ok</code> / <code>healthcheck probe failed</code> (per router).</td>
+<td>Redis coordination startup (INFO); lease/state failures (WARN); state transitions: <code>router healthy</code> (INFO) / <code>router unhealthy</code> (WARN).</td>
+</tr>
+<tr>
+<td><code>ssh</code></td>
+<td><code>ssh dial start (unpooled)</code> / <code>ssh dial ok (unpooled)</code> / <code>ssh exec start</code> / <code>ssh stream exec start</code> / <code>ssh stream exec ok</code> / <code>ssh client close (unpooled)</code> / pool checkout &amp; idle events.</td>
+<td><code>command timed out</code> (WARN); caller-canceled failures (INFO); <code>dial failed</code> / <code>checkout failed</code> / <code>new session failed</code> / <code>command failed</code> / key-cert load failures (ERROR).</td>
+</tr>
+<tr>
+<td><code>netconf</code></td>
+<td><code>netconf session open</code> / <code>netconf rpc start</code> / <code>netconf rpc ok</code>, and all records of the NETCONF client library.</td>
+<td><code>netconf command error</code> (WARN); <code>netconf subsystem failed</code> / <code>netconf hello failed</code> / <code>netconf rpc-error</code> / <code>netconf rpc failed</code> / <code>netconf reply has no output element</code> (ERROR).</td>
+</tr>
+<tr>
+<td><code>routers</code></td>
+<td><code>router bound</code> per device.</td>
+<td><code>router catalogue built</code> summary (INFO); <code>router type not found</code> (ERROR).</td>
+</tr>
+<tr>
+<td><code>yaml</code></td>
+<td>—</td>
+<td><code>loading routers from dir</code> / <code>router registered</code> (INFO); <code>router already registered; skipping builtin</code> / <code>unknown parser kind</code> (WARN); load failures (ERROR + exit, or skip on empty external name).</td>
+</tr>
+<tr>
+<td><code>tpl</code></td>
+<td><code>tpl render</code> per rendered command (with the final rendered string).</td>
+<td><code>operation not defined for router</code> (WARN); <code>parse failed</code> / <code>execute failed</code> (ERROR).</td>
+</tr>
+<tr>
+<td><code>parse</code></td>
+<td><code>parser run</code> / <code>parser stream start</code> / <code>parser ok</code> (per parser invocation: parser, op, raw bytes, records/paths/peers/hops).</td>
+<td><code>template missing</code> / <code>no projection</code> / builtin &amp; JSON parser notices (WARN); load / exec failures (ERROR).</td>
+</tr>
+<tr>
+<td><code>communities</code></td>
+<td><code>refreshed RPKI CDR index</code> / <code>RPKI CDR fetch failed</code> / <code>well-known community fetch failed</code>.</td>
+<td><code>loaded local BGP community definitions</code> (INFO); local/CDR parse, read, or compile errors (WARN).</td>
+</tr>
+<tr>
+<td><code>bmp</code></td>
+<td><code>BMP accept failed</code> / TCP parsing details (DEBUG).</td>
+<td><code>BMP router telemetry feed connected</code> / peer up/down sessions (INFO); allowlist / <code>max_connections</code> / <code>strict_router_match</code> rejections (WARN); <code>failed to read BMP payload</code> / malformed common headers (ERROR).</td>
+</tr>
+<tr>
+<td><code>stdlog</code></td>
+<td>—</td>
+<td>Anything routed via the stdlib <code>log</code> package (e.g. <code>net/http</code> server errors).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="process-exit-codes">Process exit codes<a class="headerlink" href="#process-exit-codes" title="Permanent link">&para;</a></h3>
+<p>The server uses distinct exit codes for distinct startup failures so the cause is recoverable from the shell without scraping log output:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Code</th>
+<th>Source</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">2</td>
+<td><code>cmd/server/main.go</code></td>
+<td>Embedded WebUI filesystem unavailable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td><code>cmd/server/main.go</code></td>
+<td><code>config.yaml</code> parse or validation failed.</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td><code>cmd/server/main.go</code></td>
+<td><code>logging.Init</code> failed (bad level / format / output).</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td><code>pkg/routers/routers.go::register</code></td>
+<td>Builtin or directly registered router template has an empty name (external <code>ROUTER_DIR</code> files with an empty name log <code>ERROR</code> and are skipped).</td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td><code>pkg/routers/routers.go::register</code></td>
+<td>Duplicate router-template name.</td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td><code>ROUTER_DIR</code> directory unreadable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">21</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>YAML file in <code>ROUTER_DIR</code> unreadable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">22</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>YAML file in <code>ROUTER_DIR</code> unparseable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">23</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>Embedded template directory unreadable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">24</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>Embedded template file unreadable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">25</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>Embedded template file unparseable.</td>
+</tr>
+<tr>
+<td style="text-align: right;">26</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>YAML file in <code>ROUTER_DIR</code> has an invalid <code>transport</code> or <code>netconf</code> block.</td>
+</tr>
+<tr>
+<td style="text-align: right;">27</td>
+<td><code>pkg/routers/yaml.go::init</code></td>
+<td>Embedded template file has an invalid <code>transport</code> or <code>netconf</code> block.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="securitytxt-optional"><code>security.txt</code> (optional)<a class="headerlink" href="#securitytxt-optional" title="Permanent link">&para;</a></h2>
+<p>When enabled, the server publishes an RFC 9116 document at <code>/.well-known/security.txt</code>.</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nt">security.txt</span><span class="p">:</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">contact</span><span class="p">:</span><span class="w"> </span><span class="s">"mailto:security@example.net"</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span><span class="nt">canonical</span><span class="p">:</span><span class="w"> </span><span class="s">"https://lg.example.net/.well-known/security.txt"</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">  </span><span class="nt">encryption</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.net/pgp.asc"</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">  </span><span class="nt">acknowledgements</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.net/security/hall-of-fame"</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">  </span><span class="nt">preferred-languages</span><span class="p">:</span><span class="w"> </span><span class="s">"en,</span><span class="nv"> </span><span class="s">sv"</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">  </span><span class="nt">policy</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.net/security-policy"</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="w">  </span><span class="nt">hiring</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.net/jobs"</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="w">  </span><span class="nt">csaf</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.net/.well-known/csaf/provider-metadata.json"</span>
+</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="w">  </span><span class="nt">expires</span><span class="p">:</span><span class="w"> </span><span class="s">"2026-12-31T23:59:59Z"</span><span class="w">     </span><span class="c1"># optional; auto-generates +1 year if omitted</span>
+</span></code></pre></div>
+<p>All fields are rendered verbatim, one per line, in the order shown in <code>utils.SecurityTxtConfig.String</code>. Empty fields still emit blank values to keep the document shape deterministic.</p>
+<h2 id="communities-bgp-community-decoding-discovery-publishing"><code>communities</code> (BGP community decoding, discovery &amp; publishing)<a class="headerlink" href="#communities-bgp-community-decoding-discovery-publishing" title="Permanent link">&para;</a></h2>
+<p>Supports <code>draft-ietf-grow-yang-bgp-communities-10</code> community definitions across a local YAML/JSON repository, built-in IANA well-known communities, RPKI CDR objects/feeds, and HTTP <code>/.well-known/bgp-communities.json</code> discovery.</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nt">communities</span><span class="p">:</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">  </span><span class="nt">local_dir</span><span class="p">:</span><span class="w"> </span><span class="s">"/etc/looking-glass/communities"</span>
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">  </span><span class="nt">files</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
+</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="w">  </span><span class="nt">refresh_interval</span><span class="p">:</span><span class="w"> </span><span class="s">"5m"</span>
+</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="w">  </span><span class="nt">well_known_iana</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">  </span><span class="nt">rpki_cdr</span><span class="p">:</span>
+</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-9-9"><a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="w">    </span><span class="nt">feed_url</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+</span><span id="__span-9-10"><a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="w">    </span><span class="nt">feed_file</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+</span><span id="__span-9-11"><a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="w">    </span><span class="nt">cdr_dir</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+</span><span id="__span-9-12"><a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="w">    </span><span class="nt">refresh_interval</span><span class="p">:</span><span class="w"> </span><span class="s">"30m"</span>
+</span><span id="__span-9-13"><a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="w">  </span><span class="nt">well_known_http</span><span class="p">:</span>
+</span><span id="__span-9-14"><a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-9-15"><a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="w">    </span><span class="nt">domains</span><span class="p">:</span>
+</span><span id="__span-9-16"><a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="w">      </span><span class="nt">64497</span><span class="p">:</span><span class="w"> </span><span class="s">"example.net"</span>
+</span><span id="__span-9-17"><a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="w">    </span><span class="nt">resolver</span><span class="p">:</span><span class="w"> </span><span class="s">"none"</span><span class="w"> </span><span class="c1"># none | peeringdb | rdap</span>
+</span><span id="__span-9-18"><a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="w">    </span><span class="nt">cache_ttl</span><span class="p">:</span><span class="w"> </span><span class="s">"6h"</span>
+</span><span id="__span-9-19"><a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="w">    </span><span class="nt">negative_ttl</span><span class="p">:</span><span class="w"> </span><span class="s">"1h"</span>
+</span><span id="__span-9-20"><a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="w">  </span><span class="nt">publish</span><span class="p">:</span>
+</span><span id="__span-9-21"><a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-9-22"><a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a><span class="w">    </span><span class="nt">source_file</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+</span><span id="__span-9-23"><a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a><span class="w">    </span><span class="nt">asn</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>Enables BGP community decoding.</td>
+</tr>
+<tr>
+<td><code>local_dir</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Directory of <code>*.yaml</code>, <code>*.yml</code>, and <code>*.json</code> draft-10 files (highest precedence; allows private ASNs).</td>
+</tr>
+<tr>
+<td><code>files</code></td>
+<td>list</td>
+<td><code>[]</code></td>
+<td>Explicit list of local draft-10 YAML/JSON files.</td>
+</tr>
+<tr>
+<td><code>refresh_interval</code></td>
+<td>duration</td>
+<td><code>0</code></td>
+<td>Periodic reload interval for local files.</td>
+</tr>
+<tr>
+<td><code>well_known_iana</code></td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>Built-in RFC/IANA well-known communities (<code>BLACKHOLE</code>, <code>NO_EXPORT</code>, <code>GRACEFUL_SHUTDOWN</code>, etc.).</td>
+</tr>
+<tr>
+<td><code>rpki_cdr.enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Enables RPKI Community Definition Reference (CDR) discovery.</td>
+</tr>
+<tr>
+<td><code>rpki_cdr.feed_url</code> / <code>feed_file</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>HTTPS Relying Party JSON CDR export URL (<code>http://</code> URLs, non-443 ports, and private/loopback/link-local/CGNAT/multicast/broadcast/unspecified IPs are rejected in production) or local JSON file.</td>
+</tr>
+<tr>
+<td><code>rpki_cdr.cdr_dir</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Directory of signed <code>.cdr</code> DER/CMS files. Looking Glass extracts the CMS <code>encapContentInfo</code> payload without performing full RPKI X.509/ROA chain validation, so point this at a Relying-Party-validated directory.</td>
+</tr>
+<tr>
+<td><code>rpki_cdr.refresh_interval</code></td>
+<td>duration</td>
+<td><code>0</code></td>
+<td>Periodic refresh interval for CDR feed/dir (negative values fail validation).</td>
+</tr>
+<tr>
+<td><code>well_known_http.enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Enables HTTPS <code>/.well-known/bgp-communities.json</code> probing for public ASNs.</td>
+</tr>
+<tr>
+<td><code>well_known_http.domains</code></td>
+<td>map</td>
+<td><code>{}</code></td>
+<td>Explicit <code>ASN -&gt; hostname/URL</code> overrides.</td>
+</tr>
+<tr>
+<td><code>well_known_http.resolver</code></td>
+<td>string</td>
+<td><code>"none"</code></td>
+<td>Optional automatic website lookup (<code>none</code>, <code>peeringdb</code>, <code>rdap</code>). Invalid values fail validation.</td>
+</tr>
+<tr>
+<td><code>well_known_http.cache_ttl</code></td>
+<td>duration</td>
+<td><code>6h</code></td>
+<td>Positive cache lifetime for discovered definitions (also used for RPKI CDR external cache; <code>&lt;= 0</code> uses <code>6h</code>; negative fails validation).</td>
+</tr>
+<tr>
+<td><code>well_known_http.negative_ttl</code></td>
+<td>duration</td>
+<td><code>1h</code></td>
+<td>Negative cache lifetime for missing/failed lookups (<code>&lt;= 0</code> uses <code>1h</code>; negative fails validation).</td>
+</tr>
+<tr>
+<td><code>publish.enabled</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Serves the chosen local definition at <code>/.well-known/bgp-communities.json</code> (<code>application/yang-data+json</code>) when <code>communities.enabled</code> is also true.</td>
+</tr>
+<tr>
+<td><code>publish.source_file</code></td>
+<td>string</td>
+<td><code>""</code></td>
+<td>Local file path, absolute path, or basename to publish (optional).</td>
+</tr>
+<tr>
+<td><code>publish.asn</code></td>
+<td>uint32</td>
+<td><code>0</code></td>
+<td>Select the local document matching this <code>autonomous-system-id</code> (optional; falls back to the first local document if neither <code>source_file</code> nor <code>asn</code> matches).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="router-templates">Router templates<a class="headerlink" href="#router-templates" title="Permanent link">&para;</a></h2>
+<p>In addition to the bundled <code>pkg/routers/*.yml</code> templates compiled into the binary, the server can load <strong>additional</strong> templates and custom TextFSM parser overlays from a directory specified by the <code>ROUTER_DIR</code> environment variable (<code>$ROUTER_DIR/*.{yml,yaml}</code> and <code>$ROUTER_DIR/textfsm/&lt;name&gt;.{textfsm,tfsm}</code>).</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nv">ROUTER_DIR</span><span class="o">=</span>/etc/looking-glass/routers<span class="w"> </span>./looking-glass
+</span></code></pre></div>
+<p>Loading rules (see <code>pkg/routers/yaml.go</code>):</p>
+<ol>
+<li>If <code>ROUTER_DIR</code> is set, every <code>*.yml</code> / <code>*.yaml</code> file in that directory is parsed and registered first. A template here with the same <code>name:</code> as a bundled template <strong>wins</strong> — this is the supported escape hatch for overriding shipped templates.</li>
+<li>Bundled templates are then iterated. Each is registered only if no template under its name has been registered yet; otherwise a warning is logged and the bundled copy is skipped.</li>
+</ol>
+<p>Any parse or read error at this stage logs an <code>ERROR</code> event and exits the process with a distinct non-zero exit code (20–27, <a href="#process-exit-codes">see exit-code table</a>; an empty <code>name:</code> in <code>ROUTER_DIR</code> logs <code>ERROR</code> and skips that file) — a malformed template would otherwise render the device that references it permanently broken at request time, and failing at startup is strictly better than failing on every request. Validate templates before deploying them.</p>
+<p>See <a href="../router-templates/">router-templates.md</a> for authoring guidance.</p>
+<h2 id="a-complete-reference-example">A complete reference example<a class="headerlink" href="#a-complete-reference-example" title="Permanent link">&para;</a></h2>
+<p>Trimmed copy of <code>example.config.yaml</code>:</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nt">devices</span><span class="p">:</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="s">"rt1.sto1.example"</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="s">"frrouting"</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span><span class="nt">location</span><span class="p">:</span><span class="w"> </span><span class="s">"Stockholm,</span><span class="nv"> </span><span class="s">Sweden"</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">    </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="s">"10.0.0.1:22"</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">    </span><span class="nt">username</span><span class="p">:</span><span class="w"> </span><span class="s">"lg"</span>
+</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span><span class="nt">ssh_key</span><span class="p">:</span><span class="w"> </span><span class="s">"/run/secrets/lg-key"</span>
+</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span><span class="nt">source4</span><span class="p">:</span><span class="w"> </span><span class="s">"192.0.2.1"</span>
+</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">    </span><span class="nt">source6</span><span class="p">:</span><span class="w"> </span><span class="s">"2001:db8::1"</span>
+</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">    </span><span class="nt">vrf</span><span class="p">:</span><span class="w"> </span><span class="s">"default"</span>
+</span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>
+</span><span id="__span-11-12"><a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="nt">grpc</span><span class="p">:</span>
+</span><span id="__span-11-13"><a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-11-14"><a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a><span class="w">  </span><span class="nt">listen</span><span class="p">:</span><span class="w"> </span><span class="s">":8080"</span>
+</span><span id="__span-11-15"><a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a><span class="w">  </span><span class="nt">tls</span><span class="p">:</span>
+</span><span id="__span-11-16"><a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span><span id="__span-11-17"><a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a>
+</span><span id="__span-11-18"><a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a><span class="nt">redis</span><span class="p">:</span>
+</span><span id="__span-11-19"><a id="__codelineno-11-19" name="__codelineno-11-19" href="#__codelineno-11-19"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-11-20"><a id="__codelineno-11-20" name="__codelineno-11-20" href="#__codelineno-11-20"></a><span class="w">  </span><span class="nt">ttl</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5m</span>
+</span><span id="__span-11-21"><a id="__codelineno-11-21" name="__codelineno-11-21" href="#__codelineno-11-21"></a><span class="w">  </span><span class="nt">uri</span><span class="p">:</span><span class="w"> </span><span class="s">"redis://redis-svc:6379/0?protocol=3"</span>
+</span><span id="__span-11-22"><a id="__codelineno-11-22" name="__codelineno-11-22" href="#__codelineno-11-22"></a>
+</span><span id="__span-11-23"><a id="__codelineno-11-23" name="__codelineno-11-23" href="#__codelineno-11-23"></a><span class="nt">bmp</span><span class="p">:</span>
+</span><span id="__span-11-24"><a id="__codelineno-11-24" name="__codelineno-11-24" href="#__codelineno-11-24"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-11-25"><a id="__codelineno-11-25" name="__codelineno-11-25" href="#__codelineno-11-25"></a><span class="w">  </span><span class="nt">listen</span><span class="p">:</span><span class="w"> </span><span class="s">":11019"</span>
+</span><span id="__span-11-26"><a id="__codelineno-11-26" name="__codelineno-11-26" href="#__codelineno-11-26"></a>
+</span><span id="__span-11-27"><a id="__codelineno-11-27" name="__codelineno-11-27" href="#__codelineno-11-27"></a><span class="nt">web</span><span class="p">:</span>
+</span><span id="__span-11-28"><a id="__codelineno-11-28" name="__codelineno-11-28" href="#__codelineno-11-28"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-11-29"><a id="__codelineno-11-29" name="__codelineno-11-29" href="#__codelineno-11-29"></a><span class="w">  </span><span class="nt">title</span><span class="p">:</span><span class="w"> </span><span class="s">"AS65000</span><span class="nv"> </span><span class="s">Looking</span><span class="nv"> </span><span class="s">Glass"</span>
+</span><span id="__span-11-30"><a id="__codelineno-11-30" name="__codelineno-11-30" href="#__codelineno-11-30"></a><span class="w">  </span><span class="nt">header</span><span class="p">:</span>
+</span><span id="__span-11-31"><a id="__codelineno-11-31" name="__codelineno-11-31" href="#__codelineno-11-31"></a><span class="w">    </span><span class="nt">text</span><span class="p">:</span><span class="w"> </span><span class="s">"AS65000"</span>
+</span><span id="__span-11-32"><a id="__codelineno-11-32" name="__codelineno-11-32" href="#__codelineno-11-32"></a><span class="w">    </span><span class="nt">links</span><span class="p">:</span>
+</span><span id="__span-11-33"><a id="__codelineno-11-33" name="__codelineno-11-33" href="#__codelineno-11-33"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> text</span><span class="p">:</span><span class="w"> </span><span class="s">"Home"</span><span class="p p-Indicator">,</span><span class="nt"> url</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.net"</span><span class="w"> </span><span class="p p-Indicator">}</span>
+</span><span id="__span-11-34"><a id="__codelineno-11-34" name="__codelineno-11-34" href="#__codelineno-11-34"></a><span class="w">  </span><span class="nt">footer</span><span class="p">:</span>
+</span><span id="__span-11-35"><a id="__codelineno-11-35" name="__codelineno-11-35" href="#__codelineno-11-35"></a><span class="w">    </span><span class="nt">text</span><span class="p">:</span><span class="w"> </span><span class="s">"©</span><span class="nv"> </span><span class="s">2026</span><span class="nv"> </span><span class="s">Example</span><span class="nv"> </span><span class="s">AB"</span>
+</span><span id="__span-11-36"><a id="__codelineno-11-36" name="__codelineno-11-36" href="#__codelineno-11-36"></a><span class="w">    </span><span class="nt">links</span><span class="p">:</span>
+</span><span id="__span-11-37"><a id="__codelineno-11-37" name="__codelineno-11-37" href="#__codelineno-11-37"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> text</span><span class="p">:</span><span class="w"> </span><span class="s">"Source"</span><span class="p p-Indicator">,</span><span class="nt"> url</span><span class="p">:</span><span class="w"> </span><span class="s">"https://github.com/AS203038/looking-glass"</span><span class="w"> </span><span class="p p-Indicator">}</span>
+</span><span id="__span-11-38"><a id="__codelineno-11-38" name="__codelineno-11-38" href="#__codelineno-11-38"></a>
+</span><span id="__span-11-39"><a id="__codelineno-11-39" name="__codelineno-11-39" href="#__codelineno-11-39"></a><span class="nt">security.txt</span><span class="p">:</span>
+</span><span id="__span-11-40"><a id="__codelineno-11-40" name="__codelineno-11-40" href="#__codelineno-11-40"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-11-41"><a id="__codelineno-11-41" name="__codelineno-11-41" href="#__codelineno-11-41"></a><span class="w">  </span><span class="nt">contact</span><span class="p">:</span><span class="w"> </span><span class="s">"mailto:security@example.net"</span>
+</span><span id="__span-11-42"><a id="__codelineno-11-42" name="__codelineno-11-42" href="#__codelineno-11-42"></a><span class="w">  </span><span class="nt">canonical</span><span class="p">:</span><span class="w"> </span><span class="s">"https://lg.example.net/.well-known/security.txt"</span>
+</span></code></pre></div>
+<h2 id="what-is-not-configurable">What is <em>not</em> configurable<a class="headerlink" href="#what-is-not-configurable" title="Permanent link">&para;</a></h2>
+<p>In case it saves you time grepping:</p>
+<ul>
+<li>SSH <strong>host-key verification</strong> is optional via <code>host_key</code> or <code>known_hosts</code> on each device; when neither is set, Looking Glass falls back to <code>InsecureIgnoreHostKey</code> for backward compatibility.</li>
+<li>SSH <strong>connections are pooled</strong> by default (<code>ssh_pool_size</code> defaults to <code>5</code> when omitted or <code>0</code>; set a negative value such as <code>-1</code> to disable pooling). When enabled, at most that many SSH connections are open at a time. Each request checks out one connection exclusively. SSH exec keeps idle connections open for the next request and validates or reestablishes them if stale. NETCONF uses <code>ssh_pool_size</code> only as a limit on open connections and closes each connection after the request. When a client disconnects, the server closes the connection of its request, so the request does not keep its slot.</li>
+<li>The <strong>health check interval</strong> is hardcoded to 60 seconds (see <code>pkg/http/grpc/grpc.go:healthcheck</code>).</li>
+<li>The <strong>WebUI router-list refresh</strong> is hardcoded to 5 minutes (see <code>webui/src/lib/stores/routers.ts</code>).</li>
+<li>Build-time <strong><code>-ldflags "-X .../utils.release=…"</code></strong> is the only way to set the version string shown in <code>GetInfo</code> / WebUI footer / ETag / Sentry release. The Makefile and Dockerfile both handle this automatically.</li>
+</ul>
+<h2 id="validation-behaviour-cheat-sheet">Validation behaviour cheat sheet<a class="headerlink" href="#validation-behaviour-cheat-sheet" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.yaml</code> missing</td>
+<td>Logged at ERROR; process exits with code 3.</td>
+</tr>
+<tr>
+<td>Malformed YAML or failed <code>ValidateConfig</code></td>
+<td>Logged at ERROR; process exits with code 3.</td>
+</tr>
+<tr>
+<td>Invalid <code>logging.*</code> key</td>
+<td>Logged at ERROR; process exits with code 4.</td>
+</tr>
+<tr>
+<td>Device without <code>hostname</code></td>
+<td>Silently dropped from <code>devices</code> (shifting subsequent IDs).</td>
+</tr>
+<tr>
+<td>Device without <code>source4</code> / <code>source6</code></td>
+<td>Defaults inserted (<code>127.0.0.1</code> / <code>::1</code>). Invalid or explicit <code>""</code> fails validation (exit 3).</td>
+</tr>
+<tr>
+<td>Device with unknown <code>type:</code></td>
+<td>Logged at ERROR and skipped; remaining devices compact into <code>RouterMap</code> (shifting subsequent IDs).</td>
+</tr>
+<tr>
+<td>Invalid <code>redis.ttl</code></td>
+<td>Falls back to 60s; logged at WARNING.</td>
+</tr>
+<tr>
+<td>Invalid <code>redis.uri</code></td>
+<td>Redis wiring (RPC cache, health coordination, BMP, community cache) disabled; logged at ERROR; server keeps starting.</td>
+</tr>
+<tr>
+<td>Bundled template name clash</td>
+<td>Embedded copy skipped; external (ROUTER_DIR) copy wins; warning logged.</td>
+</tr>
+<tr>
+<td>External template parse error</td>
+<td>Logged at ERROR; process exits with code 22.</td>
+</tr>
+<tr>
+<td>Template missing requested op</td>
+<td>Internal <code>errs.OperationUnknown</code> logged at WARN; RPC returns <code>errs.ExecFailed</code> ("execution error", <code>unavailable</code>).</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.expand", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
