@@ -336,7 +336,8 @@ func (r *Resolver) EnrichPathsExcluding(ctx context.Context, bp *pb.BGPPaths, se
 }
 
 // ListDefinitions returns searchable catalog entries across local, IANA well-known,
-// and cached external definitions.
+// and cached external definitions, merging sources so local definitions do not crowd
+// out built-in IANA/RFC entries and deduplicating exact overrides.
 func (r *Resolver) ListDefinitions(query string, limit int) []*pb.CommunityDefinitionEntry {
 	if r == nil || !r.opts.Enabled {
 		return nil
@@ -344,19 +345,17 @@ func (r *Resolver) ListDefinitions(query string, limit int) []*pb.CommunityDefin
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 200 {
-		limit = 200
+	if limit > 1000 {
+		limit = 1000
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 
 	r.mu.RLock()
-	var docs []*CompiledDocument
+	localDocs := make([]*CompiledDocument, 0, len(r.local))
 	for _, e := range r.local {
-		docs = append(docs, e.Compiled)
+		localDocs = append(localDocs, e.Compiled)
 	}
-	if r.iana != nil {
-		docs = append(docs, r.iana)
-	}
+	ianaDoc := r.iana
 	now := time.Now()
 	var extASNs []uint32
 	for asn, entry := range r.extCache {
@@ -365,22 +364,68 @@ func (r *Resolver) ListDefinitions(query string, limit int) []*pb.CommunityDefin
 		}
 	}
 	sort.Slice(extASNs, func(i, j int) bool { return extASNs[i] < extASNs[j] })
+	extDocs := make([]*CompiledDocument, 0, len(extASNs))
 	for _, asn := range extASNs {
-		docs = append(docs, r.extCache[asn].compiled)
+		extDocs = append(extDocs, r.extCache[asn].compiled)
 	}
 	r.mu.RUnlock()
 
-	out := make([]*pb.CommunityDefinitionEntry, 0, limit)
-	for _, d := range docs {
-		for _, entry := range d.CatalogEntries() {
-			if q != "" && !matchesCatalogQuery(entry, q) {
+	seenExact := make(map[string]struct{})
+	collect := func(docs []*CompiledDocument) []*pb.CommunityDefinitionEntry {
+		var matched []*pb.CommunityDefinitionEntry
+		for _, d := range docs {
+			if d == nil {
 				continue
 			}
-			out = append(out, entry)
-			if len(out) >= limit {
-				return out
+			for _, entry := range d.CatalogEntries() {
+				if q != "" && !matchesCatalogQuery(entry, q) {
+					continue
+				}
+				if entry.Exact && entry.PatternExample != "" {
+					key := fmt.Sprintf("%d:%s", entry.Type, entry.PatternExample)
+					if _, dup := seenExact[key]; dup {
+						continue
+					}
+					seenExact[key] = struct{}{}
+				}
+				matched = append(matched, entry)
 			}
 		}
+		return matched
+	}
+
+	localEntries := collect(localDocs)
+	var ianaEntries []*pb.CommunityDefinitionEntry
+	if ianaDoc != nil {
+		ianaEntries = collect([]*CompiledDocument{ianaDoc})
+	}
+	extEntries := collect(extDocs)
+
+	ianaReserve := len(ianaEntries)
+	if ianaReserve > limit {
+		ianaReserve = limit
+	}
+	if len(localEntries) > 0 && ianaReserve > limit/2 {
+		ianaReserve = limit / 2
+	}
+	localMax := limit - ianaReserve
+	if len(localEntries) > localMax {
+		localEntries = localEntries[:localMax]
+	}
+
+	out := make([]*pb.CommunityDefinitionEntry, 0, limit)
+	out = append(out, localEntries...)
+	for _, e := range ianaEntries {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, e)
+	}
+	for _, e := range extEntries {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -402,6 +447,9 @@ func matchesCatalogQuery(e *pb.CommunityDefinitionEntry, q string) bool {
 		return true
 	}
 	if e.OwnerAsn != 0 && strings.Contains(fmt.Sprintf("as%d", e.OwnerAsn), q) {
+		return true
+	}
+	if e.SourceKind == pb.CommunitySourceKind_COMMUNITY_SOURCE_KIND_WELL_KNOWN && strings.Contains("rfc well-known iana", q) {
 		return true
 	}
 	return false

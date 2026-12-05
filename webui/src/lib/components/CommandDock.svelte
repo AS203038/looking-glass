@@ -20,8 +20,12 @@
 	import { history } from '$lib/stores/history';
 	import {
 		communityCatalog,
+		communityCatalogGroup,
+		communityCatalogGroupLabel,
 		communityCategoryLabel,
-		ensureCommunityCatalog
+		communitySourceLabel,
+		ensureCommunityCatalog,
+		filterCommunityCatalog
 	} from '$lib/stores/communities';
 	import { Pb } from '$lib/grpc';
 	import { getEnv } from '$lib/env';
@@ -162,20 +166,13 @@
 
 	const filteredCatalog = $derived.by(() => {
 		if (!isCommunityCmd) return [];
-		const q = $parameter.trim().toLowerCase();
-		const entries = $communityCatalog;
-		if (!q) return entries.slice(0, 12);
-		return entries
-			.filter((e) => {
-				if (e.patternExample?.toLowerCase().includes(q)) return true;
-				if (e.name?.toLowerCase().includes(q)) return true;
-				if (e.displayLabel?.toLowerCase().includes(q)) return true;
-				if (e.description?.toLowerCase().includes(q)) return true;
-				if (e.ownerOrg?.toLowerCase().includes(q)) return true;
-				if (e.ownerAsn && `as${e.ownerAsn}`.includes(q)) return true;
-				return false;
-			})
-			.slice(0, 12);
+		return filterCommunityCatalog($communityCatalog, $parameter);
+	});
+
+	const hasMultipleCatalogGroups = $derived.by(() => {
+		if (filteredCatalog.length < 2) return false;
+		const first = communityCatalogGroup(filteredCatalog[0]);
+		return filteredCatalog.some((e) => communityCatalogGroup(e) !== first);
 	});
 
 	const matchedCatalogEntry = $derived.by(() => {
@@ -208,9 +205,19 @@
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			commActiveIdx = (commActiveIdx + 1) % filteredCatalog.length;
+			requestAnimationFrame(() => {
+				document
+					.getElementById(`lg-comm-opt-${commActiveIdx}`)
+					?.scrollIntoView?.({ block: 'nearest' });
+			});
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			commActiveIdx = (commActiveIdx - 1 + filteredCatalog.length) % filteredCatalog.length;
+			requestAnimationFrame(() => {
+				document
+					.getElementById(`lg-comm-opt-${commActiveIdx}`)
+					?.scrollIntoView?.({ block: 'nearest' });
+			});
 		} else if (e.key === 'Enter' && filteredCatalog[commActiveIdx]) {
 			const selected = filteredCatalog[commActiveIdx];
 			if ($parameter.trim() !== selected.patternExample) {
@@ -677,6 +684,17 @@
 								>
 									{#each filteredCatalog as entry, ei (`${entry.patternExample}-${ei}`)}
 										{@const cat = communityCategoryLabel(entry.category)}
+										{@const group = communityCatalogGroup(entry)}
+										{@const src = communitySourceLabel(entry.sourceKind)}
+										{#if hasMultipleCatalogGroups && (ei === 0 || group !== communityCatalogGroup(filteredCatalog[ei - 1]))}
+											<li
+												role="presentation"
+												class="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold tracking-wide uppercase"
+												style="color: var(--color-fg-subtle);"
+											>
+												{communityCatalogGroupLabel(group)}
+											</li>
+										{/if}
 										<li id={`lg-comm-opt-${ei}`} role="option" aria-selected={ei === commActiveIdx}>
 											<button
 												type="button"
@@ -704,6 +722,9 @@
 															>
 																{cat}
 															</span>
+														{/if}
+														{#if src}
+															<span class="lg-badge !px-1.5 !py-0 text-[10px]">{src}</span>
 														{/if}
 													</div>
 													{#if entry.description}

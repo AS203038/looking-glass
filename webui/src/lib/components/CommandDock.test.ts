@@ -158,4 +158,73 @@ describe('CommandDock', () => {
 		await fireEvent.click(getByRole('button', { name: 'Last results' }));
 		expect(get(sheetState)).toBe('half');
 	});
+
+	it('merges custom and RFC community hints with group headers and provenance badges', async () => {
+		const mockClient = {
+			listCommunityDefinitions: vi.fn().mockResolvedValue(
+				fromJson(Pb.ListCommunityDefinitionsResponseSchema, {
+					definitions: []
+				})
+			)
+		};
+		vi.spyOn(grpc, 'LookingGlassClient').mockReturnValue(
+			mockClient as unknown as ReturnType<typeof grpc.LookingGlassClient>
+		);
+
+		const { container, getByLabelText, findByRole } = render(CommandDock);
+		await fireEvent.change(getByLabelText('Action'), { target: { value: 'bgp_community' } });
+
+		const customEntries = Array.from({ length: 20 }, (_, i) =>
+			fromJson(Pb.CommunityDefinitionEntrySchema, {
+				name: `CUSTOM-${i + 1}`,
+				displayLabel: `Custom ${i + 1}`,
+				patternExample: `214503:1:${i + 1}`,
+				exact: true,
+				category: 'COMMUNITY_CATEGORY_INFORMATIONAL',
+				description: `Custom community ${i + 1}`,
+				sourceKind: 'COMMUNITY_SOURCE_KIND_LOCAL',
+				type: 'COMMUNITY_TYPE_LARGE'
+			})
+		);
+		const rfcEntries = [
+			fromJson(Pb.CommunityDefinitionEntrySchema, {
+				name: 'BLACKHOLE',
+				displayLabel: 'BLACKHOLE',
+				patternExample: '65535:666',
+				exact: true,
+				category: 'COMMUNITY_CATEGORY_ACTION',
+				description: 'Drop traffic to prefix (RFC 7999)',
+				sourceKind: 'COMMUNITY_SOURCE_KIND_WELL_KNOWN',
+				type: 'COMMUNITY_TYPE_REGULAR'
+			}),
+			fromJson(Pb.CommunityDefinitionEntrySchema, {
+				name: 'NO_EXPORT',
+				displayLabel: 'NO_EXPORT',
+				patternExample: '65535:65281',
+				exact: true,
+				category: 'COMMUNITY_CATEGORY_ACTION',
+				description: 'Do not advertise outside local AS (RFC 1997)',
+				sourceKind: 'COMMUNITY_SOURCE_KIND_WELL_KNOWN',
+				type: 'COMMUNITY_TYPE_REGULAR'
+			})
+		];
+
+		communityCatalog.set([...customEntries, ...rfcEntries]);
+
+		const paramInput = getByLabelText('Parameter') as HTMLInputElement;
+		await fireEvent.focus(paramInput);
+
+		const listbox = await findByRole('listbox', { name: 'Community suggestions' });
+		expect(listbox.textContent).toContain('Custom');
+		expect(listbox.textContent).toContain('RFC / IANA Well-Known');
+		expect(listbox.textContent).toContain('Local');
+		expect(listbox.textContent).toContain('IANA');
+		expect(listbox.textContent).toContain('214503:1:20');
+		expect(listbox.textContent).toContain('65535:666');
+		expect(listbox.textContent).toContain('65535:65281');
+
+		await fireEvent.input(paramInput, { target: { value: '65535:666' } });
+		const status = container.querySelector('p[aria-live="polite"]')!;
+		expect(status.textContent).toContain('BLACKHOLE');
+	});
 });
