@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/asn1"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -463,5 +464,125 @@ func TestFetcherBlocksExtendedNonPublicIPsAndNon443Ports(t *testing.T) {
 	prod := NewFetcher(time.Second)
 	if _, err := prod.FetchBytes(context.Background(), "https://example.net:8443/.well-known/bgp-communities.json"); err == nil {
 		t.Fatal("expected non-443 port to be rejected in production Fetcher")
+	}
+}
+
+func TestListDefinitionsMergesLocalAndIANA(t *testing.T) {
+	dir := t.TempDir()
+	var sb strings.Builder
+	sb.WriteString("autonomous-system-id: 65010\nregular:\n")
+	for i := 1; i <= 250; i++ {
+		fmt.Fprintf(&sb, "  - name: \"CUSTOM-%03d\"\n    category: \"informational\"\n    description: \"Custom rule %d\"\n    global-admin: 65010\n    local-admin:\n      field:\n        - name: \"Code\"\n          pattern: \"%d\"\n          description: \"Custom %d\"\n", i, i, i, i)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewResolver(Options{
+		Enabled:       true,
+		LocalDir:      dir,
+		WellKnownIANA: true,
+	}, nil)
+
+	ianaCount := len(WellKnownIANADocument().CatalogEntries())
+	countSources := func(entries []*pb.CommunityDefinitionEntry) (local, iana int) {
+		for _, e := range entries {
+			switch e.GetSourceKind() {
+			case pb.CommunitySourceKind_COMMUNITY_SOURCE_KIND_LOCAL:
+				local++
+			case pb.CommunitySourceKind_COMMUNITY_SOURCE_KIND_WELL_KNOWN:
+				iana++
+			}
+		}
+		return local, iana
+	}
+
+	// Default limit (50) preserves all IANA entries alongside local entries.
+	defEntries := r.ListDefinitions("", 0)
+	if len(defEntries) != 50 {
+		t.Fatalf("ListDefinitions('', 0) len = %d, want 50", len(defEntries))
+	}
+	l50, i50 := countSources(defEntries)
+	if l50 != 50-ianaCount || i50 != ianaCount {
+		t.Errorf("limit 0 (50): local=%d iana=%d, want local=%d iana=%d", l50, i50, 50-ianaCount, ianaCount)
+	}
+
+	// Limit 200 includes all IANA entries merged with 185 local entries.
+	entries200 := r.ListDefinitions("", 200)
+	if len(entries200) != 200 {
+		t.Fatalf("ListDefinitions('', 200) len = %d, want 200", len(entries200))
+	}
+	l200, i200 := countSources(entries200)
+	if l200 != 200-ianaCount || i200 != ianaCount {
+		t.Errorf("limit 200: local=%d iana=%d, want local=%d iana=%d", l200, i200, 200-ianaCount, ianaCount)
+	}
+
+	// Limit 1000 includes all 250 local entries AND all IANA entries.
+	entries1000 := r.ListDefinitions("", 1000)
+	if len(entries1000) != 250+ianaCount {
+		t.Fatalf("ListDefinitions('', 1000) len = %d, want %d", len(entries1000), 250+ianaCount)
+	}
+	l1000, i1000 := countSources(entries1000)
+	if l1000 != 250 || i1000 != ianaCount {
+		t.Errorf("limit 1000: local=%d iana=%d, want local=250 iana=%d", l1000, i1000, ianaCount)
+	}
+
+	// Small limits reserve at most half for IANA when local entries exist, and never panic at 1.
+	entries10 := r.ListDefinitions("", 10)
+	l10, i10 := countSources(entries10)
+	if len(entries10) != 10 || l10 != 5 || i10 != 5 {
+		t.Errorf("limit 10: len=%d local=%d iana=%d, want 10/5/5", len(entries10), l10, i10)
+	}
+	entries1 := r.ListDefinitions("", 1)
+	l1, i1 := countSources(entries1)
+	if len(entries1) != 1 || l1 != 1 || i1 != 0 {
+		t.Errorf("limit 1: len=%d local=%d iana=%d, want 1/1/0", len(entries1), l1, i1)
+	}
+
+	// Querying "rfc" matches built-in IANA entries.
+	rfcEntries := r.ListDefinitions("rfc", 50)
+	if len(rfcEntries) == 0 {
+		t.Fatal("expected 'rfc' query to return IANA entries")
+	}
+	for _, e := range rfcEntries {
+		if e.GetSourceKind() != pb.CommunitySourceKind_COMMUNITY_SOURCE_KIND_WELL_KNOWN {
+			t.Errorf("expected WELL_KNOWN entry for 'rfc' query, got %+v", e)
+		}
+	}
+
+	// Local override for an exact IANA community (65535:666) deduplicates in favor of local.
+	overrideDir := t.TempDir()
+	overrideYAML := `
+regular:
+  - name: "LOCAL-BLACKHOLE"
+    category: "action"
+    description: "Custom blackhole override"
+    global-admin: 65535
+    local-admin:
+      field:
+        - name: "Value"
+          pattern: "666"
+          description: "Local Blackhole"
+`
+	if err := os.WriteFile(filepath.Join(overrideDir, "override.yaml"), []byte(overrideYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rOverride := NewResolver(Options{
+		Enabled:       true,
+		LocalDir:      overrideDir,
+		WellKnownIANA: true,
+	}, nil)
+	ovEntries := rOverride.ListDefinitions("", 100)
+	var bhMatches []*pb.CommunityDefinitionEntry
+	for _, e := range ovEntries {
+		if e.GetPatternExample() == "65535:666" {
+			bhMatches = append(bhMatches, e)
+		}
+	}
+	if len(ovEntries) != ianaCount {
+		t.Errorf("override catalog len = %d, want %d", len(ovEntries), ianaCount)
+	}
+	if len(bhMatches) != 1 || bhMatches[0].GetSourceKind() != pb.CommunitySourceKind_COMMUNITY_SOURCE_KIND_LOCAL || bhMatches[0].GetName() != "LOCAL-BLACKHOLE" {
+		t.Errorf("expected single LOCAL override for 65535:666, got %+v", bhMatches)
 	}
 }

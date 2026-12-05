@@ -118,8 +118,8 @@ Request:
 
 | Field   | Type   | Default | Description                                                                                             |
 | ------- | ------ | ------- | ------------------------------------------------------------------------------------------------------- |
-| `query` | string | `""`    | Case-insensitive substring filter across `name`, `display_label`, `description`, `pattern_example`, `owner_org`, and `as<owner_asn>`. |
-| `limit` | uint32 | `50`    | Maximum returned entries (`0` defaults to `50`; server caps at `200`).                                  |
+| `query` | string | `""`    | Case-insensitive substring filter across `name`, `display_label`, `description`, `pattern_example`, `owner_org`, `as<owner_asn>`, and RFC/IANA well-known keywords. |
+| `limit` | uint32 | `50`    | Maximum returned entries (`0` defaults to `50`; server caps at `1000`). Built-in RFC/IANA entries are merged alongside local definitions so custom files do not crowd them out. |
 
 Response:
 

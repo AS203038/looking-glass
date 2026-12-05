@@ -40,7 +40,7 @@ export async function ensureCommunityCatalog(): Promise<void> {
 	if (catalogInflight) return catalogInflight;
 	catalogInflight = (async () => {
 		try {
-			const res = await LookingGlassClient().listCommunityDefinitions({ limit: 200 });
+			const res = await LookingGlassClient().listCommunityDefinitions({ limit: 1000 });
 			communityCatalog.set(res.definitions ?? []);
 			catalogLoaded = true;
 		} catch {
@@ -78,6 +78,105 @@ export function communitySourceLabel(kind: Pb.CommunitySourceKind): string {
 		default:
 			return '';
 	}
+}
+
+export type CommunityCatalogGroup = 'local' | 'well_known' | 'other';
+
+/** Classifies a catalog entry into its display group for CommandDock autocomplete. */
+export function communityCatalogGroup(entry: Pb.CommunityDefinitionEntry): CommunityCatalogGroup {
+	switch (entry.sourceKind) {
+		case Pb.CommunitySourceKind.LOCAL:
+			return 'local';
+		case Pb.CommunitySourceKind.WELL_KNOWN:
+			return 'well_known';
+		default:
+			return 'other';
+	}
+}
+
+/** Human-readable group header label for a catalog group. */
+export function communityCatalogGroupLabel(group: CommunityCatalogGroup): string {
+	switch (group) {
+		case 'local':
+			return 'Custom';
+		case 'well_known':
+			return 'RFC / IANA Well-Known';
+		default:
+			return 'Discovered';
+	}
+}
+
+function matchesCatalogEntry(e: Pb.CommunityDefinitionEntry, q: string): boolean {
+	if (e.patternExample?.toLowerCase().includes(q)) return true;
+	if (e.name?.toLowerCase().includes(q)) return true;
+	if (e.displayLabel?.toLowerCase().includes(q)) return true;
+	if (e.description?.toLowerCase().includes(q)) return true;
+	if (e.ownerOrg?.toLowerCase().includes(q)) return true;
+	if (e.ownerAsn && `as${e.ownerAsn}`.includes(q)) return true;
+	const cat = communityCategoryLabel(e.category).toLowerCase();
+	if (cat && cat.includes(q)) return true;
+	const src = communitySourceLabel(e.sourceKind).toLowerCase();
+	if (src && src.includes(q)) return true;
+	if (e.sourceKind === Pb.CommunitySourceKind.WELL_KNOWN && 'rfc well-known iana'.includes(q)) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Filters, deduplicates, and merges custom (LOCAL), RFC/IANA (WELL_KNOWN), and
+ * discovered entries so custom definitions never crowd out built-in RFC hints.
+ */
+export function filterCommunityCatalog(
+	entries: Pb.CommunityDefinitionEntry[],
+	query: string,
+	maxItems = 200
+): Pb.CommunityDefinitionEntry[] {
+	if (maxItems <= 0 || entries.length === 0) return [];
+	const q = query.trim().toLowerCase();
+
+	const local: Pb.CommunityDefinitionEntry[] = [];
+	const wellKnown: Pb.CommunityDefinitionEntry[] = [];
+	const other: Pb.CommunityDefinitionEntry[] = [];
+
+	for (const e of entries) {
+		if (q && !matchesCatalogEntry(e, q)) continue;
+		const group = communityCatalogGroup(e);
+		if (group === 'local') local.push(e);
+		else if (group === 'well_known') wellKnown.push(e);
+		else other.push(e);
+	}
+
+	const seenExact = new Set<string>();
+	const dedup = (list: Pb.CommunityDefinitionEntry[]) =>
+		list.filter((e) => {
+			if (!e.exact || !e.patternExample) return true;
+			const key = `${e.type}:${e.patternExample}`;
+			if (seenExact.has(key)) return false;
+			seenExact.add(key);
+			return true;
+		});
+
+	const dedupLocal = dedup(local);
+	const dedupWellKnown = dedup(wellKnown);
+	const dedupOther = dedup(other);
+
+	const wellKnownReserve =
+		dedupLocal.length > 0 || dedupOther.length > 0
+			? Math.min(dedupWellKnown.length, Math.floor(maxItems / 2))
+			: Math.min(dedupWellKnown.length, maxItems);
+	const localMax = Math.max(0, maxItems - wellKnownReserve);
+
+	const out: Pb.CommunityDefinitionEntry[] = dedupLocal.slice(0, localMax);
+	for (const e of dedupWellKnown) {
+		if (out.length >= maxItems) break;
+		out.push(e);
+	}
+	for (const e of dedupOther) {
+		if (out.length >= maxItems) break;
+		out.push(e);
+	}
+	return out;
 }
 
 /** Returns concatenated lowercase searchable text for a community and optional metadata. */
