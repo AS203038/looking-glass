@@ -5,6 +5,7 @@ package routers
 import (
 	"log/slog"
 	"os"
+	"sync/atomic"
 
 	"github.com/AS203038/looking-glass/pkg/logging"
 	"github.com/AS203038/looking-glass/pkg/utils"
@@ -21,8 +22,28 @@ const (
 
 // _routers is the process-global template registry, populated by init().
 var (
-	_routers = make(map[string]utils.Router)
+	_routers           = make(map[string]utils.Router)
+	skippedUnknownType atomic.Int64
+	builtinTemplates   atomic.Int64
+	overrideTemplates  atomic.Int64
+	customTemplates    atomic.Int64
 )
+
+// TemplateStats returns the counts of loaded router templates partitioned by builtin, override, and custom sources.
+func TemplateStats() (builtin, override, custom int) {
+	b := int(builtinTemplates.Load())
+	o := int(overrideTemplates.Load())
+	c := int(customTemplates.Load()) - o
+	if c < 0 {
+		c = 0
+	}
+	return b, o, c
+}
+
+// SkippedUnknownType returns the number of devices skipped for unknown template types in the latest [CreateRouterMap] call.
+func SkippedUnknownType() int {
+	return int(skippedUnknownType.Load())
+}
 
 // register installs rt under name in the global registry. Exits the
 // process on empty name or duplicate registration.
@@ -74,6 +95,7 @@ func CreateRouterMap(cfg *utils.Config) utils.RouterMap {
 			slog.String("host", v.Hostname))
 		rm = append(rm, ri)
 	}
+	skippedUnknownType.Store(int64(skipped))
 	routersLog.Info("router catalogue built",
 		slog.Int("devices", len(cfg.Devices)),
 		slog.Int("registered", len(rm)),

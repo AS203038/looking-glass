@@ -48,6 +48,7 @@ logging:                                                                  # Logg
         tpl: info                                                         #     tpl: vendor-template command rendering
         parse: info                                                       #     parse: textfsm/native_json/builtin output parsers
         communities: info                                                 #     communities: draft-ietf-grow-yang-bgp-communities-10 decoder & discovery
+        metrics: info                                                     #     metrics: dedicated Prometheus metrics HTTP listener
         stdlog: info                                                      #     stdlog: stdlib log bridge (e.g. net/http server errors)
 
 communities:                                                              # BGP Community Decoding & Discovery (draft-ietf-grow-yang-bgp-communities-10)
@@ -88,6 +89,13 @@ bmp:                                                                      # Opti
     flush_batch_size: 256                                                 #   Max route updates buffered per flush
     allowed_cidrs: []                                                     #   Optional IP/CIDR allowlist for incoming BMP feeds
     strict_router_match: false                                            #   Reject unmatched BMP feeds when true
+
+metrics:                                                                  # Optional Prometheus Metrics HTTP Listener (distinct from grpc.listen)
+    enabled: false                                                        #   Enable dedicated Prometheus exposition server (default: false)
+    listen: ":9090"                                                       #   TCP listen address (use "127.0.0.1:9090" for loopback-only binding)
+    path: "/metrics"                                                      #   HTTP path for Prometheus scrapes (must start with '/')
+    go_runtime: true                                                      #   Export Go runtime, process, and build info collectors (default: true)
+    per_peer_bmp: false                                                   #   Export per-BGP-peer BMP gauges (high cardinality; default: false)
 
 web:                                                                      # WebUI Settings, Most if not all of these are entirely optional
     enabled: true                                                         #   Enable or disable web interface

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,9 +13,11 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	"github.com/redis/go-redis/v9"
 )
@@ -41,9 +44,66 @@ type Collector struct {
 	ln              net.Listener
 	log             *slog.Logger
 
-	mu       sync.Mutex
-	sessions map[string]*bmpSession
-	wg       sync.WaitGroup
+	mu          sync.Mutex
+	sessions    map[string]*bmpSession
+	activeConns atomic.Int64
+	wg          sync.WaitGroup
+}
+
+// Stats returns a point-in-time snapshot of the BMP collector's in-memory session and peer state.
+func (c *Collector) Stats() metrics.BMPSnapshot {
+	if c == nil {
+		return metrics.BMPSnapshot{}
+	}
+	c.mu.Lock()
+	sessList := make([]*bmpSession, 0, len(c.sessions))
+	for _, s := range c.sessions {
+		sessList = append(sessList, s)
+	}
+	c.mu.Unlock()
+
+	snap := metrics.BMPSnapshot{
+		ActiveConnections: int(c.activeConns.Load()),
+		MaxConnections:    c.cfg.MaxConnections,
+		QueueCapacity:     eventQueueCapacity,
+		Sessions:          make([]metrics.BMPSessionSnapshot, 0, len(sessList)),
+	}
+	for _, s := range sessList {
+		s.mu.RLock()
+		rLabel := "<unmatched>"
+		if s.matched && s.routerName != "" {
+			rLabel = s.routerName
+		}
+		var recv, acc, sent uint64
+		for _, ps := range s.peerStates {
+			recv += ps.info.PrefixesReceived
+			acc += ps.info.PrefixesAccepted
+			sent += ps.info.PrefixesSent
+			snap.Peers = append(snap.Peers, metrics.BMPPeerSnapshot{
+				Router:           rLabel,
+				PeerIP:           ps.info.IP,
+				PeerASN:          ps.info.ASN,
+				Up:               ps.info.State == "established",
+				ReceivedPrefixes: ps.info.PrefixesReceived,
+				AcceptedPrefixes: ps.info.PrefixesAccepted,
+				SentPrefixes:     ps.info.PrefixesSent,
+			})
+		}
+		ss := metrics.BMPSessionSnapshot{
+			Router:           rLabel,
+			Matched:          s.matched,
+			ConnectedAt:      s.connectedAt,
+			PeersEstablished: len(s.peerStates),
+			QueueLen:         len(s.events),
+			ReceivedPrefixes: recv,
+			AcceptedPrefixes: acc,
+			SentPrefixes:     sent,
+			LocRIBPrefixes:   s.locRIBRoutes,
+		}
+		s.mu.RUnlock()
+		snap.Sessions = append(snap.Sessions, ss)
+	}
+	return snap
 }
 
 // Addr returns the listener's bound network address.
@@ -138,6 +198,7 @@ func (c *Collector) acceptLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			default:
+				metrics.RecordBMPConnection("accept_error")
 				c.log.Debug("BMP accept failed", slog.Any("err", err))
 				continue
 			}
@@ -145,6 +206,7 @@ func (c *Collector) acceptLoop(ctx context.Context) {
 
 		remoteIP, ok := extractNormalizedAddr(conn.RemoteAddr().String())
 		if len(c.allowedPrefixes) > 0 && (!ok || !addrInPrefixes(remoteIP, c.allowedPrefixes)) {
+			metrics.RecordBMPConnection("rejected_cidr")
 			c.log.Warn("rejected BMP connection outside allowed_cidrs",
 				slog.String("remote", conn.RemoteAddr().String()))
 			_ = conn.Close()
@@ -154,12 +216,15 @@ func (c *Collector) acceptLoop(ctx context.Context) {
 		select {
 		case c.sem <- struct{}{}:
 		default:
+			metrics.RecordBMPConnection("rejected_max_connections")
 			c.log.Warn("rejected BMP connection: max_connections reached",
 				slog.String("remote", conn.RemoteAddr().String()),
 				slog.Int("max_connections", c.cfg.MaxConnections))
 			_ = conn.Close()
 			continue
 		}
+		metrics.RecordBMPConnection("accepted")
+		c.activeConns.Add(1)
 
 		if tc, ok := conn.(*net.TCPConn); ok {
 			_ = tc.SetKeepAlive(true)
@@ -169,6 +234,7 @@ func (c *Collector) acceptLoop(ctx context.Context) {
 		c.wg.Add(1)
 		go func(nc net.Conn) {
 			defer c.wg.Done()
+			defer c.activeConns.Add(-1)
 			defer func() { <-c.sem }()
 			c.handleConnection(ctx, nc)
 		}(conn)
@@ -183,6 +249,7 @@ type sessionPeerState struct {
 }
 
 type bmpSession struct {
+	mu                sync.RWMutex
 	id                string
 	routerName        string
 	matched           bool
@@ -195,11 +262,22 @@ type bmpSession struct {
 	connectedAt       int64
 	ctx               context.Context
 	cancel            context.CancelFunc
+	events            chan bmpEvent
 	peerStates        map[string]*sessionPeerState
 	seenPeers         map[string]bool
 	eorPeers          map[string]bool
+	locRIBRoutes      uint64
 	reconciled        bool
 	terminatedCleanly bool
+}
+
+func (s *bmpSession) metricRouter() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.matched && s.routerName != "" {
+		return s.routerName
+	}
+	return "<unmatched>"
 }
 
 func newSessionID() string {
@@ -215,6 +293,7 @@ func (c *Collector) registerSession(routerName string, sess *bmpSession) {
 	c.mu.Unlock()
 
 	if prev != nil && prev != sess {
+		metrics.RecordBMPSessionReplacement(sess.metricRouter())
 		c.log.Info("replacing active BMP session for router",
 			slog.String("router", routerName),
 			slog.String("old_session", prev.id),
@@ -283,6 +362,7 @@ func (c *Collector) handleConnection(parentCtx context.Context, conn net.Conn) {
 		remoteHost = norm.String()
 	}
 
+	events := make(chan bmpEvent, eventQueueCapacity)
 	sess := &bmpSession{
 		id:          newSessionID(),
 		routerName:  routerName,
@@ -291,6 +371,7 @@ func (c *Collector) handleConnection(parentCtx context.Context, conn net.Conn) {
 		connectedAt: time.Now().Unix(),
 		ctx:         sessCtx,
 		cancel:      sessCancel,
+		events:      events,
 		peerStates:  make(map[string]*sessionPeerState),
 		seenPeers:   make(map[string]bool),
 		eorPeers:    make(map[string]bool),
@@ -313,14 +394,13 @@ func (c *Collector) handleConnection(parentCtx context.Context, conn net.Conn) {
 		slog.String("session", sess.id))
 	log.Info("BMP router telemetry feed connected")
 
-	events := make(chan bmpEvent, eventQueueCapacity)
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
 		c.runSessionWriter(sess, events, remoteHost, log)
 	}()
 
-	c.runSessionReader(sessCtx, conn, events, log)
+	c.runSessionReader(sessCtx, sess, conn, events, log)
 	close(events)
 	<-writerDone
 }
@@ -342,7 +422,28 @@ func (c *Collector) upsertSessionRecord(sess *bmpSession) {
 	_ = UpsertBMPRouterSession(sess.ctx, c.rdb, sess.routerName, info, c.cfg.StaleTTL)
 }
 
-func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events chan<- bmpEvent, log *slog.Logger) {
+func bmpMsgTypeLabel(msgType uint8) string {
+	switch msgType {
+	case BMPMsgTypeRouteMonitoring:
+		return "route_monitoring"
+	case BMPMsgTypeStatsReport:
+		return "stats_report"
+	case BMPMsgTypePeerDown:
+		return "peer_down"
+	case BMPMsgTypePeerUp:
+		return "peer_up"
+	case BMPMsgTypeInitiation:
+		return "initiation"
+	case BMPMsgTypeTermination:
+		return "termination"
+	case BMPMsgTypeRouteMirroring:
+		return "route_mirroring"
+	default:
+		return "unknown"
+	}
+}
+
+func (c *Collector) runSessionReader(ctx context.Context, sess *bmpSession, conn net.Conn, events chan<- bmpEvent, log *slog.Logger) {
 	br := bufio.NewReaderSize(conn, 64*1024)
 	headerBuf := make([]byte, bmpCommonHeaderLen)
 	var payloadBuf []byte
@@ -360,23 +461,38 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 		}
 		_, err := io.ReadFull(br, headerBuf)
 		if err != nil {
+			reason := "read_error"
+			if ctx.Err() != nil {
+				reason = "context_canceled"
+			} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				reason = "eof"
+			}
+			metrics.RecordBMPSessionDisconnect(sess.metricRouter(), reason)
 			log.Info("BMP telemetry feed disconnected", slog.Any("err", err))
 			return
 		}
 		version, length, msgType, err := ParseBMPCommonHeader(headerBuf)
 		if err != nil {
+			metrics.RecordBMPDecodeError(sess.metricRouter(), "common_header")
+			metrics.RecordBMPSessionDisconnect(sess.metricRouter(), "header_error")
 			log.Error("malformed BMP common header", slog.Any("err", err))
 			return
 		}
 		if version != BMPVersion {
+			metrics.RecordBMPDecodeError(sess.metricRouter(), "common_header")
+			metrics.RecordBMPSessionDisconnect(sess.metricRouter(), "unsupported_version")
 			log.Error("unsupported BMP version", slog.Int("version", int(version)))
 			return
 		}
 		if length < bmpCommonHeaderLen {
+			metrics.RecordBMPDecodeError(sess.metricRouter(), "common_header")
+			metrics.RecordBMPSessionDisconnect(sess.metricRouter(), "invalid_length")
 			log.Error("invalid BMP message length", slog.Uint64("length", uint64(length)))
 			return
 		}
 		if length > maxBMPMessageLen {
+			metrics.RecordBMPDecodeError(sess.metricRouter(), "common_header")
+			metrics.RecordBMPSessionDisconnect(sess.metricRouter(), "payload_too_large")
 			log.Error("BMP message exceeds max length", slog.Uint64("length", uint64(length)))
 			return
 		}
@@ -389,10 +505,20 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 		if payloadLen > 0 {
 			_, err = io.ReadFull(br, payload)
 			if err != nil {
+				reason := "read_error"
+				if ctx.Err() != nil {
+					reason = "context_canceled"
+				} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+					reason = "eof"
+				}
+				metrics.RecordBMPSessionDisconnect(sess.metricRouter(), reason)
 				log.Error("failed to read BMP payload", slog.Any("err", err))
 				return
 			}
 		}
+
+		rlabel := sess.metricRouter()
+		metrics.RecordBMPMessage(rlabel, bmpMsgTypeLabel(msgType), int(length))
 
 		var ev bmpEvent
 		var sendEvent bool
@@ -401,6 +527,7 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 		case BMPMsgTypeInitiation:
 			initMsg, ierr := ParseInitiationMessage(payload)
 			if ierr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "initiation")
 				log.Debug("malformed BMP Initiation message", slog.Any("err", ierr))
 				continue
 			}
@@ -410,6 +537,7 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 		case BMPMsgTypeTermination:
 			termMsg, terr := ParseTerminationMessage(payload)
 			if terr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "termination")
 				log.Debug("malformed BMP Termination message", slog.Any("err", terr))
 				termMsg = &TerminationMessage{ReasonText: "terminated"}
 			}
@@ -418,10 +546,12 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 
 		case BMPMsgTypePeerUp:
 			if len(payload) < bmpPerPeerHeaderLen {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			peer, perr := ParsePerPeerHeader(payload[:bmpPerPeerHeaderLen])
 			if perr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			var peerUp *PeerUpMessage
@@ -429,6 +559,7 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 				var uerr error
 				peerUp, uerr = ParsePeerUpMessage(peer, payload[bmpPerPeerHeaderLen:])
 				if uerr != nil {
+					metrics.RecordBMPDecodeError(rlabel, "peer_up")
 					log.Debug("malformed BMP PeerUp body", slog.String("peer", peer.PeerAddress), slog.Any("err", uerr))
 				} else {
 					capsByPeer[peer.PeerKey()] = peerCaps{
@@ -442,10 +573,12 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 
 		case BMPMsgTypePeerDown:
 			if len(payload) < bmpPerPeerHeaderLen {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			peer, perr := ParsePerPeerHeader(payload[:bmpPerPeerHeaderLen])
 			if perr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			var peerDn *PeerDownMessage
@@ -453,6 +586,7 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 				var derr error
 				peerDn, derr = ParsePeerDownMessage(payload[bmpPerPeerHeaderLen:])
 				if derr != nil {
+					metrics.RecordBMPDecodeError(rlabel, "peer_down")
 					log.Debug("malformed BMP PeerDown body", slog.String("peer", peer.PeerAddress), slog.Any("err", derr))
 				}
 			}
@@ -462,14 +596,17 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 
 		case BMPMsgTypeStatsReport:
 			if len(payload) < bmpPerPeerHeaderLen {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			peer, perr := ParsePerPeerHeader(payload[:bmpPerPeerHeaderLen])
 			if perr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			stats, serr := ParseStatsReport(payload[bmpPerPeerHeaderLen:])
 			if serr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "stats_report")
 				log.Debug("malformed BMP StatsReport", slog.String("peer", peer.PeerAddress), slog.Any("err", serr))
 				continue
 			}
@@ -478,15 +615,21 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 
 		case BMPMsgTypeRouteMonitoring:
 			if len(payload) < bmpPerPeerHeaderLen {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			peer, perr := ParsePerPeerHeader(payload[:bmpPerPeerHeaderLen])
 			if perr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "per_peer_header")
 				continue
 			}
 			bgpPayload := payload[bmpPerPeerHeaderLen:]
 			bgpMsg, _, berr := ParseBGPMessage(bgpPayload)
-			if berr != nil || bgpMsg.Type != BGPMsgUpdate {
+			if berr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "bgp_frame")
+				continue
+			}
+			if bgpMsg.Type != BGPMsgUpdate {
 				continue
 			}
 			opts := BGPUpdateOptions{
@@ -501,6 +644,7 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 			}
 			update, uerr := ParseBGPUpdateWithOptions(bgpMsg.Body, opts)
 			if uerr != nil {
+				metrics.RecordBMPDecodeError(rlabel, "bgp_update")
 				log.Debug("malformed BGP UPDATE in BMP RouteMonitoring",
 					slog.String("peer", peer.PeerAddress),
 					slog.Any("err", uerr))
@@ -522,10 +666,12 @@ func (c *Collector) runSessionReader(ctx context.Context, conn net.Conn, events 
 			select {
 			case events <- ev:
 			case <-ctx.Done():
+				metrics.RecordBMPSessionDisconnect(sess.metricRouter(), "context_canceled")
 				return
 			}
 		}
 		if msgType == BMPMsgTypeTermination {
+			metrics.RecordBMPSessionDisconnect(sess.metricRouter(), "clean_termination")
 			return
 		}
 	}
@@ -562,11 +708,14 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 			return true
 		}
 		if c.cfg.StrictRouterMatch {
+			metrics.RecordBMPConnection("rejected_strict_match")
 			log.Warn("closing unmatched BMP connection under strict_router_match")
 			sess.cancel()
 			return false
 		}
+		sess.mu.Lock()
 		sess.routerName = remoteHost
+		sess.mu.Unlock()
 		c.registerSession(sess.routerName, sess)
 		sess.registered = true
 		c.upsertSessionRecord(sess)
@@ -580,25 +729,72 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 			pendingCount = 0
 			return
 		}
+		rlabel := sess.metricRouter()
+		flushStart := time.Now()
+		totalMutations := 0
+		hadErr := false
 		for _, k := range pendingOrder {
 			b := pending[k]
 			if b == nil || len(b.mutations) == 0 {
 				continue
 			}
+			totalMutations += len(b.mutations)
 			res, err := ApplyRIBMutations(
 				sess.ctx, c.rdb, sess.routerName,
 				b.table, b.peerKey, b.peerIP, b.peerASN,
 				b.hasPostPolicy, b.mutations,
 			)
 			if err != nil {
+				hadErr = true
 				logRedisErr("BMP RIB batch write failed", err)
 				continue
 			}
-			if b.table != TableLocRIB {
+			if b.table == TableLocRIB {
+				sess.mu.Lock()
+				sess.locRIBRoutes = applyCounterDelta(sess.locRIBRoutes, res.ReceivedDelta)
+				sess.mu.Unlock()
+			} else {
+				sess.mu.Lock()
+				if ps := sess.peerStates[b.peerKey]; ps != nil {
+					switch b.table {
+					case TableAdjRIBIn:
+						prevPost := ps.info.HasPostPolicy
+						if res.SawPrePolicy {
+							ps.info.HasPrePolicy = true
+						}
+						if res.SawPostPolicy {
+							ps.info.HasPostPolicy = true
+						}
+						if b.hasPostPolicy {
+							ps.info.HasPostPolicy = true
+						}
+						ps.info.PrefixesReceived = applyCounterDelta(ps.info.PrefixesReceived, res.ReceivedDelta)
+						if ps.info.HasPostPolicy {
+							if !prevPost {
+								ps.info.PrefixesAccepted = 0
+							}
+							ps.info.PrefixesAccepted = applyCounterDelta(ps.info.PrefixesAccepted, res.AcceptedDelta)
+						} else {
+							ps.info.PrefixesAccepted = ps.info.PrefixesReceived
+						}
+					case TableAdjRIBOut:
+						ps.info.HasAdjRIBOut = true
+						ps.info.PrefixesSent = applyCounterDelta(ps.info.PrefixesSent, res.ReceivedDelta)
+					}
+				}
+				sess.mu.Unlock()
 				if err := applyPeerCounterDelta(sess.ctx, c.rdb, sess.routerName, b.peerKey, b.table, b.hasPostPolicy, res); err != nil {
+					hadErr = true
 					logRedisErr("BMP peer counter update failed", err)
 				}
 			}
+		}
+		if totalMutations > 0 {
+			resLabel := "ok"
+			if hadErr {
+				resLabel = "error"
+			}
+			metrics.RecordBMPFlush(rlabel, resLabel, totalMutations, time.Since(flushStart))
 		}
 		pending = make(map[batchKey]*pendingRIBBatch)
 		pendingOrder = pendingOrder[:0]
@@ -635,8 +831,10 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 					}
 					if !sess.matched && ev.init.SysName != "" {
 						if rn := findRouterBySysName(ev.init.SysName, c.rm); rn != "" {
+							sess.mu.Lock()
 							sess.routerName = rn
 							sess.matched = true
+							sess.mu.Unlock()
 							c.registerSession(rn, sess)
 							sess.registered = true
 							log = c.log.With(
@@ -711,9 +909,12 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 					}
 				}
 				ps.info = info
+				sess.mu.Lock()
 				sess.peerStates[pk] = &ps
+				sess.mu.Unlock()
 				sess.seenPeers[pk] = true
 
+				metrics.RecordBMPPeerEvent(sess.metricRouter(), "up")
 				log.Info("BMP BGP Peer session established",
 					slog.String("peer_ip", peer.PeerAddress),
 					slog.Uint64("peer_asn", uint64(peer.PeerAS)))
@@ -740,8 +941,11 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 				if ev.peerDn != nil {
 					info.StateDetail = ev.peerDn.ReasonText
 				}
+				sess.mu.Lock()
 				delete(sess.peerStates, pk)
+				sess.mu.Unlock()
 
+				metrics.RecordBMPPeerEvent(sess.metricRouter(), "down")
 				log.Info("BMP BGP Peer session terminated",
 					slog.String("peer_ip", peer.PeerAddress),
 					slog.Uint64("peer_asn", uint64(peer.PeerAS)),
@@ -755,6 +959,26 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 					return
 				}
 				flushPending()
+				sess.mu.Lock()
+				if ev.stats != nil {
+					if ps := sess.peerStates[ev.peer.PeerKey()]; ps != nil {
+						if ev.stats.HasAdjRIBIn {
+							ps.info.PrefixesReceived = ev.stats.AdjRIBInRoutes
+							if ev.stats.HasRejected && ev.stats.AdjRIBInRoutes >= ev.stats.RejectedPrefixes {
+								ps.info.PrefixesAccepted = ev.stats.AdjRIBInRoutes - ev.stats.RejectedPrefixes
+							}
+						}
+						if ev.stats.HasAdjRIBOutPost {
+							ps.info.PrefixesSent = ev.stats.AdjRIBOutPostRoutes
+						} else if ev.stats.HasAdjRIBOutPre {
+							ps.info.PrefixesSent = ev.stats.AdjRIBOutPreRoutes
+						}
+					}
+					if ev.stats.HasLocRIB {
+						sess.locRIBRoutes = ev.stats.LocRIBRoutes
+					}
+				}
+				sess.mu.Unlock()
 				if err := UpdateBMPPeerStats(sess.ctx, c.rdb, sess.routerName, ev.peer.PeerKey(), ev.stats); err != nil {
 					logRedisErr("BMP StatsReport Redis update failed", err)
 				}
@@ -772,7 +996,9 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 					table = TableAdjRIBOut
 				}
 
+				sess.mu.RLock()
 				ps := sess.peerStates[pk]
+				sess.mu.RUnlock()
 				if ps == nil && table != TableLocRIB {
 					// RouteMonitoring arrived before PeerUp (e.g. direct stream); create baseline peer record.
 					info := PeerInfo{
@@ -790,8 +1016,11 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 						info.AddressFamily = "ipv4-unicast"
 					}
 					ps = &sessionPeerState{info: info}
+					sess.mu.Lock()
 					sess.peerStates[pk] = ps
+					sess.mu.Unlock()
 					sess.seenPeers[pk] = true
+					metrics.RecordBMPPeerEvent(sess.metricRouter(), "implicit_up")
 					_ = UpdateBMPPeerLifecycle(sess.ctx, c.rdb, sess.routerName, pk, info)
 				}
 
@@ -801,10 +1030,15 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 
 				if ev.update.IsEoR {
 					flushPending()
+					metrics.RecordBMPEoR(sess.metricRouter())
 					sess.eorPeers[pk] = true
 					if !sess.reconciled && len(sess.seenPeers) > 0 && len(sess.eorPeers) >= len(sess.seenPeers) {
 						sess.reconciled = true
-						_ = ReconcileStalePeers(sess.ctx, c.rdb, sess.routerName, sess.id)
+						recRes := "ok"
+						if err := ReconcileStalePeers(sess.ctx, c.rdb, sess.routerName, sess.id); err != nil {
+							recRes = "error"
+						}
+						metrics.RecordBMPReconciliation(sess.metricRouter(), "eor", recRes)
 					}
 				}
 
@@ -827,6 +1061,23 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 				}
 				isPost := peer.IsPostPolicy()
 				hasPost := ps != nil && ps.hasPostPolicy
+				tableLabel := "adj_rib_in"
+				policyLabel := "pre"
+				switch table {
+				case TableAdjRIBOut:
+					tableLabel = "adj_rib_out"
+					policyLabel = "na"
+				case TableLocRIB:
+					tableLabel = "loc_rib"
+					policyLabel = "na"
+				default:
+					if isPost {
+						policyLabel = "post"
+					}
+				}
+				rlabel := sess.metricRouter()
+				metrics.RecordBMPRouteMutations(rlabel, tableLabel, "withdraw", policyLabel, len(ev.update.Withdrawn))
+				metrics.RecordBMPRouteMutations(rlabel, tableLabel, "announce", policyLabel, len(ev.update.Announced))
 
 				bk := batchKey{table: table, peerKey: pk}
 				batch := pending[bk]
@@ -882,14 +1133,21 @@ func (c *Collector) runSessionWriter(sess *bmpSession, events <-chan bmpEvent, r
 					ConnectedAt: sess.connectedAt,
 				}
 				if err := RefreshBMPSessionHeartbeat(sess.ctx, c.rdb, sess.routerName, sess.id, info, c.cfg.StaleTTL); err != nil {
+					metrics.RecordBMPHeartbeat(sess.metricRouter(), "error")
 					logRedisErr("BMP heartbeat refresh failed", err)
+				} else {
+					metrics.RecordBMPHeartbeat(sess.metricRouter(), "ok")
 				}
 			}
 
 		case <-reconcileTimer.C:
 			if sess.registered && !sess.reconciled && c.rdb != nil {
 				sess.reconciled = true
-				_ = ReconcileStalePeers(sess.ctx, c.rdb, sess.routerName, sess.id)
+				recRes := "ok"
+				if err := ReconcileStalePeers(sess.ctx, c.rdb, sess.routerName, sess.id); err != nil {
+					recRes = "error"
+				}
+				metrics.RecordBMPReconciliation(sess.metricRouter(), "fallback_timer", recRes)
 			}
 		}
 	}

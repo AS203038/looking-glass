@@ -44,6 +44,7 @@ All documentation lives in [`docs/`](./docs/). Start with the [index](./docs/REA
 | [Getting Started](./docs/getting-started.md)              | You want a running server in five minutes.                            |
 | [Configuration](./docs/configuration.md)                  | You need the authoritative `config.yaml` reference.                   |
 | [BMP Support](./docs/bmp.md)                              | You're ingesting BGP telemetry over BMP into Redis.                  |
+| [Metrics & Dashboards](./docs/metrics.md)                 | You're scraping Prometheus metrics or importing the Grafana dashboard. |
 | [Deployment](./docs/deployment.md)                        | You're shipping to production (systemd / Docker / Kubernetes).        |
 | [Architecture](./docs/architecture.md)                    | You want to understand how the pieces fit together.                   |
 | [Router Templates](./docs/router-templates.md)            | You need to add a vendor / write or override a router template.       |

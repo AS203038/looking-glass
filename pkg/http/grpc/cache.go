@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
@@ -29,6 +31,21 @@ var rpcCacheKeyPrefix = func() string {
 	return "lg:rpc:" + utils.Version() + ":"
 }
 
+func cacheKeyOp(key string) string {
+	rest, ok := strings.CutPrefix(key, rpcCacheKeyPrefix())
+	if !ok {
+		return "other"
+	}
+	op, _, _ := strings.Cut(rest, ":")
+	switch op {
+	case "ping", "traceroute", "bgpsummary", "bgproute",
+		"bgpcommunity", "bgplargecommunity", "bgpaspath", "peerroutes":
+		return op
+	default:
+		return "other"
+	}
+}
+
 // SetRPCCache registers c as the shared RPC response cache and ttl
 // as the per-entry lifetime. A nil c disables caching. Must be called
 // before [Mux].
@@ -36,6 +53,11 @@ func SetRPCCache(c *redis.Client, ttl time.Duration) {
 	rpcCacheClient = c
 	rpcCacheTTL = ttl
 	rpcCacheLog = logging.Component("rpccache")
+	if c == nil {
+		metrics.SetRPCCacheTTL(0)
+	} else {
+		metrics.SetRPCCacheTTL(ttl)
+	}
 }
 
 // rpcCacheGet fetches and unmarshals the cached protobuf message
@@ -46,23 +68,28 @@ func rpcCacheGet(ctx context.Context, key string, dst proto.Message) bool {
 	if rpcCacheClient == nil {
 		return false
 	}
+	op := cacheKeyOp(key)
 	raw, err := rpcCacheClient.Get(ctx, key).Bytes()
 	if err == redis.Nil {
+		metrics.RecordRPCCacheRequest(op, "miss", 0)
 		rpcCacheLog.Debug("cache miss", slog.String("key", key))
 		return false
 	}
 	if err != nil {
+		metrics.RecordRPCCacheRequest(op, "error", 0)
 		rpcCacheLog.Debug("cache get failed",
 			slog.String("key", key),
 			slog.Any("err", err))
 		return false
 	}
 	if err := proto.Unmarshal(raw, dst); err != nil {
+		metrics.RecordRPCCacheRequest(op, "unmarshal_error", len(raw))
 		rpcCacheLog.Debug("cache entry unmarshal failed",
 			slog.String("key", key),
 			slog.Any("err", err))
 		return false
 	}
+	metrics.RecordRPCCacheRequest(op, "hit", len(raw))
 	rpcCacheLog.Debug("cache hit",
 		slog.String("key", key),
 		slog.Int("bytes", len(raw)))
@@ -79,7 +106,9 @@ func rpcCacheSet(ctx context.Context, key string, msg proto.Message) {
 	if rpcCacheClient == nil {
 		return
 	}
+	op := cacheKeyOp(key)
 	if sz := proto.Size(msg); rpcCacheMaxBytes > 0 && sz > rpcCacheMaxBytes {
+		metrics.RecordRPCCacheWrite(op, "skipped_oversized", sz)
 		rpcCacheLog.Debug("cache skip oversized entry",
 			slog.String("key", key),
 			slog.Int("bytes", sz))
@@ -87,17 +116,20 @@ func rpcCacheSet(ctx context.Context, key string, msg proto.Message) {
 	}
 	buf, err := proto.Marshal(msg)
 	if err != nil {
+		metrics.RecordRPCCacheWrite(op, "marshal_error", 0)
 		rpcCacheLog.Debug("cache marshal failed",
 			slog.String("key", key),
 			slog.Any("err", err))
 		return
 	}
 	if err := rpcCacheClient.Set(ctx, key, buf, rpcCacheTTL).Err(); err != nil {
+		metrics.RecordRPCCacheWrite(op, "error", len(buf))
 		rpcCacheLog.Debug("cache set failed",
 			slog.String("key", key),
 			slog.Any("err", err))
 		return
 	}
+	metrics.RecordRPCCacheWrite(op, "ok", len(buf))
 	rpcCacheLog.Debug("cache store ok",
 		slog.String("key", key),
 		slog.Int("bytes", len(buf)),

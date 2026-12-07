@@ -553,3 +553,141 @@ devices:
 		t.Errorf("disabled SSHPoolSize = %d, want -1", cfg.Devices[3].SSHPoolSize)
 	}
 }
+
+// TestMetricsConfigDefaultsAndValidation verifies MetricsConfig defaults, overlap checks, path validation, and DroppedDevices tracking.
+func TestMetricsConfigDefaultsAndValidation(t *testing.T) {
+	var mc MetricsConfig
+	if mc.EffectiveListen() != DefaultMetricsListen || mc.EffectiveListen() != ":9090" {
+		t.Errorf("EffectiveListen() = %q, want %q (:9090)", mc.EffectiveListen(), DefaultMetricsListen)
+	}
+	if mc.EffectivePath() != DefaultMetricsPath {
+		t.Errorf("EffectivePath() = %q, want %q", mc.EffectivePath(), DefaultMetricsPath)
+	}
+	if !mc.IsGoRuntimeEnabled() {
+		t.Errorf("IsGoRuntimeEnabled() = false, want true when nil")
+	}
+	f := false
+	mc.GoRuntime = &f
+	if mc.IsGoRuntimeEnabled() {
+		t.Errorf("IsGoRuntimeEnabled() = true, want false when explicitly false")
+	}
+
+	// Disabled metrics config does not fail even with overlapping listen or bad path.
+	disabledCfg := &Config{
+		Grpc: GrpcConfig{Listen: ":9090"},
+		Metrics: MetricsConfig{
+			Enabled: false,
+			Listen:  ":9090",
+			Path:    "bad-path",
+		},
+		Devices: []RouterConfig{
+			{Name: "drop-me", Hostname: ""},
+			{Name: "keep-me", Hostname: "10.0.0.1:22"},
+		},
+	}
+	if err := ValidateConfig(disabledCfg); err != nil {
+		t.Fatalf("disabled metrics ValidateConfig unexpected error: %v", err)
+	}
+	if disabledCfg.DroppedDevices != 1 || len(disabledCfg.Devices) != 1 {
+		t.Errorf("DroppedDevices = %d len(Devices) = %d, want 1 and 1", disabledCfg.DroppedDevices, len(disabledCfg.Devices))
+	}
+
+	// Valid enabled metrics config passes.
+	validCfg := &Config{
+		Grpc: GrpcConfig{Listen: ":8080"},
+		Bmp:  BMPConfig{Enabled: true, Listen: ""},
+		Metrics: MetricsConfig{
+			Enabled:    true,
+			Listen:     "127.0.0.1:9090",
+			Path:       "/prom/metrics",
+			PerPeerBMP: true,
+		},
+	}
+	if err := ValidateConfig(validCfg); err != nil {
+		t.Fatalf("valid enabled metrics ValidateConfig error: %v", err)
+	}
+
+	// Distinct IPs on same port do not overlap; ephemeral port 0 does not overlap.
+	if ListenersOverlap("127.0.0.1:9090", "127.0.0.2:9090") {
+		t.Errorf("distinct loopback IPs should not overlap")
+	}
+	if ListenersOverlap("127.0.0.1:0", ":0") {
+		t.Errorf("ephemeral port 0 should not overlap")
+	}
+	if !ListenersOverlap("[::]:9090", "127.0.0.1:9090") {
+		t.Errorf("wildcard IPv6 and loopback on same port should overlap")
+	}
+	if !ListenersOverlap("LocalHost:9090", "localhost:9090") {
+		t.Errorf("case-insensitive hostnames on same port should overlap")
+	}
+
+	cases := []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{
+			name: "invalid-listen",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Listen: "bad-listen"}},
+			want: "invalid host:port",
+		},
+		{
+			name: "out-of-range-port",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Listen: "127.0.0.1:70000"}},
+			want: "invalid host:port",
+		},
+		{
+			name: "path-no-leading-slash",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Path: "metrics"}},
+			want: "must start with '/'",
+		},
+		{
+			name: "path-double-slash",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Path: "//metrics"}},
+			want: "must not start with '//'",
+		},
+		{
+			name: "path-query",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Path: "/metrics?a=1"}},
+			want: "query, fragment, or backslash",
+		},
+		{
+			name: "path-whitespace",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Path: "/met rics"}},
+			want: "whitespace or control",
+		},
+		{
+			name: "path-dotdot",
+			cfg:  Config{Metrics: MetricsConfig{Enabled: true, Path: "/metrics/../secret"}},
+			want: "'..' segments",
+		},
+		{
+			name: "overlap-grpc",
+			cfg: Config{
+				Grpc:    GrpcConfig{Listen: ":8080"},
+				Metrics: MetricsConfig{Enabled: true, Listen: "127.0.0.1:8080"},
+			},
+			want: "overlaps grpc.listen",
+		},
+		{
+			name: "overlap-bmp-default",
+			cfg: Config{
+				Grpc:    GrpcConfig{Listen: ":8080"},
+				Bmp:     BMPConfig{Enabled: true},
+				Metrics: MetricsConfig{Enabled: true, Listen: "127.0.0.1:11019"},
+			},
+			want: "overlaps bmp.listen",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateConfig(&tc.cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ValidateConfig() error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+	if err := ValidateMetricsPath(""); err == nil {
+		t.Errorf("ValidateMetricsPath(\"\") = nil, want error")
+	}
+}

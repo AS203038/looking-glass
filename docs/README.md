@@ -11,6 +11,7 @@ This `docs/` tree is the authoritative documentation for operators, contributors
 | [getting-started.md](./getting-started.md)         | New operators       | Five-minute path from `git clone` to a running server with the demo config.                                       |
 | [configuration.md](./configuration.md)             | Operators           | Every `config.yaml` key, defaults, environment variables, validation rules.                                       |
 | [bmp.md](./bmp.md)                                 | Operators / SREs    | BGP Monitoring Protocol (BMP) guide: architecture, mutual exclusivity, benefits, drawbacks, and configuration.  |
+| [metrics.md](./metrics.md)                         | Operators / SREs    | Isolated Prometheus `/metrics` listener, Kubernetes scraping (`ServiceMonitor`, `NetworkPolicy`), metric catalogue, and Grafana dashboard. |
 | [deployment.md](./deployment.md)                   | Operators / SREs    | Production deployment: Docker, Kubernetes, reverse proxies, TLS, Redis, Sentry, scaling, observability.           |
 | [router-templates.md](./router-templates.md)       | Template authors    | Authoring guide for vendor YAML templates: schema, variables, conventions, troubleshooting, and shipped examples. |
 | [router-hardening.md](./router-hardening.md)       | Operators / Security | Per-vendor least-privilege role/class/profile snippets for the LG's SSH user (Arista, Cisco, Juniper, Nokia, MikroTik, FRR). |
@@ -41,8 +42,10 @@ This `docs/` tree is the authoritative documentation for operators, contributors
 │   │   ├── grpc/            # ConnectRPC service, RPC cache, communities, versioning & health checker
 │   │   └── webui/           # /_app/env.js & /site.webmanifest runtime injectors
 │   ├── logging/             # Component-tagged structured slog logger
+│   ├── metrics/             # Isolated Prometheus registry, collectors & metrics HTTP listener
 │   ├── routers/             # Template registry, bundled *.yml & parse/ parsers
 │   └── utils/               # Config, SSH, NETCONF, IP/CIDR, sanitisers, TLS, version
+├── deploy/grafana/          # Reference Grafana dashboard JSON
 ├── protobuf/                # buf-managed .proto + generated Go/TS
 ├── webui/                   # SvelteKit 3 + Svelte 5 + Tailwind 4 + Catppuccin UI
 ├── example.config.yaml      # Annotated reference config

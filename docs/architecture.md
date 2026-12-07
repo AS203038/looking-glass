@@ -69,7 +69,7 @@ See [cli.md](./cli.md) for the user-facing reference.
 
 ### `pkg/http` — listener + middleware
 
-The HTTP/2 listener is constructed in `ListenAndServe`, which also wires optional Redis clients (`grpc.SetRedis`, `grpc.SetRPCCache`), starts the optional BMP collector (`bmp.StartBMPListenerWithConfig`), and builds/starts `communities.Resolver`. The middleware chain is intentionally built bottom-up (innermost first) so the order of `handler = wrap(handler)` assignments matches the order each wrapper sees the request:
+The HTTP/2 listener is constructed in `ListenAndServe`, which also initializes the optional `metrics.Registry` and isolated `metrics.StartServer` exposition listener (when `metrics.enabled` is true), wires optional Redis clients (`grpc.SetRedis`, `grpc.SetRPCCache`, `redisMetricsHook`, `RegisterRedisPoolCollector`), starts the optional BMP collector (`bmp.StartBMPListenerWithConfig`) and `communities.Resolver`, and registers scrape-time collectors. The middleware chain is intentionally built bottom-up (innermost first) so the order of `handler = wrap(handler)` assignments matches the order each wrapper sees the request:
 
 ```go
 handler = loggingHandler(securityHeadersHandler(corsHandler.Handler(mux)))
@@ -239,7 +239,7 @@ Note that Redis RPC cache writes (`rpcCacheSet` in `pkg/http/grpc/cache.go`) exe
    * `logging.Init(cfg.Logging)` configures the process-wide `slog` handler (`os.Exit(4)` on error).
    * `configureRuntime(serverLog)` adjusts `GOMAXPROCS` (`go.uber.org/automaxprocs`) and `GOMEMLIMIT` (`github.com/KimMachineGun/automemlimit`) from cgroup limits and schedules `defer undo()` and `defer utils.ClosePools()`.
    * `routers.CreateRouterMap(cfg)` → binds configured devices to router templates.
-   * `http.ListenAndServe(ctx, cfg, rm, web)` initializes Redis, starts the optional BMP collector and `communities.Resolver`, mounts handlers, starts the health-check ticker, and blocks for the lifetime of the listener.
+   * `http.ListenAndServe(ctx, cfg, rm, web)` initializes the optional metrics registry and binds `metrics.listen` synchronously (exiting `5` via `metrics.ErrListen` on bind failure), initializes Redis, starts the optional BMP collector and `communities.Resolver`, mounts handlers, starts the health-check ticker, and blocks for the lifetime of the listener.
 
 Cancelling `ctx` cleanly shuts down the HTTP server (`srv.Shutdown`), closes the BMP listener, and stops the community refresh and health-check loops; however, `main()` currently passes `context.Background()` without `signal.NotifyContext` (and there is no `SIGHUP` config reload), so `SIGTERM` kills the process immediately until OS signal wiring is added to `main()`.
 
@@ -302,6 +302,8 @@ To mitigate SSH negotiation overhead and reduce the latency of repeated queries 
 | gRPC mount, versioning, health check ticker  | `pkg/http/grpc/grpc.go`, `health.go`       |
 | BGP community decoder, discovery & publisher | `pkg/communities/*.go`                     |
 | BMP collector & Redis RIB store              | `pkg/bmp/*.go`                             |
+| Prometheus registry, collectors & server     | `pkg/metrics/*.go`                         |
+| Grafana reference dashboard                  | `deploy/grafana/looking-glass-dashboard.json` |
 | Structured slog logger & component filter    | `pkg/logging/*.go`                         |
 | Template registry, loading rules             | `pkg/routers/routers.go`, `yaml.go`        |
 | Streaming output parsers (TextFSM/JSON/builtin) | `pkg/routers/parse/*.go`                |

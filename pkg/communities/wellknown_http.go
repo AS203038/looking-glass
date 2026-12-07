@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/AS203038/looking-glass/pkg/metrics"
 )
 
 const wellKnownCommunitiesPath = "/.well-known/bgp-communities.json"
@@ -96,6 +98,7 @@ func lookupPeeringDBWebsite(ctx context.Context, fetcher *Fetcher, asn uint32) s
 	endpoint := fmt.Sprintf("https://www.peeringdb.com/api/net?asn=%d", asn)
 	body, err := fetcher.FetchBytes(ctx, endpoint)
 	if err != nil {
+		metrics.RecordCommunityResolverLookup("peeringdb", "error")
 		return ""
 	}
 	var payload struct {
@@ -103,10 +106,21 @@ func lookupPeeringDBWebsite(ctx context.Context, fetcher *Fetcher, asn uint32) s
 			Website string `json:"website"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil || len(payload.Data) == 0 {
+	if err := json.Unmarshal(body, &payload); err != nil {
+		metrics.RecordCommunityResolverLookup("peeringdb", "error")
 		return ""
 	}
-	return strings.TrimSpace(payload.Data[0].Website)
+	if len(payload.Data) == 0 {
+		metrics.RecordCommunityResolverLookup("peeringdb", "not_found")
+		return ""
+	}
+	site := strings.TrimSpace(payload.Data[0].Website)
+	if site == "" {
+		metrics.RecordCommunityResolverLookup("peeringdb", "not_found")
+	} else {
+		metrics.RecordCommunityResolverLookup("peeringdb", "found")
+	}
+	return site
 }
 
 func lookupRDAPWebsite(ctx context.Context, fetcher *Fetcher, asn uint32) string {
@@ -114,9 +128,11 @@ func lookupRDAPWebsite(ctx context.Context, fetcher *Fetcher, asn uint32) string
 		fmt.Sprintf("https://rdap.db.ripe.net/autnum/%d", asn),
 		fmt.Sprintf("https://rdap.arin.net/registry/autnum/%d", asn),
 	}
+	hadErr := false
 	for _, ep := range endpoints {
 		body, err := fetcher.FetchBytes(ctx, ep)
 		if err != nil {
+			hadErr = true
 			continue
 		}
 		var payload struct {
@@ -129,13 +145,20 @@ func lookupRDAPWebsite(ctx context.Context, fetcher *Fetcher, asn uint32) string
 			} `json:"entities"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
+			hadErr = true
 			continue
 		}
 		for _, ent := range payload.Entities {
 			if site := extractURLFromVCard(ent.VCardArray); site != "" {
+				metrics.RecordCommunityResolverLookup("rdap", "found")
 				return site
 			}
 		}
+	}
+	if hadErr {
+		metrics.RecordCommunityResolverLookup("rdap", "error")
+	} else {
+		metrics.RecordCommunityResolverLookup("rdap", "not_found")
 	}
 	return ""
 }

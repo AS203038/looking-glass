@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/AS203038/looking-glass/pkg/metrics"
 )
 
 // PublishConfig selects which local community definition document to publish
@@ -21,22 +23,26 @@ type PublishConfig struct {
 func PublishHandler(r *Resolver, cfg PublishConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet && req.Method != http.MethodHead {
+			metrics.RecordCommunityPublishRequest(http.StatusMethodNotAllowed)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		if r == nil || !cfg.Enabled {
+			metrics.RecordCommunityPublishRequest(http.StatusNotFound)
 			http.NotFound(w, req)
 			return
 		}
 
 		doc := selectPublishedDoc(r.LocalDocuments(), cfg)
 		if doc == nil {
+			metrics.RecordCommunityPublishRequest(http.StatusNotFound)
 			http.NotFound(w, req)
 			return
 		}
 
 		body, err := MarshalRFC7951(doc)
 		if err != nil {
+			metrics.RecordCommunityPublishRequest(http.StatusInternalServerError)
 			http.Error(w, "failed to serialize community definitions", http.StatusInternalServerError)
 			return
 		}
@@ -47,13 +53,16 @@ func PublishHandler(r *Resolver, cfg PublishConfig) http.Handler {
 		w.Header().Set("ETag", etag)
 
 		if req.Header.Get("If-None-Match") == etag {
+			metrics.RecordCommunityPublishRequest(http.StatusNotModified)
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
 		if req.Method == http.MethodHead {
+			metrics.RecordCommunityPublishRequest(http.StatusOK)
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		metrics.RecordCommunityPublishRequest(http.StatusOK)
 		_, _ = w.Write(body)
 	})
 }

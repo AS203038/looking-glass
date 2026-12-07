@@ -14,6 +14,7 @@ import (
 	"github.com/AS203038/looking-glass/pkg/bmp"
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/routers/parse"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
@@ -40,8 +41,82 @@ func rpcLogTag(op string, routerID int64, ri *utils.RouterInstance) []slog.Attr 
 	return attrs
 }
 
+func routerTransport(ri *utils.RouterInstance) string {
+	if ri != nil {
+		if nr, ok := ri.Router.(utils.NetconfRouter); ok && nr.Netconf() != nil {
+			return "netconf"
+		}
+	}
+	return "ssh"
+}
+
+func routerTypeName(ri *utils.RouterInstance) string {
+	if ri != nil && ri.Config != nil && ri.Config.Type != "" {
+		return ri.Config.Type
+	}
+	return "unknown"
+}
+
+func streamModeLabel(mode pb.StreamMode) string {
+	switch mode {
+	case pb.StreamMode_STREAM_MODE_RAW_ONLY:
+		return "raw_only"
+	case pb.StreamMode_STREAM_MODE_PREFER_STRUCTURED:
+		return "prefer_structured"
+	default:
+		return "unspecified"
+	}
+}
+
+func streamRPCOp(op parse.Op) string {
+	switch op {
+	case parse.OpPing:
+		return "PingStream"
+	case parse.OpTraceroute:
+		return "TracerouteStream"
+	case parse.OpBGPSummary:
+		return "BGPSummaryStream"
+	case parse.OpBGPRoute:
+		return "BGPRouteStream"
+	case parse.OpBGPCommunity:
+		return "BGPCommunityStream"
+	case parse.OpBGPLargeCommunity:
+		return "BGPLargeCommunityStream"
+	case parse.OpBGPASPath:
+		return "BGPASPathStream"
+	default:
+		return "BGPPeerRoutesStream"
+	}
+}
+
+func tagOpRouter(tag []slog.Attr) (op, router string) {
+	router = "<unknown>"
+	for _, a := range tag {
+		switch a.Key {
+		case "op":
+			op = a.Value.String()
+		case "router":
+			if s := a.Value.String(); s != "" {
+				router = s
+			}
+		}
+	}
+	return op, router
+}
+
 // logRPCError emits one structured WARN event describing a failed RPC.
 func logRPCError(tag []slog.Attr, stage string, err error) {
+	logRPCErrorSource(tag, "none", stage, time.Time{}, err)
+}
+
+func logRPCErrorSource(tag []slog.Attr, source, stage string, start time.Time, err error) {
+	op, router := tagOpRouter(tag)
+	var dur time.Duration
+	if !start.IsZero() {
+		dur = time.Since(start)
+	}
+	metrics.RecordRPCRouterError(op, router, stage)
+	metrics.RecordRPCRouterRequest(op, router, source, "error", dur, 0)
 	attrs := make([]slog.Attr, 0, len(tag)+2)
 	attrs = append(attrs, tag...)
 	attrs = append(attrs, slog.String("stage", stage), slog.Any("err", err))
@@ -54,11 +129,14 @@ func logRPCStart(tag []slog.Attr) {
 }
 
 // logRPCOK emits an INFO event summarising a successful RPC.
-func logRPCOK(tag []slog.Attr, start time.Time, raw []byte, pr parse.Result) {
+func logRPCOK(tag []slog.Attr, source string, start time.Time, raw []byte, pr parse.Result) {
+	op, router := tagOpRouter(tag)
+	dur := time.Since(start)
+	metrics.RecordRPCRouterRequest(op, router, source, "ok", dur, len(raw))
 	attrs := make([]slog.Attr, 0, len(tag)+4)
 	attrs = append(attrs, tag...)
 	attrs = append(attrs,
-		slog.Duration("duration", time.Since(start)),
+		slog.Duration("duration", dur),
 		slog.Int("result_bytes", len(raw)),
 		slog.String("parser_kind", pr.Kind.String()),
 		slog.String("parse_status", pr.Status.String()))
@@ -108,10 +186,15 @@ func lookupParser(ri *utils.RouterInstance, op parse.Op) (parse.Parser, parse.Co
 // raw; falls back to [parse.Disabled] when the router exposes no parser.
 func runParser(ri *utils.RouterInstance, op parse.Op, raw []byte) parse.Result {
 	p, cfg, ok := lookupParser(ri, op)
+	start := time.Now()
+	var res parse.Result
 	if !ok {
-		return parse.Disabled()
+		res = parse.Disabled()
+	} else {
+		res = p.Parse(op, raw, cfg)
 	}
-	return p.Parse(op, raw, cfg)
+	metrics.RecordParse(routerTypeName(ri), string(op), res.Kind.String(), res.Status.String(), time.Since(start), len(raw))
+	return res
 }
 
 // joinSSH concatenates per-command stdout strings into the wire `result` bytes.
@@ -323,12 +406,12 @@ func (s *LookingGlassService) Ping(ctx context.Context, req *pb.PingRequest) (*p
 	var cached pb.PingResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 	ret, err := ri.Ping(ctx, target)
 	if err != nil {
-		logRPCError(tag, "ping_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "ping_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -343,7 +426,7 @@ func (s *LookingGlassService) Ping(ctx context.Context, req *pb.PingRequest) (*p
 		resp.Parsed = ps
 	}
 	rpcCacheSet(ctx, key, resp)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -367,12 +450,12 @@ func (s *LookingGlassService) Traceroute(ctx context.Context, req *pb.Traceroute
 	var cached pb.TracerouteResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 	ret, err := ri.Traceroute(ctx, target)
 	if err != nil {
-		logRPCError(tag, "traceroute_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "traceroute_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -387,7 +470,7 @@ func (s *LookingGlassService) Traceroute(ctx context.Context, req *pb.Traceroute
 		resp.Parsed = tp
 	}
 	rpcCacheSet(ctx, key, resp)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -406,7 +489,7 @@ func (s *LookingGlassService) BGPSummary(ctx context.Context, req *pb.BGPSummary
 	var cached pb.BGPSummaryResponse
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 
@@ -414,7 +497,7 @@ func (s *LookingGlassService) BGPSummary(ctx context.Context, req *pb.BGPSummary
 	if bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
 		peers, err := bmp.GetBMPPeers(ctx, rpcCacheClient, ri.Config.Name)
 		if err != nil {
-			logRPCError(tag, "bgp_summary_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "bgp_summary_bmp_get", start, err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		var localASN uint32
@@ -436,13 +519,13 @@ func (s *LookingGlassService) BGPSummary(ctx context.Context, req *pb.BGPSummary
 			ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 		}
 		rpcCacheSet(ctx, key, resp)
-		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
 
 	ret, err := ri.BGPSummary(ctx)
 	if err != nil {
-		logRPCError(tag, "bgp_summary_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "bgp_summary_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -457,7 +540,7 @@ func (s *LookingGlassService) BGPSummary(ctx context.Context, req *pb.BGPSummary
 		resp.Parsed = bs
 	}
 	rpcCacheSet(ctx, key, resp)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -482,7 +565,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
 		enrichBGPPaths(ctx, cached.GetParsed())
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 
@@ -490,7 +573,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 	if bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
 		routes, err := bmp.FindBMPRoutesByPrefix(ctx, rpcCacheClient, ri.Config.Name, target.String())
 		if err != nil {
-			logRPCError(tag, "bgp_route_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "bgp_route_bmp_get", start, err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		pbPaths := bmpRoutesToProto(routes)
@@ -505,13 +588,13 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 		}
 		rpcCacheSet(ctx, key, resp)
 		enrichBGPPaths(ctx, resp.Parsed)
-		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
 
 	ret, err := ri.BGPRoute(ctx, target)
 	if err != nil {
-		logRPCError(tag, "bgp_route_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "bgp_route_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -527,7 +610,7 @@ func (s *LookingGlassService) BGPRoute(ctx context.Context, req *pb.BGPRouteRequ
 	}
 	rpcCacheSet(ctx, key, resp)
 	enrichBGPPaths(ctx, resp.Parsed)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -577,7 +660,9 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 	case pb.PeerRouteQueryType_PEER_ROUTE_QUERY_TYPE_ADVERTISED:
 		qTypeStr = "advertised"
 	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, "unsupported query type")
+		cerr := connect.NewError(connect.CodeInvalidArgument, "unsupported query type")
+		logRPCError(tag, "query_type", cerr)
+		return nil, cerr
 	}
 
 	limit := int64(req.GetLimit())
@@ -603,7 +688,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
 		enrichBGPPaths(ctx, cached.GetParsed())
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 
@@ -612,13 +697,13 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 		resolvedIP := bmp.ResolveBMPPeerKey(ctx, rpcCacheClient, ri.Config.Name, peerIP, peerName)
 
 		if resolvedIP == "" {
-			logRPCError(tag, "peer_routes_bmp_no_ip", errors.New("unresolved peer IP under BMP mode"))
+			logRPCErrorSource(tag, "bmp", "peer_routes_bmp_no_ip", start, errors.New("unresolved peer IP under BMP mode"))
 			return nil, connect.NewError(connect.CodeInvalidArgument, "peer IP must be provided or resolvable under BMP mode")
 		}
 
 		routes, nextCursor, err := bmp.GetBMPPeerRoutesPaginated(ctx, rpcCacheClient, ri.Config.Name, resolvedIP, qTypeStr, cursor, limit)
 		if err != nil {
-			logRPCError(tag, "peer_routes_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "peer_routes_bmp_get", start, err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 
@@ -638,14 +723,14 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 		}
 		rpcCacheSet(ctx, key, resp)
 		enrichBGPPaths(ctx, resp.Parsed)
-		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
 
 	// Fallback to SSH Template execution
 	ret, err := ri.BGPPeerRoutes(ctx, peerIP, peerName, qTypeStr)
 	if err != nil {
-		logRPCError(tag, "peer_routes_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "peer_routes_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -671,7 +756,7 @@ func (s *LookingGlassService) BGPPeerRoutes(ctx context.Context, req *pb.BGPPeer
 	}
 	rpcCacheSet(ctx, key, resp)
 	enrichBGPPaths(ctx, resp.Parsed)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -701,7 +786,7 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
 		enrichBGPPaths(ctx, cached.GetParsed())
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 
@@ -709,7 +794,7 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 	if bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
 		routes, err := bmp.FindBMPRoutesByCommunity(ctx, rpcCacheClient, ri.Config.Name, commStr)
 		if err != nil {
-			logRPCError(tag, "bgp_community_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "bgp_community_bmp_get", start, err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		pbPaths := bmpRoutesToProto(routes)
@@ -724,13 +809,13 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 		}
 		rpcCacheSet(ctx, key, resp)
 		enrichBGPPaths(ctx, resp.Parsed)
-		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
 
 	ret, err := ri.BGPCommunity(ctx, commStr)
 	if err != nil {
-		logRPCError(tag, "bgp_community_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "bgp_community_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -746,7 +831,7 @@ func (s *LookingGlassService) BGPCommunity(ctx context.Context, req *pb.BGPCommu
 	}
 	rpcCacheSet(ctx, key, resp)
 	enrichBGPPaths(ctx, resp.Parsed)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -775,7 +860,7 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
 		enrichBGPPaths(ctx, cached.GetParsed())
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 
@@ -783,7 +868,7 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 	if bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
 		routes, err := bmp.FindBMPRoutesByLargeCommunity(ctx, rpcCacheClient, ri.Config.Name, lc)
 		if err != nil {
-			logRPCError(tag, "bgp_largecommunity_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "bgp_largecommunity_bmp_get", start, err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		pbPaths := bmpRoutesToProto(routes)
@@ -798,13 +883,13 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 		}
 		rpcCacheSet(ctx, key, resp)
 		enrichBGPPaths(ctx, resp.Parsed)
-		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
 
 	ret, err := ri.BGPLargeCommunity(ctx, lc)
 	if err != nil {
-		logRPCError(tag, "bgp_largecommunity_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "bgp_largecommunity_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -820,7 +905,7 @@ func (s *LookingGlassService) BGPLargeCommunity(ctx context.Context, req *pb.BGP
 	}
 	rpcCacheSet(ctx, key, resp)
 	enrichBGPPaths(ctx, resp.Parsed)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -845,7 +930,7 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 	if rpcCacheGet(ctx, key, &cached) {
 		markCacheHit(ctx)
 		enrichBGPPaths(ctx, cached.GetParsed())
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return &cached, nil
 	}
 
@@ -853,7 +938,7 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 	if bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
 		routes, err := bmp.FindBMPRoutesByASPath(ctx, rpcCacheClient, ri.Config.Name, aspath)
 		if err != nil {
-			logRPCError(tag, "bgp_aspath_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "bgp_aspath_bmp_get", start, err)
 			return nil, connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		pbPaths := bmpRoutesToProto(routes)
@@ -868,13 +953,13 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 		}
 		rpcCacheSet(ctx, key, resp)
 		enrichBGPPaths(ctx, resp.Parsed)
-		logRPCOK(tag, start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, resp.Result, parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return resp, nil
 	}
 
 	ret, err := ri.BGPASPath(ctx, aspath)
 	if err != nil {
-		logRPCError(tag, "bgp_aspath_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "bgp_aspath_exec", start, err)
 		return nil, execError(err)
 	}
 	raw := joinSSH(ret)
@@ -890,7 +975,7 @@ func (s *LookingGlassService) BGPASPath(ctx context.Context, req *pb.BGPASPathRe
 	}
 	rpcCacheSet(ctx, key, resp)
 	enrichBGPPaths(ctx, resp.Parsed)
-	logRPCOK(tag, start, raw, pr)
+	logRPCOK(tag, routerTransport(ri), start, raw, pr)
 	return resp, nil
 }
 
@@ -963,6 +1048,7 @@ func mergeParseStatus(prev, next pb.ParseStatus) pb.ParseStatus {
 }
 
 type streamCacheBuf struct {
+	op       string
 	buf      bytes.Buffer
 	overflow bool
 	enabled  bool
@@ -975,6 +1061,7 @@ func (c *streamCacheBuf) writeSeparator() {
 	if rpcCacheMaxBytes > 0 && c.buf.Len()+1 > rpcCacheMaxBytes {
 		c.overflow = true
 		c.buf.Reset()
+		metrics.RecordRPCCacheStreamOverflow(c.op)
 		return
 	}
 	c.buf.WriteByte('\n')
@@ -987,6 +1074,7 @@ func (c *streamCacheBuf) writeChunk(chunk []byte) {
 	if rpcCacheMaxBytes > 0 && c.buf.Len()+len(chunk) > rpcCacheMaxBytes {
 		c.overflow = true
 		c.buf.Reset()
+		metrics.RecordRPCCacheStreamOverflow(c.op)
 		return
 	}
 	c.buf.Write(chunk)
@@ -1044,8 +1132,9 @@ func streamExecParsed(
 	sendChunk func([]byte) error,
 	onEvent func(parse.StreamEvent, bool) error,
 ) (raw []byte, cacheable bool, finalKind pb.ParserKind, finalStatus pb.ParseStatus, finalPayload proto.Message, err error) {
+	rpcOp := streamRPCOp(op)
 	parser, cfg, needsParse := lookupParser(ri, op)
-	cacheBuf := streamCacheBuf{enabled: rpcCacheClient != nil}
+	cacheBuf := streamCacheBuf{op: rpcOp, enabled: rpcCacheClient != nil}
 	if mode == pb.StreamMode_STREAM_MODE_RAW_ONLY {
 		needsParse = false
 	}
@@ -1056,6 +1145,8 @@ func streamExecParsed(
 	var active parse.Stream
 	curCmd := -1
 	finalStatus = pb.ParseStatus_PARSE_STATUS_DISABLED
+	var parseDur time.Duration
+	var parseBytes int
 
 	defer func() {
 		if active != nil {
@@ -1089,7 +1180,9 @@ func streamExecParsed(
 		st := active
 		active = nil
 		defer st.Close()
+		t0 := time.Now()
 		res, ferr := st.Finish(emit)
+		parseDur += time.Since(t0)
 		if ferr != nil {
 			return ferr
 		}
@@ -1133,7 +1226,11 @@ func streamExecParsed(
 			}
 		}
 		if active != nil && len(chunk) > 0 {
-			if feedErr := active.Feed(chunk, emit); feedErr != nil {
+			parseBytes += len(chunk)
+			t0 := time.Now()
+			feedErr := active.Feed(chunk, emit)
+			parseDur += time.Since(t0)
+			if feedErr != nil {
 				return feedErr
 			}
 		}
@@ -1150,7 +1247,9 @@ func streamExecParsed(
 			return nil, false, finalKind, finalStatus, nil, ferr
 		}
 	}
+	metrics.RecordParse(routerTypeName(ri), string(op), finalKind.String(), finalStatus.String(), parseDur, parseBytes)
 	if preferStructured && finalStatus != pb.ParseStatus_PARSE_STATUS_OK && len(fallbackBuf) > 0 {
+		metrics.RecordRPCStreamFallbackRaw(rpcOp, ri.Config.Name)
 		if serr := sendRawChunked(fallbackBuf, sendChunk); serr != nil {
 			return nil, false, finalKind, finalStatus, nil, serr
 		}
@@ -1178,16 +1277,22 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
+	metrics.RecordRPCStreamMode("PingStream", streamModeLabel(mode))
 	key := pingCacheKey(rt, target.IP)
 	var cached pb.PingResponse
 	if streamCacheGet(ctx, key, mode, &cached) {
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(chunk []byte) error {
-				return stream.Send(&pb.PingStreamResponse{
+				if err := stream.Send(&pb.PingStreamResponse{
 					Event: &pb.PingStreamResponse_Chunk{Chunk: chunk},
-				})
+				}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("PingStream", "chunk")
+				return nil
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
 		}
@@ -1215,9 +1320,11 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 				},
 			},
 		}); err != nil {
+			logRPCErrorSource(tag, "cache", "stream_send", start, err)
 			return err
 		}
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		metrics.RecordRPCStreamMessage("PingStream", "complete")
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return nil
 	}
 
@@ -1229,21 +1336,29 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 			return ri.PingStream(ctx, target, onChunk)
 		},
 		func(chunk []byte) error {
-			return stream.Send(&pb.PingStreamResponse{
+			if err := stream.Send(&pb.PingStreamResponse{
 				Event: &pb.PingStreamResponse_Chunk{Chunk: chunk},
-			})
+			}); err != nil {
+				return err
+			}
+			metrics.RecordRPCStreamMessage("PingStream", "chunk")
+			return nil
 		},
 		func(ev parse.StreamEvent, _ bool) error {
 			if ev.Ping == nil {
 				return nil
 			}
-			return stream.Send(&pb.PingStreamResponse{
+			if err := stream.Send(&pb.PingStreamResponse{
 				Event: &pb.PingStreamResponse_Stats{Stats: ev.Ping},
-			})
+			}); err != nil {
+				return err
+			}
+			metrics.RecordRPCStreamMessage("PingStream", "stats")
+			return nil
 		},
 	)
 	if err != nil {
-		logRPCError(tag, "ping_stream_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "ping_stream_exec", start, err)
 		return execError(err)
 	}
 
@@ -1262,8 +1377,10 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 			},
 		},
 	}); err != nil {
+		logRPCErrorSource(tag, routerTransport(ri), "stream_send", start, err)
 		return err
 	}
+	metrics.RecordRPCStreamMessage("PingStream", "complete")
 	if cacheable {
 		streamCacheSet(ctx, key, mode, &pb.PingResponse{
 			Result:      raw,
@@ -1273,7 +1390,7 @@ func (s *LookingGlassService) PingStream(ctx context.Context, req *pb.PingStream
 			ParseStatus: status,
 		})
 	}
-	logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
+	logRPCOK(tag, routerTransport(ri), start, raw, parse.Result{Kind: kind, Status: status})
 	return nil
 }
 
@@ -1296,16 +1413,22 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
+	metrics.RecordRPCStreamMode("TracerouteStream", streamModeLabel(mode))
 	key := tracerouteCacheKey(rt, target.IP)
 	var cached pb.TracerouteResponse
 	if streamCacheGet(ctx, key, mode, &cached) {
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(chunk []byte) error {
-				return stream.Send(&pb.TracerouteStreamResponse{
+				if err := stream.Send(&pb.TracerouteStreamResponse{
 					Event: &pb.TracerouteStreamResponse_Chunk{Chunk: chunk},
-				})
+				}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("TracerouteStream", "chunk")
+				return nil
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
 		}
@@ -1319,8 +1442,10 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 				if err := stream.Send(&pb.TracerouteStreamResponse{
 					Event: &pb.TracerouteStreamResponse_Hop{Hop: hop},
 				}); err != nil {
+					logRPCErrorSource(tag, "cache", "stream_send", start, err)
 					return err
 				}
+				metrics.RecordRPCStreamMessage("TracerouteStream", "hop")
 			}
 			parsed = cached.GetParsed()
 			kind = cached.GetParserKind()
@@ -1340,9 +1465,11 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 				},
 			},
 		}); err != nil {
+			logRPCErrorSource(tag, "cache", "stream_send", start, err)
 			return err
 		}
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		metrics.RecordRPCStreamMessage("TracerouteStream", "complete")
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return nil
 	}
 
@@ -1354,9 +1481,13 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 			return ri.TracerouteStream(ctx, target, onChunk)
 		},
 		func(chunk []byte) error {
-			return stream.Send(&pb.TracerouteStreamResponse{
+			if err := stream.Send(&pb.TracerouteStreamResponse{
 				Event: &pb.TracerouteStreamResponse_Chunk{Chunk: chunk},
-			})
+			}); err != nil {
+				return err
+			}
+			metrics.RecordRPCStreamMessage("TracerouteStream", "chunk")
+			return nil
 		},
 		func(ev parse.StreamEvent, _ bool) error {
 			for _, hop := range ev.Hops {
@@ -1365,12 +1496,13 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 				}); err != nil {
 					return err
 				}
+				metrics.RecordRPCStreamMessage("TracerouteStream", "hop")
 			}
 			return nil
 		},
 	)
 	if err != nil {
-		logRPCError(tag, "traceroute_stream_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "traceroute_stream_exec", start, err)
 		return execError(err)
 	}
 
@@ -1389,8 +1521,10 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 			},
 		},
 	}); err != nil {
+		logRPCErrorSource(tag, routerTransport(ri), "stream_send", start, err)
 		return err
 	}
+	metrics.RecordRPCStreamMessage("TracerouteStream", "complete")
 	if cacheable {
 		streamCacheSet(ctx, key, mode, &pb.TracerouteResponse{
 			Result:      raw,
@@ -1400,7 +1534,7 @@ func (s *LookingGlassService) TracerouteStream(ctx context.Context, req *pb.Trac
 			ParseStatus: status,
 		})
 	}
-	logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
+	logRPCOK(tag, routerTransport(ri), start, raw, parse.Result{Kind: kind, Status: status})
 	return nil
 }
 
@@ -1418,16 +1552,22 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
+	metrics.RecordRPCStreamMode("BGPSummaryStream", streamModeLabel(mode))
 	key := bgpSummaryCacheKey(rt)
 	var cached pb.BGPSummaryResponse
 	if streamCacheGet(ctx, key, mode, &cached) {
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(chunk []byte) error {
-				return stream.Send(&pb.BGPSummaryStreamResponse{
+				if err := stream.Send(&pb.BGPSummaryStreamResponse{
 					Event: &pb.BGPSummaryStreamResponse_Chunk{Chunk: chunk},
-				})
+				}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPSummaryStream", "chunk")
+				return nil
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
 		}
@@ -1439,10 +1579,15 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 		)
 		if shouldSendCachedStructured(mode) {
 			if err := sendBGPPeerBatches(cached.GetParsed().GetPeers(), func(peers *pb.BGPPeers) error {
-				return stream.Send(&pb.BGPSummaryStreamResponse{
+				if err := stream.Send(&pb.BGPSummaryStreamResponse{
 					Event: &pb.BGPSummaryStreamResponse_Peers{Peers: peers},
-				})
+				}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPSummaryStream", "peers")
+				return nil
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
 			localASN = cached.GetParsed().GetLocalAsn()
@@ -1465,9 +1610,11 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 				},
 			},
 		}); err != nil {
+			logRPCErrorSource(tag, "cache", "stream_send", start, err)
 			return err
 		}
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		metrics.RecordRPCStreamMessage("BGPSummaryStream", "complete")
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return nil
 	}
 
@@ -1476,8 +1623,10 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 			if err := stream.Send(&pb.BGPSummaryStreamResponse{
 				Event: &pb.BGPSummaryStreamResponse_Chunk{Chunk: []byte(bmpStoreBanner)},
 			}); err != nil {
+				logRPCErrorSource(tag, "bmp", "stream_send", start, err)
 				return err
 			}
+			metrics.RecordRPCStreamMessage("BGPSummaryStream", "chunk")
 		}
 		var (
 			allPeers      []*pb.BGPPeer
@@ -1499,15 +1648,20 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 				if rpcCacheMaxBytes > 0 && len(allPeers)*256 > rpcCacheMaxBytes {
 					cacheOverflow = true
 					allPeers = nil
+					metrics.RecordRPCCacheStreamOverflow("BGPSummaryStream")
 				}
 			}
 			return sendBGPPeerBatches(pbPeers, func(peers *pb.BGPPeers) error {
-				return stream.Send(&pb.BGPSummaryStreamResponse{
+				if err := stream.Send(&pb.BGPSummaryStreamResponse{
 					Event: &pb.BGPSummaryStreamResponse_Peers{Peers: peers},
-				})
+				}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPSummaryStream", "peers")
+				return nil
 			})
 		}); err != nil {
-			logRPCError(tag, "bgp_summary_stream_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "bgp_summary_stream_bmp_get", start, err)
 			return connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		ts := nowPB()
@@ -1530,8 +1684,10 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 				},
 			},
 		}); err != nil {
+			logRPCErrorSource(tag, "bmp", "stream_send", start, err)
 			return err
 		}
+		metrics.RecordRPCStreamMessage("BGPSummaryStream", "complete")
 		if !cacheOverflow && mode != pb.StreamMode_STREAM_MODE_RAW_ONLY {
 			rpcCacheSet(ctx, key, &pb.BGPSummaryResponse{
 				Result:    []byte(bmpStoreBanner),
@@ -1545,7 +1701,7 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 				ParseStatus: pb.ParseStatus_PARSE_STATUS_OK,
 			})
 		}
-		logRPCOK(tag, start, []byte(bmpStoreBanner), parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, []byte(bmpStoreBanner), parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return nil
 	}
 
@@ -1563,9 +1719,13 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 			return ri.BGPSummaryStream(ctx, onChunk)
 		},
 		func(chunk []byte) error {
-			return stream.Send(&pb.BGPSummaryStreamResponse{
+			if err := stream.Send(&pb.BGPSummaryStreamResponse{
 				Event: &pb.BGPSummaryStreamResponse_Chunk{Chunk: chunk},
-			})
+			}); err != nil {
+				return err
+			}
+			metrics.RecordRPCStreamMessage("BGPSummaryStream", "chunk")
+			return nil
 		},
 		func(ev parse.StreamEvent, canCache bool) error {
 			if localASN == 0 && ev.LocalASN != 0 {
@@ -1582,20 +1742,25 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 				if rpcCacheMaxBytes > 0 && len(cachedPeers)*256 > rpcCacheMaxBytes {
 					cacheOverflow = true
 					cachedPeers = nil
+					metrics.RecordRPCCacheStreamOverflow("BGPSummaryStream")
 				}
 			} else if !canCache {
 				cacheOverflow = true
 				cachedPeers = nil
 			}
 			return sendBGPPeerBatches(ev.Peers, func(peers *pb.BGPPeers) error {
-				return stream.Send(&pb.BGPSummaryStreamResponse{
+				if err := stream.Send(&pb.BGPSummaryStreamResponse{
 					Event: &pb.BGPSummaryStreamResponse_Peers{Peers: peers},
-				})
+				}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPSummaryStream", "peers")
+				return nil
 			})
 		},
 	)
 	if err != nil {
-		logRPCError(tag, "bgp_summary_stream_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "bgp_summary_stream_exec", start, err)
 		return execError(err)
 	}
 
@@ -1611,8 +1776,10 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 			},
 		},
 	}); err != nil {
+		logRPCErrorSource(tag, routerTransport(ri), "stream_send", start, err)
 		return err
 	}
+	metrics.RecordRPCStreamMessage("BGPSummaryStream", "complete")
 	if cacheable && !cacheOverflow {
 		var parsed *pb.BGPSummaryParsed
 		if status == pb.ParseStatus_PARSE_STATUS_OK {
@@ -1630,7 +1797,7 @@ func (s *LookingGlassService) BGPSummaryStream(ctx context.Context, req *pb.BGPS
 			ParseStatus: status,
 		})
 	}
-	logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
+	logRPCOK(tag, routerTransport(ri), start, raw, parse.Result{Kind: kind, Status: status})
 	return nil
 }
 
@@ -1657,6 +1824,29 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 	logRPCStart(tag)
 
 	setStreamHeaders(ctx)
+	metrics.RecordRPCStreamMode(sp.op, streamModeLabel(sp.mode))
+	sendChunk := func(b []byte) error {
+		if err := sp.sendChunk(b); err != nil {
+			return err
+		}
+		metrics.RecordRPCStreamMessage(sp.op, "chunk")
+		return nil
+	}
+	sendPaths := func(p *pb.BGPPaths) error {
+		if err := sp.sendPaths(p); err != nil {
+			return err
+		}
+		metrics.RecordRPCStreamMessage(sp.op, "paths")
+		return nil
+	}
+	sendDone := func(c *pb.StreamComplete) error {
+		if err := sp.sendDone(c); err != nil {
+			return err
+		}
+		metrics.RecordRPCStreamMessage(sp.op, "complete")
+		return nil
+	}
+
 	seenMeta := make(map[string]struct{})
 	if sp.cacheKey != "" && sp.newCached != nil {
 		cached := sp.newCached()
@@ -1664,7 +1854,8 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 			markCacheHit(ctx)
 			raw, ts, parsed, kind, status := sp.readCached(cached)
 			if shouldSendCachedRaw(sp.mode, status) {
-				if err := sendRawChunked(raw, sp.sendChunk); err != nil {
+				if err := sendRawChunked(raw, sendChunk); err != nil {
+					logRPCErrorSource(tag, "cache", "stream_send", start, err)
 					return err
 				}
 			}
@@ -1673,7 +1864,8 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 				outStatus = pb.ParseStatus_PARSE_STATUS_DISABLED
 			)
 			if shouldSendCachedStructured(sp.mode) {
-				if err := sendBGPPathBatches(ctx, parsed.GetPaths(), seenMeta, sp.sendPaths); err != nil {
+				if err := sendBGPPathBatches(ctx, parsed.GetPaths(), seenMeta, sendPaths); err != nil {
+					logRPCErrorSource(tag, "cache", "stream_send", start, err)
 					return err
 				}
 				outKind = kind
@@ -1682,21 +1874,23 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 			if ts == nil {
 				ts = nowPB()
 			}
-			if err := sp.sendDone(&pb.StreamComplete{
+			if err := sendDone(&pb.StreamComplete{
 				Timestamp:   ts,
 				ParserKind:  outKind,
 				ParseStatus: outStatus,
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
-			logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
+			logRPCOK(tag, "cache", start, raw, parse.Result{Kind: kind, Status: status})
 			return nil
 		}
 	}
 
 	if sp.bmpStream != nil && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name) {
 		if sp.mode != pb.StreamMode_STREAM_MODE_PREFER_STRUCTURED {
-			if err := sp.sendChunk([]byte(bmpStoreBanner)); err != nil {
+			if err := sendChunk([]byte(bmpStoreBanner)); err != nil {
+				logRPCErrorSource(tag, "bmp", "stream_send", start, err)
 				return err
 			}
 		}
@@ -1712,11 +1906,12 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 				if rpcCacheMaxBytes > 0 && len(allPaths)*256 > rpcCacheMaxBytes {
 					cacheOverflow = true
 					allPaths = nil
+					metrics.RecordRPCCacheStreamOverflow(sp.op)
 				}
 			}
-			return sendBGPPathBatches(ctx, pbPaths, seenMeta, sp.sendPaths)
+			return sendBGPPathBatches(ctx, pbPaths, seenMeta, sendPaths)
 		}); err != nil {
-			logRPCError(tag, sp.bmpStage, err)
+			logRPCErrorSource(tag, "bmp", sp.bmpStage, start, err)
 			return connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 		ts := nowPB()
@@ -1726,11 +1921,12 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 			kind = pb.ParserKind_PARSER_KIND_UNSPECIFIED
 			status = pb.ParseStatus_PARSE_STATUS_DISABLED
 		}
-		if err := sp.sendDone(&pb.StreamComplete{
+		if err := sendDone(&pb.StreamComplete{
 			Timestamp:   ts,
 			ParserKind:  kind,
 			ParseStatus: status,
 		}); err != nil {
+			logRPCErrorSource(tag, "bmp", "stream_send", start, err)
 			return err
 		}
 		if sp.cacheKey != "" && !cacheOverflow && sp.makeCached != nil && sp.mode != pb.StreamMode_STREAM_MODE_RAW_ONLY {
@@ -1742,7 +1938,7 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 				pb.ParseStatus_PARSE_STATUS_OK,
 			))
 		}
-		logRPCOK(tag, start, []byte(bmpStoreBanner), parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, []byte(bmpStoreBanner), parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return nil
 	}
 
@@ -1757,7 +1953,7 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 		func(onChunk func(int, []byte) error) error {
 			return sp.execStream(ctx, ri, onChunk)
 		},
-		sp.sendChunk,
+		sendChunk,
 		func(ev parse.StreamEvent, canCache bool) error {
 			if len(ev.Paths) == 0 {
 				return nil
@@ -1767,25 +1963,27 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 				if rpcCacheMaxBytes > 0 && len(allPaths)*256 > rpcCacheMaxBytes {
 					cacheOverflow = true
 					allPaths = nil
+					metrics.RecordRPCCacheStreamOverflow(sp.op)
 				}
 			} else if !canCache {
 				cacheOverflow = true
 				allPaths = nil
 			}
-			return sendBGPPathBatches(ctx, ev.Paths, seenMeta, sp.sendPaths)
+			return sendBGPPathBatches(ctx, ev.Paths, seenMeta, sendPaths)
 		},
 	)
 	if err != nil {
-		logRPCError(tag, sp.execStage, err)
+		logRPCErrorSource(tag, routerTransport(ri), sp.execStage, start, err)
 		return execError(err)
 	}
 
 	ts := nowPB()
-	if err := sp.sendDone(&pb.StreamComplete{
+	if err := sendDone(&pb.StreamComplete{
 		Timestamp:   ts,
 		ParserKind:  kind,
 		ParseStatus: status,
 	}); err != nil {
+		logRPCErrorSource(tag, routerTransport(ri), "stream_send", start, err)
 		return err
 	}
 	if cacheable && !cacheOverflow && sp.cacheKey != "" && sp.makeCached != nil {
@@ -1795,7 +1993,7 @@ func (s *LookingGlassService) runBGPPathsStream(ctx context.Context, rt int64, r
 		}
 		streamCacheSet(ctx, sp.cacheKey, sp.mode, sp.makeCached(raw, ts, parsed, kind, status))
 	}
-	logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
+	logRPCOK(tag, routerTransport(ri), start, raw, parse.Result{Kind: kind, Status: status})
 	return nil
 }
 
@@ -2039,7 +2237,9 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 	case pb.PeerRouteQueryType_PEER_ROUTE_QUERY_TYPE_ADVERTISED:
 		qTypeStr = "advertised"
 	default:
-		return connect.NewError(connect.CodeInvalidArgument, "unsupported query type")
+		cerr := connect.NewError(connect.CodeInvalidArgument, "unsupported query type")
+		logRPCError(tag, "query_type", cerr)
+		return cerr
 	}
 
 	limit := int64(req.GetLimit())
@@ -2052,6 +2252,7 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 
 	setStreamHeaders(ctx)
 	mode := req.GetMode()
+	metrics.RecordRPCStreamMode("BGPPeerRoutesStream", streamModeLabel(mode))
 	seenMeta := make(map[string]struct{})
 	useBMP := !scopedPeer && bmp.IsBMPActive(ctx, rpcCacheClient, ri.Config.Name)
 	var cacheKey string
@@ -2065,8 +2266,13 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 		markCacheHit(ctx)
 		if shouldSendCachedRaw(mode, cached.GetParseStatus()) {
 			if err := sendRawChunked(cached.GetResult(), func(b []byte) error {
-				return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: b}})
+				if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: b}}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "chunk")
+				return nil
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
 		}
@@ -2076,8 +2282,13 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 		)
 		if shouldSendCachedStructured(mode) {
 			if err := sendBGPPathBatches(ctx, cached.GetParsed().GetPaths(), seenMeta, func(p *pb.BGPPaths) error {
-				return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}})
+				if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "paths")
+				return nil
 			}); err != nil {
+				logRPCErrorSource(tag, "cache", "stream_send", start, err)
 				return err
 			}
 			outKind = cached.GetParserKind()
@@ -2097,16 +2308,18 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 				},
 			},
 		}); err != nil {
+			logRPCErrorSource(tag, "cache", "stream_send", start, err)
 			return err
 		}
-		logRPCOK(tag, start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
+		metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "complete")
+		logRPCOK(tag, "cache", start, cached.GetResult(), parse.Result{Kind: cached.GetParserKind(), Status: cached.GetParseStatus()})
 		return nil
 	}
 
 	if useBMP {
 		resolvedIP := bmp.ResolveBMPPeerKey(ctx, rpcCacheClient, ri.Config.Name, peerIP, peerName)
 		if resolvedIP == "" {
-			logRPCError(tag, "peer_routes_bmp_no_ip", errors.New("unresolved peer IP under BMP mode"))
+			logRPCErrorSource(tag, "bmp", "peer_routes_bmp_no_ip", start, errors.New("unresolved peer IP under BMP mode"))
 			return connect.NewError(connect.CodeInvalidArgument, "peer IP must be provided or resolvable under BMP mode")
 		}
 
@@ -2114,8 +2327,10 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 			if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{
 				Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: []byte(bmpStoreBanner)},
 			}); err != nil {
+				logRPCErrorSource(tag, "bmp", "stream_send", start, err)
 				return err
 			}
+			metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "chunk")
 		}
 
 		var (
@@ -2132,14 +2347,19 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 				if rpcCacheMaxBytes > 0 && len(allPaths)*256 > rpcCacheMaxBytes {
 					cacheOverflow = true
 					allPaths = nil
+					metrics.RecordRPCCacheStreamOverflow("BGPPeerRoutesStream")
 				}
 			}
 			return sendBGPPathBatches(ctx, pbPaths, seenMeta, func(p *pb.BGPPaths) error {
-				return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}})
+				if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "paths")
+				return nil
 			})
 		})
 		if err != nil {
-			logRPCError(tag, "peer_routes_stream_bmp_get", err)
+			logRPCErrorSource(tag, "bmp", "peer_routes_stream_bmp_get", start, err)
 			return connect.NewError(connect.CodeInternal, "BMP datastore lookup failed")
 		}
 
@@ -2164,8 +2384,10 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 				},
 			},
 		}); err != nil {
+			logRPCErrorSource(tag, "bmp", "stream_send", start, err)
 			return err
 		}
+		metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "complete")
 		if cacheKey != "" && !cacheOverflow && mode != pb.StreamMode_STREAM_MODE_RAW_ONLY {
 			rpcCacheSet(ctx, cacheKey, &pb.BGPPeerRoutesResponse{
 				Result:        []byte(bmpStoreBanner),
@@ -2176,7 +2398,7 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 				NextPageToken: nextPageToken,
 			})
 		}
-		logRPCOK(tag, start, []byte(bmpStoreBanner), parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
+		logRPCOK(tag, "bmp", start, []byte(bmpStoreBanner), parse.Result{Kind: pb.ParserKind_PARSER_KIND_BUILTIN, Status: pb.ParseStatus_PARSE_STATUS_OK})
 		return nil
 	}
 
@@ -2202,7 +2424,11 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 			return ri.BGPPeerRoutesStream(ctx, peerIP, peerName, qTypeStr, onChunk)
 		},
 		func(b []byte) error {
-			return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: b}})
+			if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Chunk{Chunk: b}}); err != nil {
+				return err
+			}
+			metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "chunk")
+			return nil
 		},
 		func(ev parse.StreamEvent, canCache bool) error {
 			if len(ev.Paths) == 0 {
@@ -2213,18 +2439,23 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 				if rpcCacheMaxBytes > 0 && len(allPaths)*256 > rpcCacheMaxBytes {
 					cacheOverflow = true
 					allPaths = nil
+					metrics.RecordRPCCacheStreamOverflow("BGPPeerRoutesStream")
 				}
 			} else if !canCache {
 				cacheOverflow = true
 				allPaths = nil
 			}
 			return sendBGPPathBatches(ctx, ev.Paths, seenMeta, func(p *pb.BGPPaths) error {
-				return stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}})
+				if err := stream.Send(&pb.BGPPeerRoutesStreamResponse{Event: &pb.BGPPeerRoutesStreamResponse_Paths{Paths: p}}); err != nil {
+					return err
+				}
+				metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "paths")
+				return nil
 			})
 		},
 	)
 	if err != nil {
-		logRPCError(tag, "peer_routes_stream_exec", err)
+		logRPCErrorSource(tag, routerTransport(ri), "peer_routes_stream_exec", start, err)
 		return execError(err)
 	}
 
@@ -2238,8 +2469,10 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 			},
 		},
 	}); err != nil {
+		logRPCErrorSource(tag, routerTransport(ri), "stream_send", start, err)
 		return err
 	}
+	metrics.RecordRPCStreamMessage("BGPPeerRoutesStream", "complete")
 	if cacheable && !cacheOverflow && cacheKey != "" {
 		var parsed *pb.BGPPaths
 		if status == pb.ParseStatus_PARSE_STATUS_OK {
@@ -2253,6 +2486,6 @@ func (s *LookingGlassService) BGPPeerRoutesStream(ctx context.Context, req *pb.B
 			ParseStatus: status,
 		})
 	}
-	logRPCOK(tag, start, raw, parse.Result{Kind: kind, Status: status})
+	logRPCOK(tag, routerTransport(ri), start, raw, parse.Result{Kind: kind, Status: status})
 	return nil
 }

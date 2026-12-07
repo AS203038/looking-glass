@@ -197,6 +197,8 @@ spec:
         workingDir: /
         ports:
           - { name: http, containerPort: 8080 }
+          # Optional if metrics.enabled: true and metrics.listen: ":9090"
+          # - { name: metrics, containerPort: 9090 }
         readinessProbe:
           # Native Kubernetes gRPC probe (>=1.24, GA 1.27). The
           # endpoint speaks the grpc.health.v1.Health protocol and
@@ -453,7 +455,9 @@ The server's release tag strips any `+…` build suffix from `utils.Version()` (
 
 ## Observability without Sentry
 
-Even without Sentry the server is reasonably observable through logs alone:
+Looking Glass provides first-class Prometheus metrics alongside structured logging (see [Metrics & Dashboards](./metrics.md) for the dedicated listener configuration, Kubernetes `ServiceMonitor`/`NetworkPolicy` pattern, full metric reference, and `deploy/grafana/looking-glass-dashboard.json`).
+
+Without Prometheus or Sentry, the server remains observable through logs alone:
 
 * **Access log** — Structured `slog` JSON format on stdout (under the `httpaccess` component), including the `X-Cache` value (HIT / empty) and the request duration. This is enough to compute cache hit rate, p95 latency, and request volume from logs alone.
 * **SSH log** — every dial / auth / exec failure is logged with structured `slog` fields (`component="ssh"`, `router=…`, `host=…`, `user=…`) and any captured stderr (truncated to 512 bytes).

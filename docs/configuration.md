@@ -14,6 +14,7 @@ grpc:           {}          # gRPC/HTTP listener
 web:            {}          # embedded WebUI + runtime env
 redis:          {}          # optional Redis store (RPC cache, health coordination, BMP, community cache)
 bmp:            {}          # optional BGP Monitoring Protocol listener
+metrics:        {}          # optional isolated Prometheus metrics HTTP listener
 communities:    {}          # optional BGP community decoding, discovery & publishing
 logging:        {}          # optional slog-based event-stream settings
 security.txt:   {}          # optional RFC 9116 endpoint
@@ -25,7 +26,7 @@ YAML unknown keys are ignored (yaml.v2 default), so older configs keep working a
 * Devices without `source4` default to `127.0.0.1`.
 * Devices without `source6` default to `::1`.
 * Devices omitting `ssh_pool_size` (or setting `0`) default to `5`.
-* Invalid IP/CIDR values in `source4`/`source6` (including explicit `""`), `ssh_cert` set without `ssh_key`, invalid `host_key` / unreadable `known_hosts` (or setting both simultaneously), negative durations or connection/batch limits (`grpc.command_timeout`, `devices[].command_timeout`, `communities.refresh_interval`, `communities.rpki_cdr.refresh_interval`, `communities.well_known_http.{cache_ttl,negative_ttl}`, `bmp.{max_connections,read_timeout,stale_ttl,flush_interval,flush_batch_size}`), invalid `communities.well_known_http.resolver` (`""`, `"none"`, `"peeringdb"`, or `"rdap"`), and invalid `bmp.allowed_cidrs` entries fail startup with exit code `3`.
+* Invalid IP/CIDR values in `source4`/`source6` (including explicit `""`), `ssh_cert` set without `ssh_key`, invalid `host_key` / unreadable `known_hosts` (or setting both simultaneously), negative durations or connection/batch limits (`grpc.command_timeout`, `devices[].command_timeout`, `communities.refresh_interval`, `communities.rpki_cdr.refresh_interval`, `communities.well_known_http.{cache_ttl,negative_ttl}`, `bmp.{max_connections,read_timeout,stale_ttl,flush_interval,flush_batch_size}`), invalid `communities.well_known_http.resolver` (`""`, `"none"`, `"peeringdb"`, or `"rdap"`), invalid `bmp.allowed_cidrs` entries, and invalid/overlapping `metrics.{listen,path}` settings (when `metrics.enabled: true`) fail startup with exit code `3`.
 
 ## `devices` (required)
 
@@ -246,6 +247,27 @@ bmp:
 | `allowed_cidrs`       | []string | `[]`      | Optional IP/CIDR allowlist for incoming BMP TCP connections; invalid entries fail startup validation.                                      |
 | `strict_router_match` | bool     | `false`   | When true, closes BMP connections that do not match a configured device by `bmp_address`, `hostname` (IP or DNS), `source4`/`source6`, or `Initiation` `sysName`. |
 
+## `metrics` (optional Prometheus listener)
+
+When enabled, Looking Glass starts an **isolated** Prometheus HTTP exposition server on `metrics.listen` (never on `grpc.listen`). See [Metrics & Dashboards](./metrics.md) for the complete metric catalogue, Kubernetes `ServiceMonitor`/`NetworkPolicy` manifests, and Grafana dashboard.
+
+```yaml
+metrics:
+  enabled: false
+  listen: ":9090"           # Use "127.0.0.1:9090" for loopback-only binding
+  path: "/metrics"
+  go_runtime: true
+  per_peer_bmp: false
+```
+
+| Key            | Type   | Default            | Notes |
+| -------------- | ------ | ------------------ | ----- |
+| `enabled`      | bool   | `false`            | Enables metric collection and starts the dedicated HTTP listener on `metrics.listen`. |
+| `listen`       | string | `":9090"`          | TCP `host:port` bind address (port `0`–`65535`; non-zero ports must not overlap `grpc.listen` or active `bmp.listen`). |
+| `path`         | string | `"/metrics"`       | Clean HTTP endpoint path starting with `/`. |
+| `go_runtime`   | bool   | `true`             | Export Go runtime, process, and `looking_glass_build_info` collectors. |
+| `per_peer_bmp` | bool   | `false`            | Emit per-BGP-peer BMP gauges (`looking_glass_bmp_peer_*`); keep `false` unless you need per-peer series. |
+
 ## `logging` (optional)
 
 The server emits every diagnostic event through `log/slog`. Records are filtered by a configurable minimum level (default `info`), encoded in a configurable format (default `json`), and written to a configurable sink (default `stdout`). Each event carries a `component=<name>` attribute identifying the subsystem so operators can grep / filter / aggregate by subsystem.
@@ -292,6 +314,7 @@ Each component emits events at the levels below. Setting `level: debug` globally
 | `parse`      | `parser run` / `parser stream start` / `parser ok` (per parser invocation: parser, op, raw bytes, records/paths/peers/hops). | `template missing` / `no projection` / builtin & JSON parser notices (WARN); load / exec failures (ERROR). |
 | `communities`| `refreshed RPKI CDR index` / `RPKI CDR fetch failed` / `well-known community fetch failed`.   | `loaded local BGP community definitions` (INFO); local/CDR parse, read, or compile errors (WARN). |
 | `bmp`        | `BMP accept failed` / TCP parsing details (DEBUG).                                            | `BMP router telemetry feed connected` / peer up/down sessions (INFO); allowlist / `max_connections` / `strict_router_match` rejections (WARN); `failed to read BMP payload` / malformed common headers (ERROR). |
+| `metrics`    | `metrics scrape` per Prometheus scrape request (`remote`, `method`, `path`, `duration`).      | `metrics listening` (`addr`, `path`, INFO); bind failures (ERROR); unexpected server errors (WARN/ERROR). |
 | `stdlog`     | —                                                                                             | Anything routed via the stdlib `log` package (e.g. `net/http` server errors). |
 
 ### Process exit codes
@@ -303,6 +326,7 @@ The server uses distinct exit codes for distinct startup failures so the cause i
 |    2 | `cmd/server/main.go`                | Embedded WebUI filesystem unavailable.                 |
 |    3 | `cmd/server/main.go`                | `config.yaml` parse or validation failed.              |
 |    4 | `cmd/server/main.go`                | `logging.Init` failed (bad level / format / output).   |
+|    5 | `cmd/server/main.go`                | Dedicated Prometheus `metrics.listen` TCP bind failed. |
 |   10 | `pkg/routers/routers.go::register`  | Builtin or directly registered router template has an empty name (external `ROUTER_DIR` files with an empty name log `ERROR` and are skipped). |
 |   11 | `pkg/routers/routers.go::register`  | Duplicate router-template name.                        |
 |   20 | `pkg/routers/yaml.go::init`         | `ROUTER_DIR` directory unreadable.                     |

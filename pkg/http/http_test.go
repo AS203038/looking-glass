@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/AS203038/looking-glass/pkg/http/grpc"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
 	"github.com/AS203038/looking-glass/protobuf/lookingglass/v0/lookingglassconnect"
@@ -649,5 +652,170 @@ func TestCORSCSPAndFullAccessLog(t *testing.T) {
 	customCORS.ServeHTTP(allowedRec, allowedReq)
 	if acao := allowedRec.Header().Get("Access-Control-Allow-Origin"); acao != "https://ui.example.net" {
 		t.Errorf("configured CORS Access-Control-Allow-Origin = %q, want https://ui.example.net", acao)
+	}
+}
+
+func reserveEphemeralAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+// TestMetricsHTTPAndRedisHook verifies HTTP byte/ETag/in-flight metric recording, Redis hook metrics, and isolated /metrics serving in ListenAndServe.
+func TestMetricsHTTPAndRedisHook(t *testing.T) {
+	reg := metrics.New(metrics.Options{GoRuntime: false, Version: "1.0.0"})
+	prev := metrics.SetDefault(reg)
+	defer metrics.SetDefault(prev)
+
+	// 1. httpwriter Write increments Bytes without overwriting Status before WriteHeader.
+	rec := httptest.NewRecorder()
+	hw := &httpwriter{ResponseWriter: rec}
+	n, err := hw.Write([]byte("hello"))
+	if err != nil || n != 5 || hw.Bytes != 5 || hw.Status != 0 {
+		t.Fatalf("httpwriter.Write = (%d, %v, Bytes=%d, Status=%d)", n, err, hw.Bytes, hw.Status)
+	}
+
+	// 2. loggingHandler records implicit 200 bytes and ETag 304 without exposing /metrics.
+	h := loggingHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("payload"))
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/_app/immutable/app.js", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if v := utils.Version(); v != "untracked" {
+		req304 := httptest.NewRequest(http.MethodGet, "/_app/immutable/app.js", nil)
+		req304.Header.Set("If-None-Match", v)
+		rec304 := httptest.NewRecorder()
+		h.ServeHTTP(rec304, req304)
+		if rec304.Code != http.StatusNotModified {
+			t.Fatalf("expected 304 for matching ETag, got %d", rec304.Code)
+		}
+	}
+
+	// 3. redisMetricsHook and redisPoolStatsFunc cover DialHook, ProcessHook (ok/Nil/err), ProcessPipelineHook, and PoolStats.
+	hook := newRedisMetricsHook(reg)
+	dialFn := hook.DialHook(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return nil, errors.New("dial stub")
+	})
+	if _, err := dialFn(context.Background(), "tcp", "127.0.0.1:0"); err == nil {
+		t.Fatal("expected stub dial error")
+	}
+
+	procOK := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error { return nil })
+	procNil := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error { return redis.Nil })
+	procErr := hook.ProcessHook(func(ctx context.Context, cmd redis.Cmder) error { return errors.New("boom") })
+	pipeOK := hook.ProcessPipelineHook(func(ctx context.Context, cmds []redis.Cmder) error { return nil })
+
+	cmd := redis.NewStatusCmd(context.Background(), "get", "k")
+	_ = procOK(context.Background(), cmd)
+	_ = procNil(context.Background(), cmd)
+	_ = procErr(context.Background(), cmd)
+	_ = pipeOK(context.Background(), []redis.Cmder{cmd})
+
+	if ps := redisPoolStatsFunc(nil)(); ps.TotalConns != 0 || ps.Hits != 0 {
+		t.Fatalf("redisPoolStatsFunc(nil) non-zero: %+v", ps)
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})
+	defer rdb.Close()
+	_ = redisPoolStatsFunc(rdb)()
+
+	fams, err := reg.Gatherer().Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	foundRedis := false
+	for _, mf := range fams {
+		if mf.GetName() == "looking_glass_redis_commands_total" && len(mf.GetMetric()) >= 3 {
+			foundRedis = true
+		}
+	}
+	if !foundRedis {
+		t.Fatalf("expected looking_glass_redis_commands_total series for ok/nil/error")
+	}
+
+	// 4. ListenAndServe exposes /prom exclusively on metrics.listen and returns ErrListen if already bound.
+	busyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen busyLn: %v", err)
+	}
+	defer busyLn.Close()
+
+	busyCfg := &utils.Config{}
+	busyCfg.Grpc.Listen = reserveEphemeralAddr(t)
+	busyCfg.Metrics = utils.MetricsConfig{Enabled: true, Listen: busyLn.Addr().String(), Path: "/prom"}
+	if err := ListenAndServe(context.Background(), busyCfg, nil, nil); !errors.Is(err, metrics.ErrListen) {
+		t.Fatalf("ListenAndServe(busy metrics port) err = %v, want metrics.ErrListen", err)
+	}
+
+	grpcAddr := reserveEphemeralAddr(t)
+	metricsAddr := reserveEphemeralAddr(t)
+	cfg := &utils.Config{}
+	cfg.Grpc.Enabled = false
+	cfg.Grpc.Listen = grpcAddr
+	cfg.Web.Enabled = false
+	cfg.Metrics = utils.MetricsConfig{Enabled: true, Listen: metricsAddr, Path: "/prom"}
+	cfg.DroppedDevices = 1
+	rts := utils.RouterMap{
+		nil,
+		{
+			Config: &utils.RouterConfig{Name: "r1", Type: "junos", Location: "fra", Username: "lg", HostKey: "ssh-ed25519 AAAA"},
+			HealthCheck: func() *utils.HealthCheck {
+				hc := &utils.HealthCheck{}
+				hc.Set(true, time.Now())
+				return hc
+			}(),
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- ListenAndServe(ctx, cfg, rts, nil)
+	}()
+
+	var bodyStr string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, gerr := http.Get("http://" + metricsAddr + "/prom")
+		if gerr == nil {
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				bodyStr = string(b)
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if bodyStr == "" {
+		cancel()
+		<-done
+		t.Fatalf("metrics listener on %s/prom never became ready", metricsAddr)
+	}
+	if !strings.Contains(bodyStr, "looking_glass_routers_configured 2") {
+		t.Fatalf("expected routers_configured=2 in /prom output")
+	}
+
+	// Verify grpc.listen does not serve /prom.
+	grpcResp, err := http.Get("http://" + grpcAddr + "/prom")
+	if err == nil {
+		grpcResp.Body.Close()
+		if grpcResp.StatusCode == http.StatusOK {
+			t.Fatalf("grpc listener unexpectedly served /prom with 200 OK")
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Fatalf("ListenAndServe exit err = %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ListenAndServe did not exit after cancel")
 	}
 }

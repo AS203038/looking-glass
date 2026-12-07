@@ -2,10 +2,13 @@ package utils
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AS203038/looking-glass/pkg/logging"
 	"golang.org/x/crypto/ssh"
@@ -53,8 +56,53 @@ type Config struct {
 	Bmp BMPConfig `yaml:"bmp"`
 	// Communities configures BGP community decoding and discovery (draft-ietf-grow-yang-bgp-communities-10).
 	Communities CommunitiesConfig `yaml:"communities"`
+	// Metrics configures the dedicated Prometheus metrics HTTP listener.
+	Metrics MetricsConfig `yaml:"metrics"`
 	// Logging controls the slog-based event stream.
 	Logging logging.Config `yaml:"logging"`
+	// DroppedDevices records how many configured devices were dropped during [ValidateConfig] for an empty hostname.
+	DroppedDevices int `yaml:"-"`
+}
+
+// DefaultMetricsListen is the default bind address for the Prometheus metrics listener.
+const DefaultMetricsListen = ":9090"
+
+// DefaultMetricsPath is the default HTTP path served by the Prometheus metrics listener.
+const DefaultMetricsPath = "/metrics"
+
+// MetricsConfig configures the isolated Prometheus metrics HTTP server.
+type MetricsConfig struct {
+	// Enabled toggles the dedicated Prometheus metrics listener.
+	Enabled bool `yaml:"enabled"`
+	// Listen is the bind address in "host:port" form (defaults to [DefaultMetricsListen]).
+	Listen string `yaml:"listen"`
+	// Path is the HTTP endpoint path serving Prometheus exposition data (defaults to [DefaultMetricsPath]).
+	Path string `yaml:"path"`
+	// GoRuntime toggles Go runtime, process, and build info collectors (nil defaults to true).
+	GoRuntime *bool `yaml:"go_runtime"`
+	// PerPeerBMP toggles per-BGP-peer Prometheus gauges on active BMP sessions.
+	PerPeerBMP bool `yaml:"per_peer_bmp"`
+}
+
+// EffectiveListen returns the configured metrics listen address or [DefaultMetricsListen] when empty.
+func (c MetricsConfig) EffectiveListen() string {
+	if s := strings.TrimSpace(c.Listen); s != "" {
+		return s
+	}
+	return DefaultMetricsListen
+}
+
+// EffectivePath returns the configured metrics HTTP path or [DefaultMetricsPath] when empty.
+func (c MetricsConfig) EffectivePath() string {
+	if c.Path != "" {
+		return c.Path
+	}
+	return DefaultMetricsPath
+}
+
+// IsGoRuntimeEnabled reports whether Go runtime and process collectors are enabled (defaults to true).
+func (c MetricsConfig) IsGoRuntimeEnabled() bool {
+	return c.GoRuntime == nil || *c.GoRuntime
 }
 
 // CommunitiesConfig configures BGP community definition loading, discovery, and publishing.
@@ -356,10 +404,80 @@ func (s *SecurityTxtConfig) String() string {
 	}, "\n")
 }
 
+// ValidateMetricsPath checks that path is a clean single-slash HTTP path without query, fragment, backslash, whitespace, control characters, or ".." segments.
+func ValidateMetricsPath(path string) error {
+	if path == "" {
+		return fmt.Errorf("metrics.path must not be empty")
+	}
+	if !strings.HasPrefix(path, "/") {
+		return fmt.Errorf("metrics.path %q must start with '/'", path)
+	}
+	if strings.HasPrefix(path, "//") {
+		return fmt.Errorf("metrics.path %q must not start with '//'", path)
+	}
+	for _, r := range path {
+		if unicode.IsSpace(r) || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("metrics.path %q must not contain whitespace or control characters", path)
+		}
+		if r == '?' || r == '#' || r == '\\' {
+			return fmt.Errorf("metrics.path %q must not contain query, fragment, or backslash characters", path)
+		}
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == ".." {
+			return fmt.Errorf("metrics.path %q must not contain '..' segments", path)
+		}
+	}
+	return nil
+}
+
+func parseListenHostPort(addr string) (host string, port int, ok bool) {
+	h, p, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || p == "" {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 0 || n > 65535 {
+		return "", 0, false
+	}
+	return h, n, true
+}
+
+func normalizeListenHost(host string) (norm string, wildcard bool) {
+	h := strings.TrimSpace(host)
+	if h == "" || h == "0.0.0.0" || h == "::" {
+		return "", true
+	}
+	if ip, err := netip.ParseAddr(h); err == nil {
+		u := ip.Unmap()
+		if u.IsUnspecified() {
+			return "", true
+		}
+		return u.String(), false
+	}
+	return strings.ToLower(h), false
+}
+
+// ListenersOverlap reports whether two "host:port" listener addresses bind overlapping TCP endpoints with the same non-zero port.
+func ListenersOverlap(a, b string) bool {
+	ha, pa, oka := parseListenHostPort(a)
+	hb, pb, okb := parseListenHostPort(b)
+	if !oka || !okb || pa == 0 || pb == 0 || pa != pb {
+		return false
+	}
+	na, wa := normalizeListenHost(ha)
+	nb, wb := normalizeListenHost(hb)
+	if wa || wb {
+		return true
+	}
+	return na == nb
+}
+
 // ValidateConfig normalises a freshly-parsed [Config] in place: drops devices
 // without a Hostname, inherits grpc.command_timeout onto devices that omit
 // command_timeout, and supplies loopback defaults for missing Source4/Source6.
-// It returns an error for negative timeouts or a kept device that sets SSHCert without SSHKey.
+// It returns an error for negative timeouts, invalid metrics listener settings,
+// or a kept device that sets SSHCert without SSHKey.
 func ValidateConfig(c *Config) error {
 	if c.Grpc.CommandTimeout < 0 {
 		return fmt.Errorf("grpc.command_timeout must not be negative")
@@ -403,9 +521,32 @@ func ValidateConfig(c *Config) error {
 			}
 		}
 	}
+	if c.Metrics.Enabled {
+		effListen := c.Metrics.EffectiveListen()
+		if _, _, ok := parseListenHostPort(effListen); !ok {
+			return fmt.Errorf("metrics.listen %q: invalid host:port", effListen)
+		}
+		if err := ValidateMetricsPath(c.Metrics.EffectivePath()); err != nil {
+			return err
+		}
+		if c.Grpc.Listen != "" && ListenersOverlap(effListen, c.Grpc.Listen) {
+			return fmt.Errorf("metrics.listen %q overlaps grpc.listen %q", effListen, c.Grpc.Listen)
+		}
+		if c.Bmp.Enabled {
+			bmpListen := strings.TrimSpace(c.Bmp.Listen)
+			if bmpListen == "" {
+				bmpListen = ":11019"
+			}
+			if ListenersOverlap(effListen, bmpListen) {
+				return fmt.Errorf("metrics.listen %q overlaps bmp.listen %q", effListen, bmpListen)
+			}
+		}
+	}
+	c.DroppedDevices = 0
 	var valid []RouterConfig
 	for _, v := range c.Devices {
 		if v.Hostname == "" {
+			c.DroppedDevices++
 			continue
 		}
 		if v.CommandTimeout < 0 {

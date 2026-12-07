@@ -1274,3 +1274,49 @@ func TestSSHDialCancelAndStreamPauseBound(t *testing.T) {
 		t.Errorf("pool numOpen after downstream stall = %d, want 0", openStream)
 	}
 }
+
+// TestSSHPoolStats verifies per-router SSH pool statistics aggregation and clamp handling.
+func TestSSHPoolStats(t *testing.T) {
+	poolsMu.Lock()
+	savedPools := pools
+	pools = make(map[poolKey]*sshPool)
+	poolsMu.Unlock()
+	t.Cleanup(func() {
+		poolsMu.Lock()
+		pools = savedPools
+		poolsMu.Unlock()
+	})
+
+	if got := SSHPoolStats(); len(got) != 0 {
+		t.Fatalf("SSHPoolStats() on empty pools = %+v, want empty", got)
+	}
+
+	r1a := &RouterConfig{Name: "agg-r1", Hostname: "192.0.2.1:22", Username: "u1", SSHPoolSize: 3}
+	r1b := &RouterConfig{Name: "agg-r1", Hostname: "192.0.2.2:22", Username: "u2", SSHPoolSize: 4}
+	p1 := getPool(r1a)
+	p2 := getPool(r1b)
+	p1.mu.Lock()
+	p1.numOpen = 2
+	p1.conns = []*ssh.Client{nil}
+	p1.mu.Unlock()
+	p2.mu.Lock()
+	p2.numOpen = 0
+	p2.conns = []*ssh.Client{nil} // triggers inUse < 0 clamp to 0
+	p2.mu.Unlock()
+
+	stats := SSHPoolStats()
+	if len(stats) != 1 {
+		t.Fatalf("SSHPoolStats len = %d, want 1", len(stats))
+	}
+	if stats[0].Router != "agg-r1" || stats[0].MaxSize != 7 || stats[0].InUse != 1 || stats[0].Idle != 2 {
+		t.Fatalf("SSHPoolStats[0] = %+v, want {Router:agg-r1 MaxSize:7 InUse:1 Idle:2}", stats[0])
+	}
+
+	// Clear fake nil clients before ClosePools runs.
+	p1.mu.Lock()
+	p1.conns = nil
+	p1.mu.Unlock()
+	p2.mu.Lock()
+	p2.conns = nil
+	p2.mu.Unlock()
+}

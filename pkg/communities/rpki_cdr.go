@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AS203038/looking-glass/pkg/metrics"
 )
 
 // CDRRecord represents a single Community Definition Reference entry
@@ -25,9 +27,15 @@ type CDRRecord struct {
 // LoadCDRIndex loads RPKI CDR records from a local JSON feed file, an HTTP(S)
 // RP JSON feed URL, and/or a directory of DER/CMS .cdr files.
 func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrDir string, log *slog.Logger) map[uint32][]string {
+	index, _ := loadCDRIndexWithStats(ctx, fetcher, feedFile, feedURL, cdrDir, log)
+	return index
+}
+
+func loadCDRIndexWithStats(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrDir string, log *slog.Logger) (map[uint32][]string, int) {
 	index := make(map[uint32][]string)
 	seen := make(map[uint32]map[string]struct{})
 	allowInsecure := fetcher != nil && fetcher.allowInsecureForTests
+	errCount := 0
 
 	addRecord := func(rec CDRRecord) {
 		if rec.ASN == 0 || IsPrivateASN(rec.ASN) {
@@ -57,6 +65,8 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 	if strings.TrimSpace(feedFile) != "" {
 		data, err := os.ReadFile(feedFile)
 		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("rpki_cdr", "read")
 			if log != nil {
 				log.Warn("failed to read RPKI CDR feed file",
 					slog.String("file", feedFile),
@@ -65,6 +75,8 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 		} else {
 			recs, err := ParseCDRFeedJSON(data)
 			if err != nil {
+				errCount++
+				metrics.RecordCommunityReloadError("rpki_cdr", "parse")
 				if log != nil {
 					log.Warn("failed to parse RPKI CDR feed file",
 						slog.String("file", feedFile),
@@ -81,6 +93,8 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 	if strings.TrimSpace(feedURL) != "" && fetcher != nil {
 		data, err := fetcher.FetchBytes(ctx, feedURL)
 		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("rpki_cdr", "fetch")
 			if log != nil {
 				log.Warn("failed to fetch RPKI CDR feed URL",
 					slog.String("url", feedURL),
@@ -89,6 +103,8 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 		} else {
 			recs, err := ParseCDRFeedJSON(data)
 			if err != nil {
+				errCount++
+				metrics.RecordCommunityReloadError("rpki_cdr", "parse")
 				if log != nil {
 					log.Warn("failed to parse RPKI CDR feed response",
 						slog.String("url", feedURL),
@@ -112,6 +128,8 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 			}
 			raw, err := os.ReadFile(path)
 			if err != nil {
+				errCount++
+				metrics.RecordCommunityReloadError("rpki_cdr", "read")
 				if log != nil {
 					log.Warn("failed to read .cdr file",
 						slog.String("file", path),
@@ -121,6 +139,8 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 			}
 			rec, err := ParseCDRBinary(raw)
 			if err != nil {
+				errCount++
+				metrics.RecordCommunityReloadError("rpki_cdr", "parse")
 				if log != nil {
 					log.Warn("failed to parse .cdr file",
 						slog.String("file", path),
@@ -131,14 +151,18 @@ func LoadCDRIndex(ctx context.Context, fetcher *Fetcher, feedFile, feedURL, cdrD
 			addRecord(rec)
 			return nil
 		})
-		if err != nil && log != nil {
-			log.Warn("failed to walk RPKI CDR directory",
-				slog.String("dir", cdrDir),
-				slog.Any("err", err))
+		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("rpki_cdr", "walk")
+			if log != nil {
+				log.Warn("failed to walk RPKI CDR directory",
+					slog.String("dir", cdrDir),
+					slog.Any("err", err))
+			}
 		}
 	}
 
-	return index
+	return index, errCount
 }
 
 type jsonCDREntry struct {

@@ -17,6 +17,24 @@ import (
 // ComponentKey is the slog attribute name carrying the subsystem label.
 const ComponentKey = "component"
 
+// RecordObserver is invoked for every log record emitted after level filtering.
+type RecordObserver func(component string, level slog.Level)
+
+var recordObserver atomic.Pointer[RecordObserver]
+
+// SetRecordObserver installs fn as the process-wide observer for emitted log records and returns the previous observer.
+func SetRecordObserver(fn RecordObserver) RecordObserver {
+	var next *RecordObserver
+	if fn != nil {
+		next = &fn
+	}
+	prev := recordObserver.Swap(next)
+	if prev == nil {
+		return nil
+	}
+	return *prev
+}
+
 // Config is the YAML-projected logging configuration.
 type Config struct {
 	// Level is the default minimum level: debug, info, warn, error.
@@ -314,14 +332,16 @@ func (h *levelHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return level >= h.thresholdFor(h.component)
 }
 
-// Handle filters the record by the component-scoped threshold and
-// forwards surviving records to the inner handler.
+// Handle filters the record by the component-scoped threshold, notifies any
+// registered [RecordObserver], and forwards surviving records to the inner handler.
 func (h *levelHandler) Handle(ctx context.Context, r slog.Record) error {
-	threshold := h.thresholdFor(h.component)
-	if h.component == "" {
+	comp := h.component
+	threshold := h.thresholdFor(comp)
+	if comp == "" {
 		r.Attrs(func(a slog.Attr) bool {
 			if a.Key == ComponentKey {
-				if l, ok := h.components[a.Value.String()]; ok {
+				comp = a.Value.String()
+				if l, ok := h.components[comp]; ok {
 					threshold = l
 				}
 				return false
@@ -331,6 +351,9 @@ func (h *levelHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 	if r.Level < threshold {
 		return nil
+	}
+	if obs := recordObserver.Load(); obs != nil && *obs != nil {
+		(*obs)(comp, r.Level)
 	}
 	return h.inner.Handle(ctx, r)
 }

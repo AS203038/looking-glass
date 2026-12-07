@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
 )
 
@@ -20,12 +21,20 @@ type LocalEntry struct {
 // (lexicographically) followed by any explicit files, returning compiled documents
 // and logging per-file parse errors without failing the entire repository.
 func LoadLocalRepository(localDir string, files []string, log *slog.Logger) []LocalEntry {
+	entries, _ := loadLocalRepositoryWithStats(localDir, files, log)
+	return entries
+}
+
+func loadLocalRepositoryWithStats(localDir string, files []string, log *slog.Logger) ([]LocalEntry, int) {
 	var paths []string
 	seen := make(map[string]struct{})
+	errCount := 0
 
 	if strings.TrimSpace(localDir) != "" {
 		entries, err := os.ReadDir(localDir)
 		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("local", "read")
 			if log != nil {
 				log.Warn("failed to read local communities directory",
 					slog.String("dir", localDir),
@@ -76,6 +85,8 @@ func LoadLocalRepository(localDir string, files []string, log *slog.Logger) []Lo
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("local", "read")
 			if log != nil {
 				log.Warn("failed to read local community file",
 					slog.String("file", p),
@@ -85,6 +96,8 @@ func LoadLocalRepository(localDir string, files []string, log *slog.Logger) []Lo
 		}
 		doc, err := ParseDocument(data)
 		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("local", "parse")
 			if log != nil {
 				log.Warn("failed to parse local community file",
 					slog.String("file", p),
@@ -97,6 +110,8 @@ func LoadLocalRepository(localDir string, files []string, log *slog.Logger) []Lo
 			SourceURI:  doc.URI,
 		})
 		if err != nil {
+			errCount++
+			metrics.RecordCommunityReloadError("local", "compile")
 			if log != nil {
 				log.Warn("failed to compile local community file",
 					slog.String("file", p),
@@ -109,5 +124,5 @@ func LoadLocalRepository(localDir string, files []string, log *slog.Logger) []Lo
 			Compiled: compiled,
 		})
 	}
-	return out
+	return out, errCount
 }

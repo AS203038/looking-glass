@@ -18,6 +18,7 @@ import (
 
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"golang.org/x/crypto/ssh"
 	"nemith.io/netconf"
 	ncssh "nemith.io/netconf/transport/ssh"
@@ -413,7 +414,19 @@ func (t *touchReader) Read(p []byte) (int, error) {
 // client. When streaming is true, RPCs stream output chunks incrementally with
 // uncapped size and a sliding idle-read timeout; otherwise each RPC is bounded
 // by command_timeout and maxSSHOutputBytes.
+func netconfSessionResult(err error) string {
+	switch {
+	case errors.Is(err, errs.ExecTimeout):
+		return "timeout"
+	case errors.Is(err, errs.ExecCanceled):
+		return "canceled"
+	default:
+		return "hello_failed"
+	}
+}
+
 func netconfOnClientStream(ctx context.Context, client *ssh.Client, router *RouterConfig, spec *NetconfSpec, cmd []string, streaming bool, onChunk func(cmdIndex int, chunk []byte) error) error {
+	rname := routerMetricName(router)
 	start := time.Now()
 	dl := &netconfDeadlines{ctx: ctx, client: client}
 	// The subsystem request has no context, so one deadline covers it and the hello.
@@ -421,15 +434,26 @@ func netconfOnClientStream(ctx context.Context, client *ssh.Client, router *Rout
 	tr, err := ncssh.NewTransport(client)
 	if err != nil {
 		setupDone()
+		mapped := dl.failure(err)
+		res := "subsystem_failed"
+		if errors.Is(mapped, errs.ExecTimeout) {
+			res = "timeout"
+		} else if errors.Is(mapped, errs.ExecCanceled) {
+			res = "canceled"
+		}
+		metrics.RecordNetconfSession(rname, res, time.Since(start))
 		netconfLogAt(execLogLevel(ctx), "netconf subsystem failed", router, slog.Any("err", err))
-		return dl.failure(err)
+		return mapped
 	}
 	sess, err := netconf.NewSession(&netconfTransport{Transport: tr}, netconf.WithLogger(netconfLibLog), netconf.WithHelloTimeout(0))
 	setupDone()
 	if err != nil {
+		mapped := dl.failure(err)
+		metrics.RecordNetconfSession(rname, netconfSessionResult(mapped), time.Since(start))
 		netconfLogAt(execLogLevel(ctx), "netconf hello failed", router, slog.Any("err", err))
-		return dl.failure(err)
+		return mapped
 	}
+	metrics.RecordNetconfSession(rname, "ok", time.Since(start))
 	netconfLogAt(slog.LevelDebug, "netconf session open", router,
 		slog.Uint64("session_id", sess.SessionID()),
 		slog.Duration("duration", time.Since(start)))
@@ -544,15 +568,37 @@ func (n *netconfDeadlines) failureCtx(rpcCtx context.Context, err error) error {
 	return errs.ExecFailed
 }
 
+func netconfModeLabel(streaming bool) string {
+	if streaming {
+		return "stream"
+	}
+	return "buffered"
+}
+
+func netconfMappedResult(mapped error) string {
+	switch {
+	case errors.Is(mapped, errs.ExecTimeout):
+		return "timeout"
+	case errors.Is(mapped, errs.ExecCanceled):
+		return "canceled"
+	default:
+		return "transport_error"
+	}
+}
+
 // netconfCommandStream executes one NETCONF command and streams output chunks
 // incrementally via onChunk using buffered or streaming timeout/size rules.
 func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *RouterConfig, spec *NetconfSpec, i int, c string, streaming bool, onChunk func(cmdIndex int, chunk []byte) error) error {
+	rname := routerMetricName(router)
+	mode := netconfModeLabel(streaming)
 	// An RPC can succeed while its deadline closes the client: the next RPC would report a transport error, not the deadline.
 	if dl.clientClosed.Load() || dl.ctx.Err() != nil {
+		mapped := dl.failure(nil)
+		metrics.RecordNetconfRPC(rname, mode, netconfMappedResult(mapped), 0, 0)
 		netconfLogAt(execLogLevel(dl.ctx), "netconf client closed before the rpc", router,
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c))
-		return dl.failure(nil)
+		return mapped
 	}
 	netconfLogAt(slog.LevelDebug, "netconf rpc start", router,
 		slog.Int("cmd_index", i),
@@ -560,6 +606,7 @@ func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *R
 	rpcStart := time.Now()
 	body, err := spec.Render(c)
 	if err != nil {
+		metrics.RecordNetconfRPC(rname, mode, "render_failed", time.Since(rpcStart), 0)
 		netconfLogAt(slog.LevelError, "netconf rpc render failed", router,
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
@@ -582,12 +629,18 @@ func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *R
 
 	msg, err := sess.Do(ctx, netconf.NewRPC(body))
 	if err != nil {
+		dur := time.Since(rpcStart)
+		mapped := dl.failureCtx(ctx, err)
+		metrics.RecordNetconfRPC(rname, mode, netconfMappedResult(mapped), dur, 0)
+		if streaming && errors.Is(mapped, errs.ExecTimeout) {
+			metrics.RecordStreamWatchdogTimeout(rname, "netconf", timeoutReason(wd))
+		}
 		netconfLogAt(execLogLevel(dl.ctx), "netconf rpc failed", router,
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
-			slog.Duration("duration", time.Since(rpcStart)),
+			slog.Duration("duration", dur),
 			slog.Any("err", err))
-		return dl.failureCtx(ctx, err)
+		return mapped
 	}
 
 	var r io.Reader = msg
@@ -668,14 +721,23 @@ func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *R
 	if err != nil {
 		// Map the failure before closing the client so cleanup does not misclassify
 		// a decode or callback error as a timeout via clientClosed.
+		dur := time.Since(rpcStart)
 		var mappedErr error
+		var resLabel string
 		if cbErr != nil {
 			mappedErr = cbErr
+			resLabel = "transport_error"
 		} else if errors.Is(err, errOutputTooLarge) {
 			mappedErr = errs.ExecFailed
+			resLabel = "output_too_large"
 		} else {
 			mappedErr = dl.failureCtx(ctx, err)
+			resLabel = netconfMappedResult(mappedErr)
+			if streaming && errors.Is(mappedErr, errs.ExecTimeout) {
+				metrics.RecordStreamWatchdogTimeout(rname, "netconf", timeoutReason(wd))
+			}
 		}
+		metrics.RecordNetconfRPC(rname, mode, resLabel, dur, totalBytes)
 		// Closing client before msg.Close prevents nemith.io/netconf's chunkedReader
 		// from draining the remainder of an aborted or timed-out reply.
 		dl.closeClient()
@@ -686,7 +748,7 @@ func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *R
 		attrs := []slog.Attr{
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
-			slog.Duration("duration", time.Since(rpcStart)),
+			slog.Duration("duration", dur),
 			slog.Any("err", err),
 		}
 		if reason := wd.Reason(); reason != "" {
@@ -696,20 +758,27 @@ func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *R
 		return mappedErr
 	}
 	if cerr := msg.Close(); cerr != nil {
+		dur := time.Since(rpcStart)
 		dl.closeClient()
+		mappedErr := dl.failureCtx(ctx, cerr)
+		metrics.RecordNetconfRPC(rname, mode, netconfMappedResult(mappedErr), dur, totalBytes)
+		if streaming && errors.Is(mappedErr, errs.ExecTimeout) {
+			metrics.RecordStreamWatchdogTimeout(rname, "netconf", timeoutReason(wd))
+		}
 		attrs := []slog.Attr{
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
-			slog.Duration("duration", time.Since(rpcStart)),
+			slog.Duration("duration", dur),
 			slog.Any("err", cerr),
 		}
 		if reason := wd.Reason(); reason != "" {
 			attrs = append(attrs, slog.String("timeout_reason", reason))
 		}
 		netconfLogAt(execLogLevel(dl.ctx), "netconf rpc failed", router, attrs...)
-		return dl.failureCtx(ctx, cerr)
+		return mappedErr
 	}
 	if len(rpcErrs) > 0 {
+		metrics.RecordNetconfRPC(rname, mode, "rpc_error", time.Since(rpcStart), totalBytes)
 		for _, e := range rpcErrs {
 			netconfLogAt(slog.LevelError, "netconf rpc-error", router,
 				slog.Int("cmd_index", i),
@@ -720,21 +789,25 @@ func netconfCommandStream(dl *netconfDeadlines, sess *netconf.Session, router *R
 		return errs.ExecFailed
 	}
 	if !found {
+		metrics.RecordNetconfRPC(rname, mode, "no_output", time.Since(rpcStart), totalBytes)
 		netconfLogAt(slog.LevelError, "netconf reply has no output element", router,
 			slog.Int("cmd_index", i),
 			slog.String("cmd", c),
 			slog.String("output", spec.Output))
 		return errs.ExecFailed
 	}
+	dur := time.Since(rpcStart)
 	netconfLogAt(slog.LevelDebug, "netconf rpc ok", router,
 		slog.Int("cmd_index", i),
-		slog.Duration("duration", time.Since(rpcStart)),
+		slog.Duration("duration", dur),
 		slog.Int("output_bytes", totalBytes))
 
 	msgText := strings.TrimSpace(errText)
 	if msgText == "" {
+		metrics.RecordNetconfRPC(rname, mode, "ok", dur, totalBytes)
 		return nil
 	}
+	metrics.RecordNetconfRPC(rname, mode, "command_error_text", dur, totalBytes)
 	netconfLogAt(slog.LevelWarn, "netconf command error", router,
 		slog.Int("cmd_index", i),
 		slog.String("cmd", c),

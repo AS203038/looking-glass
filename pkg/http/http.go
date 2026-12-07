@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -19,6 +21,8 @@ import (
 	"github.com/AS203038/looking-glass/pkg/http/grpc"
 	"github.com/AS203038/looking-glass/pkg/http/webui"
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
+	"github.com/AS203038/looking-glass/pkg/routers"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	"github.com/getsentry/sentry-go"
 	sentryhttp "github.com/getsentry/sentry-go/http"
@@ -29,11 +33,13 @@ import (
 )
 
 // httpwriter is a recording [http.ResponseWriter] that captures the
-// status code written through it for the access log.
+// status code and response byte count written through it.
 type httpwriter struct {
 	http.ResponseWriter
 	// Status records the most recent value passed to WriteHeader.
 	Status int
+	// Bytes records the total response body bytes written through Write.
+	Bytes int64
 }
 
 var _ http.Flusher = (*httpwriter)(nil)
@@ -54,6 +60,14 @@ func (w *httpwriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
+// Write forwards the payload to the wrapped ResponseWriter and counts
+// written body bytes without mutating Status before WriteHeader.
+func (w *httpwriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.Bytes += int64(n)
+	return n, err
+}
+
 // FlushError forwards flush requests to the wrapped ResponseWriter via
 // [http.ResponseController], preserving underlying flush errors.
 func (w *httpwriter) FlushError() error {
@@ -71,6 +85,10 @@ func loggingHandler(h http.Handler) http.Handler {
 	log := logging.Component("httpaccess")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		route := metrics.NormalizeHTTPRoute(r.URL.Path)
+		reg := metrics.Default()
+		reg.IncHTTPInFlight(route)
+		defer reg.DecHTTPInFlight(route)
 
 		wr := &httpwriter{ResponseWriter: w}
 		v := utils.Version()
@@ -80,12 +98,20 @@ func loggingHandler(h http.Handler) http.Handler {
 			r.URL.Path != "/.well-known/bgp-communities.json"
 		if staticCacheable && v != "untracked" && r.Header.Get("If-None-Match") == v {
 			wr.WriteHeader(http.StatusNotModified)
+			reg.RecordHTTPEtagNotModified(route)
 		} else {
 			if staticCacheable && v != "untracked" {
 				wr.Header().Set("Etag", v)
 			}
 			h.ServeHTTP(wr, r)
 		}
+
+		dur := time.Since(start)
+		status := wr.Status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		reg.RecordHTTPRequest(route, r.Method, status, dur, wr.Bytes)
 
 		log.Info("http access",
 			slog.String("remote", r.RemoteAddr),
@@ -97,7 +123,7 @@ func loggingHandler(h http.Handler) http.Handler {
 			slog.Int64("content_length", r.ContentLength),
 			slog.String("referer", r.Referer()),
 			slog.String("user_agent", r.UserAgent()),
-			slog.Duration("duration", time.Since(start)),
+			slog.Duration("duration", dur),
 			slog.String("cache", wr.Header().Get("X-Cache")),
 		)
 	})
@@ -288,6 +314,108 @@ func newCORSHandler(cfg *utils.Config) *cors.Cors {
 func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap, webfs fs.FS) error {
 	log := logging.Component("http")
 
+	var reg *metrics.Registry
+	if cfg.Metrics.Enabled {
+		reg = metrics.New(metrics.Options{
+			GoRuntime:  cfg.Metrics.IsGoRuntimeEnabled(),
+			PerPeerBMP: cfg.Metrics.PerPeerBMP,
+			Version:    utils.Version(),
+		})
+		reg.SetRuntimeInfo(runtime.GOMAXPROCS(0), debug.SetMemoryLimit(-1))
+		reg.SetFeatureEnabled("grpc", cfg.Grpc.Enabled)
+		reg.SetFeatureEnabled("web", cfg.Web.Enabled)
+		reg.SetFeatureEnabled("redis", cfg.Redis.Enabled)
+		reg.SetFeatureEnabled("bmp", cfg.Bmp.Enabled)
+		reg.SetFeatureEnabled("communities", cfg.Communities.IsEnabled())
+		reg.SetFeatureEnabled("communities_rpki_cdr", cfg.Communities.IsEnabled() && cfg.Communities.RPKICDR.Enabled)
+		reg.SetFeatureEnabled("communities_well_known_http", cfg.Communities.IsEnabled() && cfg.Communities.WellKnownHTTP.Enabled)
+		reg.SetFeatureEnabled("communities_publish", cfg.Communities.IsEnabled() && cfg.Communities.Publish.Enabled)
+		reg.SetFeatureEnabled("sentry", cfg.Web.Sentry.Enabled)
+		reg.SetFeatureEnabled("security_txt", cfg.SecurityTxt.Enabled)
+		reg.SetFeatureEnabled("grpc_tls", cfg.Grpc.TLS.Enabled)
+		reg.SetRoutersConfigured(len(rts))
+		if cfg.DroppedDevices > 0 {
+			reg.IncRoutersDropped("empty_hostname", cfg.DroppedDevices)
+		}
+		if skipped := routers.SkippedUnknownType(); skipped > 0 {
+			reg.IncRoutersDropped("unknown_type", skipped)
+		}
+		b, o, c := routers.TemplateStats()
+		reg.SetRouterTemplatesLoaded(b, o, c)
+
+		prevReg := metrics.SetDefault(reg)
+		defer metrics.SetDefault(prevReg)
+		prevObs := logging.SetRecordObserver(reg.ObserveLog)
+		defer logging.SetRecordObserver(prevObs)
+
+		if err := metrics.RegisterRouterCollector(reg, func() []metrics.RouterSnapshot {
+			out := make([]metrics.RouterSnapshot, 0, len(rts))
+			for _, rt := range rts {
+				if rt == nil || rt.Config == nil {
+					continue
+				}
+				transport := "ssh"
+				if nr, ok := rt.Router.(utils.NetconfRouter); ok && nr.Netconf() != nil {
+					transport = "netconf"
+				}
+				hostKeyMode := "insecure"
+				if rt.Config.HostKey != "" {
+					hostKeyMode = "host_key"
+				} else if rt.Config.KnownHosts != "" {
+					hostKeyMode = "known_hosts"
+				}
+				var healthy bool
+				var lastChecked time.Time
+				if rt.HealthCheck != nil {
+					healthy, lastChecked = rt.HealthCheck.Snapshot()
+				}
+				out = append(out, metrics.RouterSnapshot{
+					Router:      rt.Config.Name,
+					Type:        rt.Config.Type,
+					Location:    rt.Config.Location,
+					Transport:   transport,
+					HasSSH:      rt.Config.HasSSHCredentials(),
+					HostKeyMode: hostKeyMode,
+					Healthy:     healthy,
+					LastChecked: lastChecked,
+				})
+			}
+			return out
+		}); err != nil {
+			log.Warn("failed to register router metrics collector", slog.Any("err", err))
+		}
+		if err := metrics.RegisterSSHPoolCollector(reg, func() []metrics.SSHPoolSnapshot {
+			stats := utils.SSHPoolStats()
+			out := make([]metrics.SSHPoolSnapshot, 0, len(stats))
+			for _, st := range stats {
+				out = append(out, metrics.SSHPoolSnapshot{
+					Router:  st.Router,
+					MaxSize: st.MaxSize,
+					InUse:   st.InUse,
+					Idle:    st.Idle,
+				})
+			}
+			return out
+		}); err != nil {
+			log.Warn("failed to register SSH pool metrics collector", slog.Any("err", err))
+		}
+
+		metricsCtx, cancelMetrics := context.WithCancel(ctx)
+		metricsSrv, merr := metrics.StartServer(metricsCtx, metrics.ServerConfig{
+			Listen:   cfg.Metrics.EffectiveListen(),
+			Path:     cfg.Metrics.EffectivePath(),
+			Registry: reg,
+		})
+		if merr != nil {
+			cancelMetrics()
+			return merr
+		}
+		defer func() {
+			cancelMetrics()
+			metricsSrv.Wait()
+		}()
+	}
+
 	var redisClient *redis.Client
 	if cfg.Redis.Enabled {
 		opts, err := redis.ParseURL(cfg.Redis.URI)
@@ -298,6 +426,12 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 		} else {
 			log.Info("connecting to redis", slog.String("uri", redactRedisURI(cfg.Redis.URI)))
 			redisClient = redis.NewClient(opts)
+			if reg != nil {
+				redisClient.AddHook(newRedisMetricsHook(reg))
+				if rerr := metrics.RegisterRedisPoolCollector(reg, redisPoolStatsFunc(redisClient)); rerr != nil {
+					log.Warn("failed to register Redis pool metrics collector", slog.Any("err", rerr))
+				}
+			}
 			grpc.SetRedis(redisClient)
 			ttl, perr := time.ParseDuration(cfg.Redis.TTL)
 			if perr != nil {
@@ -310,8 +444,13 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 			grpc.SetRPCCache(redisClient, ttl)
 
 			if cfg.Bmp.Enabled {
-				if _, berr := bmp.StartBMPListenerWithConfig(ctx, cfg.Bmp, redisClient, rts); berr != nil {
+				bmpCol, berr := bmp.StartBMPListenerWithConfig(ctx, cfg.Bmp, redisClient, rts)
+				if berr != nil {
 					log.Error("failed to start BMP listener", slog.Any("err", berr))
+				} else if reg != nil && bmpCol != nil {
+					if cerr := metrics.RegisterBMPCollector(reg, bmpCol.Stats); cerr != nil {
+						log.Warn("failed to register BMP metrics collector", slog.Any("err", cerr))
+					}
 				}
 			}
 		}
@@ -340,6 +479,11 @@ func ListenAndServe(ctx context.Context, cfg *utils.Config, rts utils.RouterMap,
 			NegativeTTL: cfg.Communities.WellKnownHTTP.NegativeTTL,
 		},
 	}, redisClient)
+	if reg != nil {
+		if cerr := metrics.RegisterCommunitiesCollector(reg, commResolver.Stats); cerr != nil {
+			log.Warn("failed to register communities metrics collector", slog.Any("err", cerr))
+		}
+	}
 	if cfg.Communities.IsEnabled() {
 		commResolver.StartRefreshLoop(ctx)
 	}

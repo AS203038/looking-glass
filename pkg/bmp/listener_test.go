@@ -619,3 +619,59 @@ func TestBMPCollectorAccessControlStrictAndReconnectFencing(t *testing.T) {
 	cancel4()
 	c4.Wait()
 }
+
+// TestCollectorStats verifies nil-safe Collector.Stats aggregation across matched and unmatched BMP sessions and peers.
+func TestCollectorStats(t *testing.T) {
+	var nilCol *Collector
+	if snap := nilCol.Stats(); snap.ActiveConnections != 0 || len(snap.Sessions) != 0 {
+		t.Fatalf("nil Collector.Stats() = %+v, want empty", snap)
+	}
+
+	col := &Collector{
+		cfg: utils.BMPConfig{MaxConnections: 16},
+		sessions: map[string]*bmpSession{
+			"s1": {
+				id:           "s1",
+				routerName:   "edge1",
+				matched:      true,
+				connectedAt:  1700000000,
+				locRIBRoutes: 7,
+				events:       make(chan bmpEvent, 4),
+				peerStates: map[string]*sessionPeerState{
+					"192.0.2.1": {
+						info: PeerInfo{
+							IP:               "192.0.2.1",
+							ASN:              64512,
+							State:            "established",
+							PrefixesReceived: 10,
+							PrefixesAccepted: 8,
+							PrefixesSent:     4,
+						},
+					},
+				},
+			},
+			"s2": {
+				id:          "s2",
+				matched:     false,
+				connectedAt: 1700000100,
+				events:      make(chan bmpEvent, 4),
+				peerStates:  map[string]*sessionPeerState{},
+			},
+		},
+	}
+	col.activeConns.Store(2)
+
+	snap := col.Stats()
+	if snap.ActiveConnections != 2 || snap.MaxConnections != 16 || len(snap.Sessions) != 2 || len(snap.Peers) != 1 {
+		t.Fatalf("unexpected Stats() snapshot: %+v", snap)
+	}
+	unmatchedSeen := false
+	for _, s := range snap.Sessions {
+		if !s.Matched && s.Router == "<unmatched>" {
+			unmatchedSeen = true
+		}
+	}
+	if !unmatchedSeen {
+		t.Fatalf("expected unmatched session with router='<unmatched>', got %+v", snap.Sessions)
+	}
+}
