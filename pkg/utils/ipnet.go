@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/errs"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 )
 
 // dnsLookupTimeout bounds server-side DNS resolution of client target hostnames.
@@ -215,26 +217,37 @@ func isValidLookupHostname(s string) bool {
 // non-public address are rejected with [errs.IPInvalid].
 func NewIPNetFromProtobufContext(ctx context.Context, target string, publicOnly bool) (*IPNet, error) {
 	if len(target) == 0 {
+		metrics.RecordTargetRejected("empty")
 		return nil, errs.IPInvalid
 	}
 	if ret, err := NewIPNET(target); err == nil {
 		if publicOnly {
 			if err := ValidatePublicTarget(ret); err != nil {
+				metrics.RecordTargetRejected("non_public_ip")
 				return nil, err
 			}
 		}
 		return ret, nil
 	}
 	if !isValidLookupHostname(target) {
+		metrics.RecordTargetRejected("invalid_syntax")
 		return nil, errs.IPInvalid
 	}
 	dnsCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
+	dnsStart := time.Now()
 	addrs, err := lookupNetIP(dnsCtx, "ip", target)
+	dnsDur := time.Since(dnsStart)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(dnsCtx.Err(), context.DeadlineExceeded) {
+			metrics.RecordDNSLookup("timeout", dnsDur)
+		} else {
+			metrics.RecordDNSLookup("error", dnsDur)
+		}
 		return nil, err
 	}
 	if len(addrs) == 0 {
+		metrics.RecordDNSLookup("empty", dnsDur)
 		return nil, errs.IPInvalid
 	}
 	for i, a := range addrs {
@@ -242,10 +255,13 @@ func NewIPNetFromProtobufContext(ctx context.Context, target string, publicOnly 
 		// cgo-resolved IPv4 addresses arrive as 4-in-6 (::ffff:a.b.c.d).
 		a = a.Unmap()
 		if publicOnly && IsNonPublicIP(a) {
+			metrics.RecordDNSLookup("non_public_rejected", dnsDur)
+			metrics.RecordTargetRejected("non_public_ip")
 			return nil, errs.IPInvalid
 		}
 		addrs[i] = a
 	}
+	metrics.RecordDNSLookup("ok", dnsDur)
 	return NewIPNET(addrs[0].String())
 }
 

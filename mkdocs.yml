@@ -46,6 +46,7 @@ nav:
   - Getting Started: getting-started.md
   - Configuration: configuration.md
   - BMP Support: bmp.md
+  - Metrics & Dashboards: metrics.md
   - Deployment: deployment.md
   - Router Templates: router-templates.md
   - Router Hardening: router-hardening.md

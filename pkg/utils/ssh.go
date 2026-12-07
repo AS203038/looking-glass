@@ -16,6 +16,7 @@ import (
 
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -241,10 +242,22 @@ type sshPool struct {
 	numOpen int
 }
 
+func routerMetricName(router *RouterConfig) string {
+	if router == nil || router.Name == "" {
+		return "unknown"
+	}
+	return router.Name
+}
+
 // isAlive reports whether client answers a keepalive within sshKeepaliveTimeout
 // or before ctx is canceled. A caller closes a client that is not alive, which
 // ends the request goroutine.
 func isAlive(ctx context.Context, client *ssh.Client) bool {
+	ok, _ := isAliveWithReason(ctx, client)
+	return ok
+}
+
+func isAliveWithReason(ctx context.Context, client *ssh.Client) (bool, string) {
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
@@ -254,11 +267,17 @@ func isAlive(ctx context.Context, client *ssh.Client) bool {
 	defer timer.Stop()
 	select {
 	case err := <-done:
-		return err == nil
+		if err == nil {
+			return true, "ok"
+		}
+		return false, "error"
 	case <-timer.C:
-		return false
+		return false, "timeout"
 	case <-ctx.Done():
-		return false
+		if isExecTimeout(ctx) {
+			return false, "timeout"
+		}
+		return false, "canceled"
 	}
 }
 
@@ -266,9 +285,16 @@ func isAlive(ctx context.Context, client *ssh.Client) bool {
 // When reuse is false, it always dials. newConfig runs only for a new
 // connection: an idle connection keeps the credentials of its original handshake.
 func (p *sshPool) Checkout(ctx context.Context, router *RouterConfig, reuse bool, newConfig func() (*ssh.ClientConfig, error)) (*ssh.Client, error) {
+	rname := routerMetricName(router)
 	for {
 		if ctx.Err() != nil {
-			return nil, callerError(ctx)
+			err := callerError(ctx)
+			if errors.Is(err, errs.ExecTimeout) {
+				metrics.RecordSSHPoolCheckout(rname, "timeout")
+			} else {
+				metrics.RecordSSHPoolCheckout(rname, "canceled")
+			}
+			return nil, err
 		}
 		p.mu.Lock()
 		if reuse && len(p.conns) > 0 {
@@ -278,7 +304,10 @@ func (p *sshPool) Checkout(ctx context.Context, router *RouterConfig, reuse bool
 			p.conns = p.conns[:idx]
 			p.mu.Unlock()
 
-			if isAlive(ctx, client) {
+			alive, kaRes := isAliveWithReason(ctx, client)
+			metrics.RecordSSHKeepalive(rname, "checkout", kaRes)
+			if alive {
+				metrics.RecordSSHPoolCheckout(rname, "hit")
 				return client, nil
 			}
 			client.Close()
@@ -286,12 +315,14 @@ func (p *sshPool) Checkout(ctx context.Context, router *RouterConfig, reuse bool
 			p.mu.Lock()
 			p.numOpen--
 			p.mu.Unlock()
+			metrics.RecordSSHPoolCheckout(rname, "dead_discarded")
 			sshLogAt(slog.LevelDebug, "discarded dead pooled connection on checkout", router)
 			continue
 		}
 
 		if p.numOpen >= p.maxSize {
 			p.mu.Unlock()
+			metrics.RecordSSHPoolCheckout(rname, "exhausted")
 			sshLogAt(slog.LevelWarn, "pool fully utilized, fail-fast triggered", router, slog.Int("pool_size", p.maxSize))
 			return nil, errs.PoolExhausted
 		}
@@ -304,19 +335,34 @@ func (p *sshPool) Checkout(ctx context.Context, router *RouterConfig, reuse bool
 			p.mu.Lock()
 			p.numOpen--
 			p.mu.Unlock()
+			metrics.RecordSSHPoolCheckout(rname, "config_error")
 			return nil, err
 		}
 		sshLogAt(slog.LevelDebug, "ssh pool slot acquired, dialing new connection", router)
+		dialStart := time.Now()
 		client, err := dialSSH(ctx, router, config)
+		dialDur := time.Since(dialStart)
 		if err != nil {
 			p.mu.Lock()
 			p.numOpen--
 			p.mu.Unlock()
 			if ctx.Err() != nil {
-				return nil, callerError(ctx)
+				cerr := callerError(ctx)
+				if errors.Is(cerr, errs.ExecTimeout) {
+					metrics.RecordSSHDial(rname, "pooled", "timeout", dialDur)
+					metrics.RecordSSHPoolCheckout(rname, "timeout")
+				} else {
+					metrics.RecordSSHDial(rname, "pooled", "canceled", dialDur)
+					metrics.RecordSSHPoolCheckout(rname, "canceled")
+				}
+				return nil, cerr
 			}
+			metrics.RecordSSHDial(rname, "pooled", "error", dialDur)
+			metrics.RecordSSHPoolCheckout(rname, "dial_error")
 			return nil, err
 		}
+		metrics.RecordSSHDial(rname, "pooled", "ok", dialDur)
+		metrics.RecordSSHPoolCheckout(rname, "dial")
 		return client, nil
 	}
 }
@@ -359,15 +405,37 @@ func dialSSH(ctx context.Context, router *RouterConfig, config *ssh.ClientConfig
 }
 
 func (p *sshPool) Recycle(client *ssh.Client, router *RouterConfig, success bool) {
+	p.recycleConn(client, router, success, true)
+}
+
+func (p *sshPool) recycleConn(client *ssh.Client, router *RouterConfig, success, reuse bool) {
 	if client == nil {
 		return
 	}
+	rname := routerMetricName(router)
 
-	if !success || !isAlive(context.Background(), client) {
+	if !reuse || !success {
 		client.Close()
 		p.mu.Lock()
 		p.numOpen--
 		p.mu.Unlock()
+		if !reuse && success {
+			metrics.RecordSSHPoolRecycle(rname, "closed_no_reuse")
+		} else {
+			metrics.RecordSSHPoolRecycle(rname, "closed_failed")
+		}
+		sshLogAt(slog.LevelDebug, "closed connection on recycle (dead or failed)", router)
+		return
+	}
+
+	alive, kaRes := isAliveWithReason(context.Background(), client)
+	metrics.RecordSSHKeepalive(rname, "recycle", kaRes)
+	if !alive {
+		client.Close()
+		p.mu.Lock()
+		p.numOpen--
+		p.mu.Unlock()
+		metrics.RecordSSHPoolRecycle(rname, "closed_dead")
 		sshLogAt(slog.LevelDebug, "closed connection on recycle (dead or failed)", router)
 		return
 	}
@@ -377,10 +445,12 @@ func (p *sshPool) Recycle(client *ssh.Client, router *RouterConfig, success bool
 
 	if len(p.conns) < p.maxSize {
 		p.conns = append(p.conns, client)
+		metrics.RecordSSHPoolRecycle(rname, "returned")
 		sshLogAt(slog.LevelDebug, "recycled connection to pool", router, slog.Int("idle_conns", len(p.conns)))
 	} else {
 		client.Close()
 		p.numOpen--
+		metrics.RecordSSHPoolRecycle(rname, "closed_full")
 		sshLogAt(slog.LevelDebug, "closed connection (pool full)", router)
 	}
 }
@@ -414,6 +484,54 @@ func getPool(router *RouterConfig) *sshPool {
 	return pool
 }
 
+// SSHPoolStat summarizes the current connection counts for one SSH pool.
+type SSHPoolStat struct {
+	Router  string
+	MaxSize int
+	InUse   int
+	Idle    int
+}
+
+// SSHPoolStats returns aggregated connection counts across active SSH pools keyed by router name.
+func SSHPoolStats() []SSHPoolStat {
+	poolsMu.Lock()
+	defer poolsMu.Unlock()
+
+	order := make([]string, 0, len(pools))
+	byRouter := make(map[string]SSHPoolStat, len(pools))
+	for key, pool := range pools {
+		pool.mu.Lock()
+		idle := len(pool.conns)
+		inUse := pool.numOpen - idle
+		if inUse < 0 {
+			inUse = 0
+		}
+		maxSize := pool.maxSize
+		pool.mu.Unlock()
+
+		cur, ok := byRouter[key.name]
+		if !ok {
+			order = append(order, key.name)
+			byRouter[key.name] = SSHPoolStat{
+				Router:  key.name,
+				MaxSize: maxSize,
+				InUse:   inUse,
+				Idle:    idle,
+			}
+			continue
+		}
+		cur.MaxSize += maxSize
+		cur.InUse += inUse
+		cur.Idle += idle
+		byRouter[key.name] = cur
+	}
+	out := make([]SSHPoolStat, 0, len(order))
+	for _, name := range order {
+		out = append(out, byRouter[name])
+	}
+	return out
+}
+
 // ClosePools closes all idle connections across all configured pools.
 func ClosePools() {
 	poolsMu.Lock()
@@ -436,10 +554,17 @@ func ClosePools() {
 // execOnClient runs the command sequence sequentially over newly instantiated
 // sessions on the provided active client connection.
 func execOnClient(ctx context.Context, client *ssh.Client, router *RouterConfig, cmd []string) ([]string, error) {
+	rname := routerMetricName(router)
 	ret := make([]string, len(cmd))
 	for i, c := range cmd {
 		if ctx.Err() != nil {
-			return nil, callerError(ctx)
+			cerr := callerError(ctx)
+			if errors.Is(cerr, errs.ExecTimeout) {
+				metrics.RecordSSHCommand(rname, "buffered", "timeout", 0, 0)
+			} else {
+				metrics.RecordSSHCommand(rname, "buffered", "canceled", 0, 0)
+			}
+			return nil, cerr
 		}
 		sshLogAt(slog.LevelDebug, "ssh exec start", router,
 			slog.Int("cmd_index", i),
@@ -447,14 +572,17 @@ func execOnClient(ctx context.Context, client *ssh.Client, router *RouterConfig,
 		execStart := time.Now()
 		session, err := client.NewSession()
 		if err != nil {
+			dur := time.Since(execStart)
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				metrics.RecordSSHCommand(rname, "buffered", "timeout", dur, 0)
 				sshLogAt(slog.LevelWarn, "command timed out", router,
 					slog.Int("cmd_index", i),
 					slog.String("cmd", c),
-					slog.Duration("duration", time.Since(execStart)),
+					slog.Duration("duration", dur),
 					slog.Any("err", err))
 				return nil, errs.ExecTimeout
 			}
+			metrics.RecordSSHCommand(rname, "buffered", "session_failed", dur, 0)
 			sshLogAt(execLogLevel(ctx), "new session failed", router,
 				slog.Int("cmd_index", i),
 				slog.String("cmd", c),
@@ -467,38 +595,48 @@ func execOnClient(ctx context.Context, client *ssh.Client, router *RouterConfig,
 		session.Stderr = &stderr
 		err = session.Run(c)
 		if err != nil || stdout.exceeded {
+			dur := time.Since(execStart)
 			if stdout.exceeded || errors.Is(err, errOutputTooLarge) {
+				metrics.RecordSSHCommand(rname, "buffered", "output_too_large", dur, 0)
 				sshLogAt(slog.LevelWarn, "command output exceeded maximum size", router,
 					slog.Int("cmd_index", i),
 					slog.String("cmd", c),
 					slog.Int("max_bytes", maxSSHOutputBytes),
-					slog.Duration("duration", time.Since(execStart)))
+					slog.Duration("duration", dur))
 				session.Close()
 				return nil, errs.ExecFailed
 			}
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				metrics.RecordSSHCommand(rname, "buffered", "timeout", dur, 0)
 				sshLogAt(slog.LevelWarn, "command timed out", router,
 					slog.Int("cmd_index", i),
 					slog.String("cmd", c),
-					slog.Duration("duration", time.Since(execStart)),
+					slog.Duration("duration", dur),
 					slog.String("stderr", truncate(stderr.String(), 512)),
 					slog.Any("err", err))
 				session.Close()
 				return nil, errs.ExecTimeout
 			}
+			resLabel := "error"
+			if errors.Is(ctx.Err(), context.Canceled) {
+				resLabel = "canceled"
+			}
+			metrics.RecordSSHCommand(rname, "buffered", resLabel, dur, 0)
 			sshLogAt(execLogLevel(ctx), "command failed", router,
 				slog.Int("cmd_index", i),
 				slog.String("cmd", c),
-				slog.Duration("duration", time.Since(execStart)),
+				slog.Duration("duration", dur),
 				slog.String("stderr", truncate(stderr.String(), 512)),
 				slog.Any("err", err))
 			session.Close()
 			return nil, errs.ExecFailed
 		}
 		output := stdout.String()
+		dur := time.Since(execStart)
+		metrics.RecordSSHCommand(rname, "buffered", "ok", dur, len(output))
 		sshLogAt(slog.LevelDebug, "ssh exec ok", router,
 			slog.Int("cmd_index", i),
-			slog.Duration("duration", time.Since(execStart)),
+			slog.Duration("duration", dur),
 			slog.Int("output_bytes", len(output)))
 		ret[i] = output
 		session.Close()
@@ -539,6 +677,7 @@ func SSHExec(ctx context.Context, router *RouterConfig, cmd []string) ([]string,
 // forward progress on command start and stdout reads while pausing idle checks
 // during synchronous onChunk delivery.
 func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd *streamWatchdog, client *ssh.Client, router *RouterConfig, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
+	rname := routerMetricName(router)
 	buf := make([]byte, sshStreamChunkSize)
 	pending := make([]byte, 0, sshStreamChunkSize)
 
@@ -557,7 +696,13 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 
 	for i, c := range cmd {
 		if ctx.Err() != nil {
-			return callerError(ctx)
+			cerr := callerError(ctx)
+			if errors.Is(cerr, errs.ExecTimeout) {
+				metrics.RecordSSHCommand(rname, "stream", "timeout", 0, 0)
+			} else {
+				metrics.RecordSSHCommand(rname, "stream", "canceled", 0, 0)
+			}
+			return cerr
 		}
 		if wd != nil {
 			wd.Touch()
@@ -568,15 +713,18 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 		execStart := time.Now()
 		session, err := client.NewSession()
 		if err != nil {
+			dur := time.Since(execStart)
 			if isExecTimeout(ctx) {
+				metrics.RecordSSHCommand(rname, "stream", "timeout", dur, 0)
 				sshLogAt(slog.LevelWarn, "command timed out", router,
 					slog.Int("cmd_index", i),
 					slog.String("cmd", c),
-					slog.Duration("duration", time.Since(execStart)),
+					slog.Duration("duration", dur),
 					slog.String("timeout_reason", timeoutReason(wd)),
 					slog.Any("err", err))
 				return errs.ExecTimeout
 			}
+			metrics.RecordSSHCommand(rname, "stream", "session_failed", dur, 0)
 			sshLogAt(execLogLevel(ctx), "new session failed", router,
 				slog.Int("cmd_index", i),
 				slog.String("cmd", c),
@@ -587,6 +735,7 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 		stdoutPipe, err := session.StdoutPipe()
 		if err != nil {
 			session.Close()
+			metrics.RecordSSHCommand(rname, "stream", "session_failed", time.Since(execStart), 0)
 			sshLogAt(execLogLevel(ctx), "stdout pipe failed", router,
 				slog.Int("cmd_index", i),
 				slog.String("cmd", c),
@@ -598,15 +747,18 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 
 		if err := session.Start(c); err != nil {
 			session.Close()
+			dur := time.Since(execStart)
 			if isExecTimeout(ctx) {
+				metrics.RecordSSHCommand(rname, "stream", "timeout", dur, 0)
 				sshLogAt(slog.LevelWarn, "command timed out", router,
 					slog.Int("cmd_index", i),
 					slog.String("cmd", c),
-					slog.Duration("duration", time.Since(execStart)),
+					slog.Duration("duration", dur),
 					slog.String("timeout_reason", timeoutReason(wd)),
 					slog.Any("err", err))
 				return errs.ExecTimeout
 			}
+			metrics.RecordSSHCommand(rname, "stream", "error", dur, 0)
 			sshLogAt(execLogLevel(ctx), "command start failed", router,
 				slog.Int("cmd_index", i),
 				slog.String("cmd", c),
@@ -630,6 +782,7 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 					if cbErr := emit(i, pending[:nl+1]); cbErr != nil {
 						cancel(cbErr)
 						session.Close()
+						metrics.RecordSSHCommand(rname, "stream", "callback_error", time.Since(execStart), totalBytes)
 						return cbErr
 					}
 					rem := copy(pending, pending[nl+1:])
@@ -639,6 +792,7 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 					if cbErr := emit(i, pending); cbErr != nil {
 						cancel(cbErr)
 						session.Close()
+						metrics.RecordSSHCommand(rname, "stream", "callback_error", time.Since(execStart), totalBytes)
 						return cbErr
 					}
 					pending = pending[:0]
@@ -654,6 +808,7 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 			if cbErr := emit(i, pending); cbErr != nil {
 				cancel(cbErr)
 				session.Close()
+				metrics.RecordSSHCommand(rname, "stream", "callback_error", time.Since(execStart), totalBytes)
 				return cbErr
 			}
 			pending = pending[:0]
@@ -665,29 +820,38 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 			if err == nil {
 				err = readErr
 			}
+			dur := time.Since(execStart)
 			if isExecTimeout(ctx) {
+				metrics.RecordSSHCommand(rname, "stream", "timeout", dur, totalBytes)
 				sshLogAt(slog.LevelWarn, "command timed out", router,
 					slog.Int("cmd_index", i),
 					slog.String("cmd", c),
-					slog.Duration("duration", time.Since(execStart)),
+					slog.Duration("duration", dur),
 					slog.String("timeout_reason", timeoutReason(wd)),
 					slog.String("stderr", truncate(stderr.String(), 512)),
 					slog.Any("err", err))
 				session.Close()
 				return errs.ExecTimeout
 			}
+			resLabel := "error"
+			if errors.Is(ctx.Err(), context.Canceled) {
+				resLabel = "canceled"
+			}
+			metrics.RecordSSHCommand(rname, "stream", resLabel, dur, totalBytes)
 			sshLogAt(execLogLevel(ctx), "command failed", router,
 				slog.Int("cmd_index", i),
 				slog.String("cmd", c),
-				slog.Duration("duration", time.Since(execStart)),
+				slog.Duration("duration", dur),
 				slog.String("stderr", truncate(stderr.String(), 512)),
 				slog.Any("err", err))
 			session.Close()
 			return errs.ExecFailed
 		}
+		dur := time.Since(execStart)
+		metrics.RecordSSHCommand(rname, "stream", "ok", dur, totalBytes)
 		sshLogAt(slog.LevelDebug, "ssh stream exec ok", router,
 			slog.Int("cmd_index", i),
-			slog.Duration("duration", time.Since(execStart)),
+			slog.Duration("duration", dur),
 			slog.Int("output_bytes", totalBytes))
 		session.Close()
 	}
@@ -701,6 +865,7 @@ func execOnClientStream(ctx context.Context, cancel context.CancelCauseFunc, wd 
 // bytes arrive, bounded overall by streamMaxDuration or caller cancellation.
 func SSHExecStream(ctx context.Context, router *RouterConfig, cmd []string, onChunk func(cmdIndex int, chunk []byte) error) error {
 	timeout := router.commandTimeout(sshCommandTimeout)
+	rname := routerMetricName(router)
 	_, err := withSSHClient(ctx, router, len(cmd), true, func(client *ssh.Client) ([]string, error) {
 		execCtx, cancel, wd := newStreamWatchdog(ctx, timeout, streamMaxDuration)
 		defer cancel(nil)
@@ -714,9 +879,14 @@ func SSHExecStream(ctx context.Context, router *RouterConfig, cmd []string, onCh
 		if !stop() {
 			<-closed
 			if ctx.Err() != nil {
-				return nil, callerError(ctx)
+				cerr := callerError(ctx)
+				if errors.Is(cerr, errs.ExecTimeout) {
+					metrics.RecordStreamWatchdogTimeout(rname, "ssh", timeoutReason(wd))
+				}
+				return nil, cerr
 			}
 			if isExecTimeout(execCtx) {
+				metrics.RecordStreamWatchdogTimeout(rname, "ssh", timeoutReason(wd))
 				return nil, errs.ExecTimeout
 			}
 			return nil, err
@@ -753,7 +923,9 @@ func execLogLevel(ctx context.Context) slog.Level {
 // closed after run, and the pool only limits the open connections. commands is
 // only logged.
 func withSSHClient(ctx context.Context, router *RouterConfig, commands int, reuse bool, run func(*ssh.Client) ([]string, error)) ([]string, error) {
+	rname := routerMetricName(router)
 	if !router.HasSSHCredentials() {
+		metrics.RecordSSHAuthError(rname, "no_credentials")
 		return nil, errs.AuthFailed
 	}
 
@@ -767,17 +939,26 @@ func withSSHClient(ctx context.Context, router *RouterConfig, commands int, reus
 			slog.Int("commands", commands))
 		dialStart := time.Now()
 		client, err := dialSSH(ctx, router, config)
+		dialDur := time.Since(dialStart)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, callerError(ctx)
+				cerr := callerError(ctx)
+				if errors.Is(cerr, errs.ExecTimeout) {
+					metrics.RecordSSHDial(rname, "unpooled", "timeout", dialDur)
+				} else {
+					metrics.RecordSSHDial(rname, "unpooled", "canceled", dialDur)
+				}
+				return nil, cerr
 			}
+			metrics.RecordSSHDial(rname, "unpooled", "error", dialDur)
 			sshLogAt(slog.LevelError, "dial failed", router,
-				slog.Duration("duration", time.Since(dialStart)),
+				slog.Duration("duration", dialDur),
 				slog.Any("err", err))
 			return nil, errs.ConnectionFailed
 		}
+		metrics.RecordSSHDial(rname, "unpooled", "ok", dialDur)
 		sshLogAt(slog.LevelDebug, "ssh dial ok (unpooled)", router,
-			slog.Duration("duration", time.Since(dialStart)))
+			slog.Duration("duration", dialDur))
 		defer func() {
 			client.Close()
 			sshLogAt(slog.LevelDebug, "ssh client close (unpooled)", router)
@@ -800,7 +981,7 @@ func withSSHClient(ctx context.Context, router *RouterConfig, commands int, reus
 	}
 
 	ret, err := run(client)
-	pool.Recycle(client, router, err == nil && reuse)
+	pool.recycleConn(client, router, err == nil, reuse)
 	if err != nil {
 		return nil, err
 	}
@@ -811,11 +992,13 @@ func withSSHClient(ctx context.Context, router *RouterConfig, commands int, reus
 // sshClientConfig reads the key and the certificate of router and returns the
 // client config for one new connection with the names of its auth methods.
 func sshClientConfig(router *RouterConfig) (*ssh.ClientConfig, []string, error) {
+	rname := routerMetricName(router)
 	auths := []ssh.AuthMethod{}
 	methods := make([]string, 0, 3)
 	if router.SSHKey != "" {
 		k, err := os.ReadFile(router.SSHKey)
 		if err != nil {
+			metrics.RecordSSHAuthError(rname, "key_read")
 			sshLogAt(slog.LevelError, "read ssh key failed", router,
 				slog.String("key", router.SSHKey),
 				slog.Any("err", err))
@@ -823,6 +1006,7 @@ func sshClientConfig(router *RouterConfig) (*ssh.ClientConfig, []string, error) 
 		}
 		key, err := ssh.ParsePrivateKey(k)
 		if err != nil {
+			metrics.RecordSSHAuthError(rname, "key_parse")
 			sshLogAt(slog.LevelError, "parse ssh key failed", router,
 				slog.String("key", router.SSHKey),
 				slog.Any("err", err))
@@ -869,13 +1053,16 @@ func sshClientConfig(router *RouterConfig) (*ssh.ClientConfig, []string, error) 
 // falling back to [ssh.InsecureIgnoreHostKey] when neither HostKey nor
 // KnownHosts is configured.
 func sshHostKeyCallback(router *RouterConfig) (ssh.HostKeyCallback, error) {
+	rname := routerMetricName(router)
 	if router.HostKey != "" && router.KnownHosts != "" {
+		metrics.RecordSSHAuthError(rname, "host_key_config")
 		sshLogAt(slog.LevelError, "ssh host_key and known_hosts are mutually exclusive", router)
 		return nil, errs.AuthFailed
 	}
 	if router.HostKey != "" {
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(router.HostKey))
 		if err != nil {
+			metrics.RecordSSHAuthError(rname, "host_key_config")
 			sshLogAt(slog.LevelError, "parse ssh host_key failed", router, slog.Any("err", err))
 			return nil, errs.AuthFailed
 		}
@@ -884,6 +1071,7 @@ func sshHostKeyCallback(router *RouterConfig) (ssh.HostKeyCallback, error) {
 	if router.KnownHosts != "" {
 		cb, err := knownhosts.New(router.KnownHosts)
 		if err != nil {
+			metrics.RecordSSHAuthError(rname, "host_key_config")
 			sshLogAt(slog.LevelError, "load ssh known_hosts failed", router,
 				slog.String("known_hosts", router.KnownHosts),
 				slog.Any("err", err))
@@ -898,8 +1086,10 @@ func sshHostKeyCallback(router *RouterConfig) (ssh.HostKeyCallback, error) {
 // to key. The file is read at every call, so a renewed certificate is used on
 // the next connection.
 func loadCertSigner(router *RouterConfig, key ssh.Signer) (ssh.Signer, error) {
+	rname := routerMetricName(router)
 	c, err := os.ReadFile(router.SSHCert)
 	if err != nil {
+		metrics.RecordSSHAuthError(rname, "cert_read")
 		sshLogAt(slog.LevelError, "read ssh cert failed", router,
 			slog.String("cert", router.SSHCert),
 			slog.Any("err", err))
@@ -907,6 +1097,7 @@ func loadCertSigner(router *RouterConfig, key ssh.Signer) (ssh.Signer, error) {
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey(c)
 	if err != nil {
+		metrics.RecordSSHAuthError(rname, "cert_parse")
 		sshLogAt(slog.LevelError, "parse ssh cert failed", router,
 			slog.String("cert", router.SSHCert),
 			slog.Any("err", err))
@@ -914,12 +1105,14 @@ func loadCertSigner(router *RouterConfig, key ssh.Signer) (ssh.Signer, error) {
 	}
 	cert, ok := pub.(*ssh.Certificate)
 	if !ok {
+		metrics.RecordSSHAuthError(rname, "cert_type")
 		sshLogAt(slog.LevelError, "ssh cert file holds a plain public key, not a certificate", router,
 			slog.String("cert", router.SSHCert),
 			slog.String("key_type", pub.Type()))
 		return nil, errs.AuthFailed
 	}
 	if cert.CertType != ssh.UserCert {
+		metrics.RecordSSHAuthError(rname, "cert_type")
 		sshLogAt(slog.LevelError, "ssh cert is not a user certificate", router,
 			slog.String("cert", router.SSHCert),
 			slog.Uint64("cert_type", uint64(cert.CertType)))
@@ -927,6 +1120,7 @@ func loadCertSigner(router *RouterConfig, key ssh.Signer) (ssh.Signer, error) {
 	}
 	signer, err := ssh.NewCertSigner(cert, key)
 	if err != nil {
+		metrics.RecordSSHAuthError(rname, "cert_mismatch")
 		sshLogAt(slog.LevelError, "ssh cert does not match ssh key", router,
 			slog.String("cert", router.SSHCert),
 			slog.String("key", router.SSHKey),
@@ -938,14 +1132,19 @@ func loadCertSigner(router *RouterConfig, key ssh.Signer) (ssh.Signer, error) {
 		slog.String("key_id", cert.KeyId),
 		slog.Uint64("serial", cert.Serial),
 		certTimeAttr("valid_before", cert.ValidBefore))
+	if cert.ValidBefore <= math.MaxInt64 && cert.ValidBefore != ssh.CertTimeInfinity {
+		metrics.SetSSHCertValidBefore(rname, int64(cert.ValidBefore))
+	}
 	// The server rejects a cert outside its validity window with a generic auth error, so name the cause here.
 	now := time.Now().Unix()
 	if cert.ValidAfter > math.MaxInt64 || now < int64(cert.ValidAfter) {
+		metrics.RecordSSHCertWarning(rname, "not_yet_valid")
 		sshLogAt(slog.LevelWarn, "ssh cert not yet valid", router,
 			slog.String("cert", router.SSHCert),
 			certTimeAttr("valid_after", cert.ValidAfter))
 	}
 	if cert.ValidBefore <= math.MaxInt64 && now >= int64(cert.ValidBefore) {
+		metrics.RecordSSHCertWarning(rname, "expired")
 		sshLogAt(slog.LevelWarn, "ssh cert expired", router,
 			slog.String("cert", router.SSHCert),
 			certTimeAttr("valid_before", cert.ValidBefore))

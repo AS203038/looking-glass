@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -323,7 +324,7 @@ func ExpireBMPSessionIfOwner(ctx context.Context, rdb *redis.Client, router, ses
 	locRIBKey := redisBMPLocRIBPrefix + router
 
 	if deleteNow {
-		peers, _ := GetBMPPeers(ctx, rdb, router)
+		peers, _ := getBMPPeers(ctx, rdb, router)
 		for _, p := range peers {
 			cleanPeerAllTables(ctx, rdb, router, p.Key())
 		}
@@ -350,11 +351,12 @@ func ReconcileStalePeers(ctx context.Context, rdb *redis.Client, router, activeS
 	if rdb == nil || activeSessionID == "" {
 		return nil
 	}
-	peers, err := GetBMPPeers(ctx, rdb, router)
+	peers, err := getBMPPeers(ctx, rdb, router)
 	if err != nil {
 		return err
 	}
 	peersKey := redisBMPPeersPrefix + router
+	removed := 0
 	for _, p := range peers {
 		if p.SessionID == activeSessionID {
 			continue
@@ -362,7 +364,9 @@ func ReconcileStalePeers(ctx context.Context, rdb *redis.Client, router, activeS
 		pk := p.Key()
 		cleanPeerAllTables(ctx, rdb, router, pk)
 		_ = rdb.HDel(ctx, peersKey, pk).Err()
+		removed++
 	}
+	metrics.RecordBMPStalePeersRemoved(router, removed)
 	return nil
 }
 
@@ -943,7 +947,7 @@ func ResolveBMPPeerKey(ctx context.Context, rdb *redis.Client, router, peerIP, p
 		if n, err := rdb.HExists(ctx, redisBMPPeersPrefix+router, peerIP).Result(); err == nil && n {
 			return peerIP
 		}
-		if peers, err := GetBMPPeers(ctx, rdb, router); err == nil {
+		if peers, err := getBMPPeers(ctx, rdb, router); err == nil {
 			for _, p := range peers {
 				if p.IP == peerIP {
 					return p.Key()
@@ -953,7 +957,7 @@ func ResolveBMPPeerKey(ctx context.Context, rdb *redis.Client, router, peerIP, p
 		return peerIP
 	}
 	if peerName != "" {
-		if peers, err := GetBMPPeers(ctx, rdb, router); err == nil {
+		if peers, err := getBMPPeers(ctx, rdb, router); err == nil {
 			for _, p := range peers {
 				if p.IP == peerName || p.BGPID == peerName || p.Description == peerName {
 					return p.Key()
@@ -964,8 +968,7 @@ func ResolveBMPPeerKey(ctx context.Context, rdb *redis.Client, router, peerIP, p
 	return ""
 }
 
-// GetBMPPeers retrieves all BGP peers for a given router from Redis.
-func GetBMPPeers(ctx context.Context, rdb *redis.Client, router string) ([]PeerInfo, error) {
+func getBMPPeers(ctx context.Context, rdb *redis.Client, router string) ([]PeerInfo, error) {
 	if rdb == nil {
 		return nil, nil
 	}
@@ -984,6 +987,21 @@ func GetBMPPeers(ctx context.Context, rdb *redis.Client, router string) ([]PeerI
 		}
 	}
 	return peers, nil
+}
+
+// GetBMPPeers retrieves all BGP peers for a given router from Redis.
+func GetBMPPeers(ctx context.Context, rdb *redis.Client, router string) ([]PeerInfo, error) {
+	if rdb == nil {
+		return nil, nil
+	}
+	start := time.Now()
+	peers, err := getBMPPeers(ctx, rdb, router)
+	res := "ok"
+	if err != nil {
+		res = "error"
+	}
+	metrics.RecordBMPQuery("peers", "direct", res, time.Since(start))
+	return peers, err
 }
 
 func getPeerHasPostPolicy(ctx context.Context, rdb *redis.Client, router, peerKey string) bool {
@@ -1013,6 +1031,7 @@ func GetBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router string, pee
 	if rdb == nil {
 		return nil, nil
 	}
+	start := time.Now()
 	ribKey := peerRIBKeyForQuery(router, peerIP, queryType)
 	hasPost := false
 	if queryType == "accepted" || queryType == "rejected" {
@@ -1020,6 +1039,7 @@ func GetBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router string, pee
 	}
 	res, err := rdb.HGetAll(ctx, ribKey).Result()
 	if err != nil {
+		metrics.RecordBMPQuery("peer_routes", "direct", "error", time.Since(start))
 		return nil, err
 	}
 	routes := make([]RouteInfo, 0, len(res))
@@ -1034,6 +1054,7 @@ func GetBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router string, pee
 			}
 		}
 	}
+	metrics.RecordBMPQuery("peer_routes", "direct", "ok", time.Since(start))
 	return routes, nil
 }
 
@@ -1042,6 +1063,7 @@ func GetBMPPeerRoutesPaginated(ctx context.Context, rdb *redis.Client, router st
 	if rdb == nil {
 		return nil, 0, nil
 	}
+	start := time.Now()
 	ribKey := peerRIBKeyForQuery(router, peerIP, queryType)
 	hasPost := false
 	if queryType == "accepted" || queryType == "rejected" {
@@ -1063,6 +1085,7 @@ func GetBMPPeerRoutesPaginated(ctx context.Context, rdb *redis.Client, router st
 		}
 		keys, nextCursor, err := rdb.HScan(ctx, ribKey, cursor, "*", rem).Result()
 		if err != nil {
+			metrics.RecordBMPQuery("peer_routes", "scan", "error", time.Since(start))
 			return nil, 0, err
 		}
 		if routes == nil {
@@ -1085,6 +1108,7 @@ func GetBMPPeerRoutesPaginated(ctx context.Context, rdb *redis.Client, router st
 		}
 	}
 
+	metrics.RecordBMPQuery("peer_routes", "scan", "ok", time.Since(start))
 	return routes, cursor, nil
 }
 
@@ -1093,13 +1117,16 @@ func FindBMPRoutesByPrefix(ctx context.Context, rdb *redis.Client, router string
 	if rdb == nil {
 		return nil, nil
 	}
+	start := time.Now()
 	candidates := generateIPPrefixes(targetPrefix)
 	if len(candidates) == 0 {
+		metrics.RecordBMPQuery("prefix", "direct", "ok", time.Since(start))
 		return nil, nil
 	}
 
-	peers, err := GetBMPPeers(ctx, rdb, router)
+	peers, err := getBMPPeers(ctx, rdb, router)
 	if err != nil {
+		metrics.RecordBMPQuery("prefix", "direct", "error", time.Since(start))
 		return nil, err
 	}
 
@@ -1177,6 +1204,7 @@ func FindBMPRoutesByPrefix(ctx context.Context, rdb *redis.Client, router string
 	}
 
 	if winningIdx < 0 {
+		metrics.RecordBMPQuery("prefix", "direct", "ok", time.Since(start))
 		return nil, nil
 	}
 
@@ -1222,6 +1250,7 @@ func FindBMPRoutesByPrefix(ctx context.Context, rdb *redis.Client, router string
 	if len(routes) == 0 && len(locBest) > 0 {
 		routes = append(routes, locBest...)
 	}
+	metrics.RecordBMPQuery("prefix", "direct", "ok", time.Since(start))
 	return routes, nil
 }
 
@@ -1562,12 +1591,14 @@ func StreamBMPPeers(ctx context.Context, rdb *redis.Client, router string, onBat
 	if rdb == nil || onBatch == nil {
 		return nil
 	}
+	start := time.Now()
 	key := redisBMPPeersPrefix + router
 	cursor := uint64(0)
 	now := time.Now().Unix()
 	for {
 		keys, nextCursor, err := rdb.HScan(ctx, key, cursor, "*", bmpStreamBatchSize).Result()
 		if err != nil {
+			metrics.RecordBMPQuery("peers", "scan", "error", time.Since(start))
 			return err
 		}
 		batch := make([]PeerInfo, 0, len(keys)/2)
@@ -1580,6 +1611,7 @@ func StreamBMPPeers(ctx context.Context, rdb *redis.Client, router string, onBat
 		}
 		if len(batch) > 0 {
 			if err := onBatch(batch); err != nil {
+				metrics.RecordBMPQuery("peers", "scan", "error", time.Since(start))
 				return err
 			}
 		}
@@ -1588,6 +1620,7 @@ func StreamBMPPeers(ctx context.Context, rdb *redis.Client, router string, onBat
 			break
 		}
 	}
+	metrics.RecordBMPQuery("peers", "scan", "ok", time.Since(start))
 	return nil
 }
 
@@ -1598,6 +1631,7 @@ func StreamBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router, peerIP,
 	if rdb == nil {
 		return 0, nil
 	}
+	start := time.Now()
 	ribKey := peerRIBKeyForQuery(router, peerIP, queryType)
 	hasPost := false
 	if queryType == "accepted" || queryType == "rejected" {
@@ -1623,6 +1657,7 @@ func StreamBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router, peerIP,
 		}
 		keys, nextCursor, err := rdb.HScan(ctx, ribKey, cursor, "*", scanCount).Result()
 		if err != nil {
+			metrics.RecordBMPQuery("peer_routes", "scan", "error", time.Since(start))
 			return 0, err
 		}
 		batch := make([]RouteInfo, 0, len(keys)/2)
@@ -1641,6 +1676,7 @@ func StreamBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router, peerIP,
 			emptyRounds = 0
 			emitted += int64(len(batch))
 			if err := emitRouteBatches(batch, onBatch); err != nil {
+				metrics.RecordBMPQuery("peer_routes", "scan", "error", time.Since(start))
 				return 0, err
 			}
 		} else if bounded {
@@ -1654,6 +1690,7 @@ func StreamBMPPeerRoutes(ctx context.Context, rdb *redis.Client, router, peerIP,
 			break
 		}
 	}
+	metrics.RecordBMPQuery("peer_routes", "scan", "ok", time.Since(start))
 	return cursor, nil
 }
 
@@ -1671,9 +1708,16 @@ func StreamBMPRoutesByCommunity(ctx context.Context, rdb *redis.Client, router, 
 	if rdb == nil {
 		return nil
 	}
-	return scanSetMembers(ctx, rdb, communityIndexKey(router, community), func(members []string) error {
+	start := time.Now()
+	err := scanSetMembers(ctx, rdb, communityIndexKey(router, community), func(members []string) error {
 		return streamRoutesFromIndexMembers(ctx, rdb, router, members, onBatch)
 	})
+	res := "ok"
+	if err != nil {
+		res = "error"
+	}
+	metrics.RecordBMPQuery("community", "indexed", res, time.Since(start))
+	return err
 }
 
 // StreamBMPRoutesByLargeCommunity streams all routes tagged with largeCommunity across all peers on router.
@@ -1681,9 +1725,16 @@ func StreamBMPRoutesByLargeCommunity(ctx context.Context, rdb *redis.Client, rou
 	if rdb == nil {
 		return nil
 	}
-	return scanSetMembers(ctx, rdb, largeCommunityIndexKey(router, largeCommunity), func(members []string) error {
+	start := time.Now()
+	err := scanSetMembers(ctx, rdb, largeCommunityIndexKey(router, largeCommunity), func(members []string) error {
 		return streamRoutesFromIndexMembers(ctx, rdb, router, members, onBatch)
 	})
+	res := "ok"
+	if err != nil {
+		res = "error"
+	}
+	metrics.RecordBMPQuery("large_community", "indexed", res, time.Since(start))
+	return err
 }
 
 // StreamBMPRoutesByASPath streams all routes matching pattern across all peers on router.
@@ -1691,8 +1742,14 @@ func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pat
 	if rdb == nil {
 		return nil
 	}
+	start := time.Now()
+	strategy := "scan"
+	if canUseASNIndex(pattern) {
+		strategy = "indexed"
+	}
 	re, err := compileASPathRegex(pattern)
 	if err != nil {
+		metrics.RecordBMPQuery("aspath", strategy, "error", time.Since(start))
 		return err
 	}
 	scratch := make([]byte, 0, 128)
@@ -1711,12 +1768,18 @@ func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pat
 		return nil
 	}
 
-	if canUseASNIndex(pattern) {
+	if strategy == "indexed" {
 		asns := extractASNsFromPattern(pattern)
 		if len(asns) == 1 {
-			return scanSetMembers(ctx, rdb, asIndexKey(router, asns[0]), func(members []string) error {
+			err := scanSetMembers(ctx, rdb, asIndexKey(router, asns[0]), func(members []string) error {
 				return streamRoutesFromIndexMembers(ctx, rdb, router, members, filterBatch)
 			})
+			res := "ok"
+			if err != nil {
+				res = "error"
+			}
+			metrics.RecordBMPQuery("aspath", strategy, res, time.Since(start))
+			return err
 		}
 		if len(asns) > 1 {
 			keys := make([]string, 0, len(asns))
@@ -1725,14 +1788,22 @@ func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pat
 			}
 			members, err := rdb.SInter(ctx, keys...).Result()
 			if err != nil {
+				metrics.RecordBMPQuery("aspath", strategy, "error", time.Since(start))
 				return err
 			}
-			return streamRoutesFromIndexMembers(ctx, rdb, router, members, filterBatch)
+			err = streamRoutesFromIndexMembers(ctx, rdb, router, members, filterBatch)
+			res := "ok"
+			if err != nil {
+				res = "error"
+			}
+			metrics.RecordBMPQuery("aspath", strategy, res, time.Since(start))
+			return err
 		}
 	}
 
-	peers, err := GetBMPPeers(ctx, rdb, router)
+	peers, err := getBMPPeers(ctx, rdb, router)
 	if err != nil {
+		metrics.RecordBMPQuery("aspath", strategy, "error", time.Since(start))
 		return err
 	}
 	for _, p := range peers {
@@ -1741,6 +1812,7 @@ func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pat
 		for {
 			keys, nextCursor, err := rdb.HScan(ctx, ribKey, cursor, "*", bmpStreamBatchSize).Result()
 			if err != nil {
+				metrics.RecordBMPQuery("aspath", strategy, "error", time.Since(start))
 				return err
 			}
 			batch := make([]RouteInfo, 0, len(keys)/2)
@@ -1768,6 +1840,7 @@ func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pat
 			}
 			if len(batch) > 0 {
 				if err := emitRouteBatches(batch, onBatch); err != nil {
+					metrics.RecordBMPQuery("aspath", strategy, "error", time.Since(start))
 					return err
 				}
 			}
@@ -1777,6 +1850,7 @@ func StreamBMPRoutesByASPath(ctx context.Context, rdb *redis.Client, router, pat
 			}
 		}
 	}
+	metrics.RecordBMPQuery("aspath", strategy, "ok", time.Since(start))
 	return nil
 }
 
@@ -1788,7 +1862,7 @@ func streamRoutesFromIndexMembers(ctx context.Context, rdb *redis.Client, router
 	}
 
 	peerMap := make(map[string]PeerInfo)
-	if peers, err := GetBMPPeers(ctx, rdb, router); err == nil {
+	if peers, err := getBMPPeers(ctx, rdb, router); err == nil {
 		for _, p := range peers {
 			peerMap[p.Key()] = p
 		}

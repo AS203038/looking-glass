@@ -642,29 +642,33 @@ func TestPeriodicUpdateCheckAndSuppression(t *testing.T) {
 
 	t.Run("stale cache triggers background fetch and persists", func(t *testing.T) {
 		reqCount.Store(0)
-		_ = writeUpdateCheckCache(updateCheckState{
+		if err := writeUpdateCheckCache(updateCheckState{
 			CheckedAt:     fixedNow.Add(-25 * time.Hour),
 			LatestVersion: "v1.0.0",
-		})
+		}); err != nil {
+			t.Fatal(err)
+		}
 
 		pending := startBackgroundUpdateCheck(&cobra.Command{Use: "version"})
 		if pending == nil {
 			t.Fatal("expected pending check")
 		}
-		// Wait briefly for the background goroutine in test so we observe fresh output deterministically.
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
-			if st, err := readUpdateCheckCache(); err == nil && st.LatestVersion == "v1.5.0" {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		// Wait for the background goroutine to finish both cache persistence and
+		// sending the fresh result on pending.ch before calling finishUpdateCheckNotice.
+		pending.wait()
+
 		var stderr bytes.Buffer
 		finishUpdateCheckNotice(pending, &stderr)
-		pending.wait()
 
 		if reqCount.Load() == 0 {
 			t.Fatal("expected background HTTP fetch on stale cache")
+		}
+		st, err := readUpdateCheckCache()
+		if err != nil {
+			t.Fatalf("readUpdateCheckCache: %v", err)
+		}
+		if st.LatestVersion != "v1.5.0" {
+			t.Fatalf("expected persisted LatestVersion v1.5.0, got %q", st.LatestVersion)
 		}
 		if !strings.Contains(stderr.String(), "v1.5.0") {
 			t.Fatalf("expected v1.5.0 notice, got %q", stderr.String())

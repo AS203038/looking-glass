@@ -60,3 +60,4 @@ LICENSE
 public_index.yaml
 example.config.yaml
 cmd/cli
+deploy

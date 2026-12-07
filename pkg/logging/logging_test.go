@@ -246,3 +246,52 @@ func TestLoggingExtraCases(t *testing.T) {
 		t.Fatalf("Init stdout reset failed: %v", err)
 	}
 }
+
+// TestRecordObserver verifies that SetRecordObserver receives filtered log records with their component and level and restores the prior observer.
+func TestRecordObserver(t *testing.T) {
+	prevDefault := slog.Default()
+	defer slog.SetDefault(prevDefault)
+
+	type seen struct {
+		comp  string
+		level slog.Level
+	}
+	var records []seen
+	prev := SetRecordObserver(func(comp string, lvl slog.Level) {
+		records = append(records, seen{comp: comp, level: lvl})
+	})
+	defer SetRecordObserver(prev)
+
+	if err := Init(Config{
+		Level:      "info",
+		Format:     "json",
+		Output:     "stdout",
+		Components: map[string]string{"dbg": "debug"},
+	}); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+
+	Component("http").Debug("filtered out")
+	Component("dbg").Debug("debug visible")
+	Component("http").Warn("warn visible")
+	slog.Info("inline comp", slog.String(ComponentKey, "rpc"))
+
+	want := []seen{
+		{comp: "dbg", level: slog.LevelDebug},
+		{comp: "http", level: slog.LevelWarn},
+		{comp: "rpc", level: slog.LevelInfo},
+	}
+	if len(records) != len(want) {
+		t.Fatalf("observed %d records (%v), want %d (%v)", len(records), records, len(want), want)
+	}
+	for i := range want {
+		if records[i] != want[i] {
+			t.Errorf("record[%d] = %+v, want %+v", i, records[i], want[i])
+		}
+	}
+
+	old := SetRecordObserver(nil)
+	if old == nil {
+		t.Errorf("expected non-nil previous observer")
+	}
+}

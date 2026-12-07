@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
 	"github.com/redis/go-redis/v9"
 )
@@ -139,10 +140,20 @@ func (r *Resolver) ReloadLocal() {
 	if !r.opts.Enabled {
 		return
 	}
-	entries := LoadLocalRepository(r.opts.LocalDir, r.opts.Files, r.log)
+	entries, errCount := loadLocalRepositoryWithStats(r.opts.LocalDir, r.opts.Files, r.log)
 	r.mu.Lock()
 	r.local = entries
 	r.mu.Unlock()
+	if r.opts.LocalDir != "" || len(r.opts.Files) > 0 {
+		switch {
+		case errCount == 0:
+			metrics.RecordCommunityReload("local", "ok")
+		case len(entries) > 0:
+			metrics.RecordCommunityReload("local", "partial_error")
+		default:
+			metrics.RecordCommunityReload("local", "error")
+		}
+	}
 	if len(entries) > 0 {
 		r.log.Info("loaded local BGP community definitions", slog.Int("documents", len(entries)))
 	}
@@ -153,11 +164,58 @@ func (r *Resolver) RefreshCDR(ctx context.Context) {
 	if !r.opts.Enabled || !r.opts.RPKICDR.Enabled {
 		return
 	}
-	idx := LoadCDRIndex(ctx, r.fetcher, r.opts.RPKICDR.FeedFile, r.opts.RPKICDR.FeedURL, r.opts.RPKICDR.CDRDir, r.log)
+	idx, errCount := loadCDRIndexWithStats(ctx, r.fetcher, r.opts.RPKICDR.FeedFile, r.opts.RPKICDR.FeedURL, r.opts.RPKICDR.CDRDir, r.log)
 	r.mu.Lock()
 	r.cdrIndex = idx
 	r.mu.Unlock()
+	switch {
+	case errCount == 0:
+		metrics.RecordCommunityReload("rpki_cdr", "ok")
+	case len(idx) > 0:
+		metrics.RecordCommunityReload("rpki_cdr", "partial_error")
+	default:
+		metrics.RecordCommunityReload("rpki_cdr", "error")
+	}
 	r.log.Debug("refreshed RPKI CDR index", slog.Int("asns", len(idx)))
+}
+
+// Stats returns a point-in-time snapshot of loaded community documents, rules, CDR indices, and external cache state.
+func (r *Resolver) Stats() metrics.CommunitiesSnapshot {
+	if r == nil {
+		return metrics.CommunitiesSnapshot{}
+	}
+	var snap metrics.CommunitiesSnapshot
+	now := time.Now()
+	r.mu.RLock()
+	snap.LocalDocuments = len(r.local)
+	for _, e := range r.local {
+		if e.Compiled != nil {
+			snap.LocalRules += len(e.Compiled.Regular) + len(e.Compiled.Large)
+		}
+	}
+	if r.iana != nil {
+		snap.IANADocuments = 1
+		snap.IANARules = len(r.iana.Regular) + len(r.iana.Large)
+	}
+	snap.CDRIndexASNs = len(r.cdrIndex)
+	for _, urls := range r.cdrIndex {
+		snap.CDRIndexURLs += len(urls)
+	}
+	for _, entry := range r.extCache {
+		if now.After(entry.expiresAt) {
+			snap.ExtCacheExpired++
+		} else if entry.notFound {
+			snap.ExtCacheNegative++
+		} else {
+			snap.ExtCachePositive++
+		}
+	}
+	r.mu.RUnlock()
+
+	r.inflightMu.Lock()
+	snap.ExtFetchesInFlight = len(r.inflight)
+	r.inflightMu.Unlock()
+	return snap
 }
 
 // StartRefreshLoop periodically refreshes local definitions and RPKI CDR feeds until ctx cancels.
@@ -218,12 +276,20 @@ func (r *Resolver) DecodeSync(ctx context.Context, raw string) (*pb.BGPCommunity
 	return r.decodeOne(ctx, raw, true)
 }
 
+func externalSourceMetricLabel(cd *CompiledDocument) string {
+	if cd != nil && cd.SourceKind == pb.CommunitySourceKind_COMMUNITY_SOURCE_KIND_RPKI_CDR {
+		return "rpki_cdr"
+	}
+	return "well_known_http"
+}
+
 func (r *Resolver) decodeOne(ctx context.Context, raw string, waitExternal bool) (*pb.BGPCommunityMeta, bool) {
 	if r == nil || !r.opts.Enabled {
 		return nil, false
 	}
 	pc, ok := ParseRawCommunity(raw)
 	if !ok {
+		metrics.RecordCommunityDecode("invalid_raw")
 		return nil, false
 	}
 
@@ -235,6 +301,7 @@ func (r *Resolver) decodeOne(ctx context.Context, raw string, waitExternal bool)
 	// 1. Local repository (highest precedence; allows private ASNs).
 	for _, entry := range local {
 		if meta, matched := entry.Compiled.Match(pc); matched {
+			metrics.RecordCommunityDecode("local")
 			return meta, true
 		}
 	}
@@ -242,30 +309,51 @@ func (r *Resolver) decodeOne(ctx context.Context, raw string, waitExternal bool)
 	// 2. Built-in IANA well-known communities.
 	if iana != nil && pc.IsWellKnown {
 		if meta, matched := iana.Match(pc); matched {
+			metrics.RecordCommunityDecode("iana")
 			return meta, true
 		}
 	}
 
 	// 3. External discovery (public ASNs only per draft-10 Section 7.2).
-	if IsPrivateASN(pc.Global) || !r.externalDiscoveryEnabledFor(pc.Global) {
+	if IsPrivateASN(pc.Global) {
+		metrics.RecordCommunityDecode("private_unmatched")
+		return nil, false
+	}
+	if !r.externalDiscoveryEnabledFor(pc.Global) {
+		metrics.RecordCommunityDecode("unmatched")
 		return nil, false
 	}
 
 	if cd, hit := r.lookupExternalCached(ctx, pc.Global); hit {
 		if cd == nil {
+			metrics.RecordCommunityDecode("unmatched")
 			return nil, false
 		}
-		return cd.Match(pc)
+		meta, matched := cd.Match(pc)
+		if matched {
+			metrics.RecordCommunityDecode(externalSourceMetricLabel(cd))
+		} else {
+			metrics.RecordCommunityDecode("unmatched")
+		}
+		return meta, matched
 	}
 
 	if waitExternal {
 		if cd := r.fetchExternalSync(ctx, pc.Global); cd != nil {
-			return cd.Match(pc)
+			meta, matched := cd.Match(pc)
+			if matched {
+				metrics.RecordCommunityDecode(externalSourceMetricLabel(cd))
+			} else {
+				metrics.RecordCommunityDecode("unmatched")
+			}
+			return meta, matched
 		}
+		metrics.RecordCommunityDecode("unmatched")
 		return nil, false
 	}
 
 	r.triggerBackgroundFetch(pc.Global)
+	metrics.RecordCommunityDecode("unmatched")
 	return nil, false
 }
 
@@ -483,37 +571,52 @@ func (r *Resolver) lookupExternalCached(ctx context.Context, asn uint32) (*Compi
 	r.mu.RUnlock()
 	if ok && now.Before(entry.expiresAt) {
 		if entry.notFound {
+			metrics.RecordCommunityCacheLookup("memory", "hit_negative")
 			return nil, true
 		}
+		metrics.RecordCommunityCacheLookup("memory", "hit_positive")
 		return entry.compiled, true
 	}
+	metrics.RecordCommunityCacheLookup("memory", "miss")
 
 	if r.redis != nil {
-		if raw, err := r.redis.Get(ctx, redisCommKeyPrefix+itoaUint32(asn)).Bytes(); err == nil {
-			var rec redisExternalRecord
-			if json.Unmarshal(raw, &rec) == nil {
-				if rec.NotFound {
-					r.storeExtMemory(asn, externalCacheEntry{
-						notFound:  true,
-						expiresAt: time.Now().Add(r.opts.WellKnownHTTP.NegativeTTL),
-					})
-					return nil, true
-				}
-				if rec.Document != nil {
-					cd, err := CompileDocument(rec.Document, CompileOptions{
-						SourceKind:  rec.SourceKind,
-						SourceURI:   rec.SourceURI,
-						ExpectedASN: asn,
-					})
-					if err == nil {
-						r.storeExtMemory(asn, externalCacheEntry{
-							compiled:  cd,
-							expiresAt: time.Now().Add(r.opts.WellKnownHTTP.CacheTTL),
-						})
-						return cd, true
-					}
-				}
+		raw, err := r.redis.Get(ctx, redisCommKeyPrefix+itoaUint32(asn)).Bytes()
+		if err == redis.Nil {
+			metrics.RecordCommunityCacheLookup("redis", "miss")
+			return nil, false
+		}
+		if err != nil {
+			metrics.RecordCommunityCacheLookup("redis", "error")
+			return nil, false
+		}
+		var rec redisExternalRecord
+		if json.Unmarshal(raw, &rec) != nil {
+			metrics.RecordCommunityCacheLookup("redis", "error")
+			return nil, false
+		}
+		if rec.NotFound {
+			metrics.RecordCommunityCacheLookup("redis", "hit_negative")
+			r.storeExtMemory(asn, externalCacheEntry{
+				notFound:  true,
+				expiresAt: time.Now().Add(r.opts.WellKnownHTTP.NegativeTTL),
+			})
+			return nil, true
+		}
+		if rec.Document != nil {
+			cd, err := CompileDocument(rec.Document, CompileOptions{
+				SourceKind:  rec.SourceKind,
+				SourceURI:   rec.SourceURI,
+				ExpectedASN: asn,
+			})
+			if err == nil {
+				metrics.RecordCommunityCacheLookup("redis", "hit_positive")
+				r.storeExtMemory(asn, externalCacheEntry{
+					compiled:  cd,
+					expiresAt: time.Now().Add(r.opts.WellKnownHTTP.CacheTTL),
+				})
+				return cd, true
 			}
+			metrics.RecordCommunityCacheLookup("redis", "error")
 		}
 	}
 	return nil, false
@@ -527,12 +630,14 @@ func (r *Resolver) storeExtMemory(asn uint32, entry externalCacheEntry) {
 		for k, v := range r.extCache {
 			if now.After(v.expiresAt) {
 				delete(r.extCache, k)
+				metrics.RecordCommunityCacheEviction("expired")
 			}
 		}
 		if len(r.extCache) >= defaultMaxExternalASNs {
 			// Evict one arbitrary entry to enforce bound.
 			for k := range r.extCache {
 				delete(r.extCache, k)
+				metrics.RecordCommunityCacheEviction("capacity")
 				break
 			}
 		}
@@ -545,6 +650,7 @@ func (r *Resolver) triggerBackgroundFetch(asn uint32) {
 		select {
 		case r.fetchSem <- struct{}{}:
 		default:
+			metrics.RecordCommunityExternalFetch("background_gate", "dropped_semaphore", 0, false)
 			return
 		}
 	}
@@ -554,6 +660,7 @@ func (r *Resolver) triggerBackgroundFetch(asn uint32) {
 		if r.fetchSem != nil {
 			<-r.fetchSem
 		}
+		metrics.RecordCommunityExternalFetch("background_gate", "deduplicated", 0, false)
 		return
 	}
 	ch := make(chan struct{})
@@ -574,6 +681,7 @@ func (r *Resolver) fetchExternalSync(ctx context.Context, asn uint32) *CompiledD
 	r.inflightMu.Lock()
 	if ch, running := r.inflight[asn]; running {
 		r.inflightMu.Unlock()
+		metrics.RecordCommunityExternalFetch("background_gate", "deduplicated", 0, false)
 		select {
 		case <-ch:
 		case <-ctx.Done():
@@ -608,8 +716,11 @@ func (r *Resolver) doFetchExternal(ctx context.Context, asn uint32, done chan st
 		cdrURLs := append([]string(nil), r.cdrIndex[asn]...)
 		r.mu.RUnlock()
 		for _, u := range cdrURLs {
+			fetchStart := time.Now()
 			doc, err := r.fetcher.FetchDocument(ctx, u, asn)
+			fetchDur := time.Since(fetchStart)
 			if err != nil {
+				metrics.RecordCommunityExternalFetch("rpki_cdr", "error", fetchDur, true)
 				r.log.Debug("RPKI CDR fetch failed",
 					slog.Uint64("asn", uint64(asn)),
 					slog.String("url", u),
@@ -622,9 +733,11 @@ func (r *Resolver) doFetchExternal(ctx context.Context, asn uint32, done chan st
 				ExpectedASN: asn,
 			})
 			if err == nil {
+				metrics.RecordCommunityExternalFetch("rpki_cdr", "ok", fetchDur, true)
 				r.cacheExternalSuccess(ctx, asn, cd, doc)
 				return cd
 			}
+			metrics.RecordCommunityExternalFetch("rpki_cdr", "compile_error", fetchDur, true)
 		}
 	}
 
@@ -632,8 +745,11 @@ func (r *Resolver) doFetchExternal(ctx context.Context, asn uint32, done chan st
 	if r.opts.WellKnownHTTP.Enabled {
 		urls := ResolveWellKnownURLs(ctx, r.fetcher, asn, r.opts.WellKnownHTTP.Domains, r.opts.WellKnownHTTP.Resolver)
 		for _, u := range urls {
+			fetchStart := time.Now()
 			doc, err := r.fetcher.FetchDocument(ctx, u, asn)
+			fetchDur := time.Since(fetchStart)
 			if err != nil {
+				metrics.RecordCommunityExternalFetch("well_known_http", "error", fetchDur, true)
 				r.log.Debug("well-known community fetch failed",
 					slog.Uint64("asn", uint64(asn)),
 					slog.String("url", u),
@@ -646,12 +762,19 @@ func (r *Resolver) doFetchExternal(ctx context.Context, asn uint32, done chan st
 				ExpectedASN: asn,
 			})
 			if err == nil {
+				metrics.RecordCommunityExternalFetch("well_known_http", "ok", fetchDur, true)
 				r.cacheExternalSuccess(ctx, asn, cd, doc)
 				return cd
 			}
+			metrics.RecordCommunityExternalFetch("well_known_http", "compile_error", fetchDur, true)
 		}
 	}
 
+	negSource := "well_known_http"
+	if !r.opts.WellKnownHTTP.Enabled && r.opts.RPKICDR.Enabled {
+		negSource = "rpki_cdr"
+	}
+	metrics.RecordCommunityExternalFetch(negSource, "negative_cached", 0, false)
 	r.cacheExternalNegative(ctx, asn)
 	return nil
 }

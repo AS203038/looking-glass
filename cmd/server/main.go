@@ -4,14 +4,17 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"io/fs"
 	"log/slog"
+	stdhttp "net/http"
 	"os"
 	"runtime"
 	"runtime/debug"
 
 	"github.com/AS203038/looking-glass/pkg/http"
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/routers"
 	"github.com/AS203038/looking-glass/pkg/utils"
 )
@@ -19,9 +22,10 @@ import (
 // Exit codes carry a distinct value per failure mode so the cause is
 // recoverable from the shell without scraping log output.
 const (
-	exitEmbedFS    = 2
-	exitConfigLoad = 3
-	exitLoggingCfg = 4
+	exitEmbedFS      = 2
+	exitConfigLoad   = 3
+	exitLoggingCfg   = 4
+	exitMetricsStart = 5
 )
 
 // webemned holds the embedded WebUI tree rooted at `dist/`.
@@ -65,6 +69,14 @@ func Start(ctx context.Context, web fs.FS) {
 		slog.Int("gomaxprocs", runtime.GOMAXPROCS(0)),
 		slog.Int64("gomemlimit", debug.SetMemoryLimit(-1)))
 	rm := routers.CreateRouterMap(cfg)
-	http.ListenAndServe(ctx, cfg, rm, web)
+	if err := http.ListenAndServe(ctx, cfg, rm, web); err != nil {
+		if errors.Is(err, metrics.ErrListen) {
+			serverLog.Error("failed to start metrics listener", slog.Any("err", err))
+			os.Exit(exitMetricsStart)
+		}
+		if !errors.Is(err, stdhttp.ErrServerClosed) {
+			serverLog.Error("http server exited unexpectedly", slog.Any("err", err))
+		}
+	}
 	serverLog.Info("server shutting down")
 }

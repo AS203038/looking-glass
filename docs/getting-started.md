@@ -113,7 +113,7 @@ web:
   title: "Example LG"
 ```
 
-That's it. Every other section in `example.config.yaml` (`redis`, `security.txt`, `web.sentry`, …) is optional. Full key reference in [configuration.md](./configuration.md).
+That's it. Every other section in `example.config.yaml` (`redis`, `bmp`, `metrics`, `security.txt`, `web.sentry`, …) is optional. Full key reference in [configuration.md](./configuration.md) and Prometheus setup in [metrics.md](./metrics.md).
 
 ### Pick the right `type:`
 

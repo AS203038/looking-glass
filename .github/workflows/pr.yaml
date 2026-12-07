@@ -37,6 +37,7 @@ jobs:
             go:
               - 'cmd/**'
               - 'pkg/**'
+              - 'deploy/grafana/**'
               - 'go.mod'
               - 'go.sum'
               - 'protobuf/**'

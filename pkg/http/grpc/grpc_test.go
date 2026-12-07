@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	pb "github.com/AS203038/looking-glass/protobuf/lookingglass/v0"
 	"github.com/AS203038/looking-glass/protobuf/lookingglass/v0/lookingglassconnect"
@@ -827,5 +828,50 @@ func TestProbeRouterOnceLeaseErrorFallback(t *testing.T) {
 	}
 	if getCalled.Load() {
 		t.Errorf("expected no redundant GET lg:health:state on lease acquire error")
+	}
+}
+
+// TestMetricsInterceptorAndShortProcedureName verifies procedure extraction and ConnectRPC interceptor metrics recording.
+func TestMetricsInterceptorAndShortProcedureName(t *testing.T) {
+	if got := shortProcedureName("/lookingglass.v0.LookingGlassService/Ping"); got != "Ping" {
+		t.Errorf("shortProcedureName full = %q, want Ping", got)
+	}
+	if got := shortProcedureName(""); got != "unknown" {
+		t.Errorf("shortProcedureName empty = %q, want unknown", got)
+	}
+	if got := shortProcedureName("Ping"); got != "Ping" {
+		t.Errorf("shortProcedureName bare = %q, want Ping", got)
+	}
+
+	reg := metrics.New(metrics.Options{})
+	prev := metrics.SetDefault(reg)
+	defer metrics.SetDefault(prev)
+
+	srv := newServer(&LookingGlassService{})
+	if srv == nil {
+		t.Fatal("newServer returned nil")
+	}
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, srv)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	client := lookingglassconnect.NewLookingGlassServiceClient(connect.NewClient(
+		connecthttp.NewTransport(ts.Client(), ts.URL),
+	))
+	_, _ = client.GetRouters(context.Background(), &pb.GetRoutersRequest{})
+
+	fams, err := reg.Gatherer().Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	found := false
+	for _, mf := range fams {
+		if mf.GetName() == "looking_glass_rpc_requests_total" && len(mf.GetMetric()) > 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected looking_glass_rpc_requests_total after GetRouters call")
 	}
 }

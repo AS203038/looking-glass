@@ -586,3 +586,30 @@ regular:
 		t.Errorf("expected single LOCAL override for 65535:666, got %+v", bhMatches)
 	}
 }
+
+// TestResolverStats verifies nil-safe snapshot reporting across local, IANA, CDR, and external cache entries.
+func TestResolverStats(t *testing.T) {
+	var nilResolver *Resolver
+	if got := nilResolver.Stats(); got.LocalDocuments != 0 || got.ExtCachePositive != 0 {
+		t.Fatalf("nilResolver.Stats() = %+v, want zero value", got)
+	}
+	r := NewResolver(Options{Enabled: true, WellKnownIANA: true}, nil)
+	r.mu.Lock()
+	r.cdrIndex[64512] = []string{"https://example.net/.well-known/bgp-communities.json"}
+	now := time.Now()
+	r.extCache[64501] = externalCacheEntry{expiresAt: now.Add(time.Minute)}
+	r.extCache[64502] = externalCacheEntry{notFound: true, expiresAt: now.Add(time.Minute)}
+	r.extCache[64503] = externalCacheEntry{expiresAt: now.Add(-time.Minute)}
+	r.mu.Unlock()
+
+	snap := r.Stats()
+	if snap.IANADocuments != 1 || snap.IANARules == 0 {
+		t.Fatalf("unexpected IANA snapshot: %+v", snap)
+	}
+	if snap.CDRIndexASNs != 1 || snap.CDRIndexURLs != 1 {
+		t.Fatalf("unexpected CDR snapshot: %+v", snap)
+	}
+	if snap.ExtCachePositive != 1 || snap.ExtCacheNegative != 1 || snap.ExtCacheExpired != 1 {
+		t.Fatalf("unexpected ExtCache snapshot: %+v", snap)
+	}
+}

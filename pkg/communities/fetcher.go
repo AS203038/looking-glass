@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/utils"
 )
 
@@ -53,6 +54,7 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 			}
 			if literal, perr := netip.ParseAddr(host); perr == nil {
 				if isBlockedIP(literal) {
+					metrics.RecordCommunitySSRFBlocked("non_public_ip")
 					return nil, fmt.Errorf("blocked non-public destination IP %s for host %s", literal, host)
 				}
 				return dialer.DialContext(ctx, network, net.JoinHostPort(literal.String(), port))
@@ -69,6 +71,7 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 				// leaves cgo-resolved IPv4 addresses as 4-in-6 (::ffff:a.b.c.d).
 				ip = ip.Unmap()
 				if isBlockedIP(ip) {
+					metrics.RecordCommunitySSRFBlocked("non_public_ip")
 					return nil, fmt.Errorf("blocked non-public destination IP %s for host %s", ip, host)
 				}
 				ips[i] = ip
@@ -85,13 +88,16 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= defaultMaxRedirects {
+				metrics.RecordCommunitySSRFBlocked("too_many_redirects")
 				return errors.New("too many redirects")
 			}
 			if !f.allowInsecureForTests && !strings.EqualFold(req.URL.Scheme, "https") {
+				metrics.RecordCommunitySSRFBlocked("non_https")
 				return fmt.Errorf("redirect to non-https scheme %q rejected", req.URL.Scheme)
 			}
 			if !f.allowInsecureForTests {
 				if err := checkAllowedPort(req.URL); err != nil {
+					metrics.RecordCommunitySSRFBlocked("non_443_port")
 					return err
 				}
 			}
@@ -120,9 +126,11 @@ func (f *Fetcher) FetchBytes(ctx context.Context, rawURL string) ([]byte, error)
 		return nil, fmt.Errorf("invalid URL %q: %w", rawURL, err)
 	}
 	if !f.allowInsecureForTests && !strings.EqualFold(u.Scheme, "https") {
+		metrics.RecordCommunitySSRFBlocked("non_https")
 		return nil, fmt.Errorf("refusing non-https URL %q", rawURL)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
+		metrics.RecordCommunitySSRFBlocked("non_https")
 		return nil, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
 	}
 	if u.Hostname() == "" {
@@ -130,6 +138,7 @@ func (f *Fetcher) FetchBytes(ctx context.Context, rawURL string) ([]byte, error)
 	}
 	if !f.allowInsecureForTests {
 		if err := checkAllowedPort(u); err != nil {
+			metrics.RecordCommunitySSRFBlocked("non_443_port")
 			return nil, fmt.Errorf("URL %q: %w", rawURL, err)
 		}
 	}
@@ -160,6 +169,7 @@ func (f *Fetcher) FetchBytes(ctx context.Context, rawURL string) ([]byte, error)
 		return nil, err
 	}
 	if int64(len(body)) > limit {
+		metrics.RecordCommunitySSRFBlocked("body_too_large")
 		return nil, fmt.Errorf("response from %s exceeds %d bytes", rawURL, limit)
 	}
 	return body, nil
@@ -177,9 +187,11 @@ func (f *Fetcher) FetchDocument(ctx context.Context, rawURL string, expectedASN 
 	}
 	if expectedASN != 0 {
 		if IsPrivateASN(expectedASN) {
+			metrics.RecordCommunitySSRFBlocked("asn_mismatch")
 			return nil, fmt.Errorf("refusing external community definition for private ASN %d", expectedASN)
 		}
 		if doc.AutonomousSystemID != 0 && doc.AutonomousSystemID != expectedASN {
+			metrics.RecordCommunitySSRFBlocked("asn_mismatch")
 			return nil, fmt.Errorf("ASN mismatch in %s: document declares AS%d, expected AS%d",
 				rawURL, doc.AutonomousSystemID, expectedASN)
 		}

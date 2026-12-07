@@ -16,6 +16,7 @@ import (
 
 	"github.com/AS203038/looking-glass/pkg/errs"
 	"github.com/AS203038/looking-glass/pkg/logging"
+	"github.com/AS203038/looking-glass/pkg/metrics"
 	"github.com/AS203038/looking-glass/pkg/routers/parse"
 	"github.com/AS203038/looking-glass/pkg/utils"
 	yaml "gopkg.in/yaml.v2"
@@ -314,6 +315,7 @@ func loadCustomDir(rd string) {
 			os.Exit(exitRouterDirInvalid)
 		}
 		register(y.Template.Name, y)
+		customTemplates.Add(1)
 		yamlLog.Info("router registered",
 			slog.String("router", y.Template.Name),
 			slog.String("source", rd+"/"+y.Path))
@@ -350,10 +352,12 @@ func loadBuiltin() {
 		}
 		if _, ok := _routers[y.Template.Name]; !ok {
 			register(y.Template.Name, y)
+			builtinTemplates.Add(1)
 			yamlLog.Info("router registered",
 				slog.String("router", y.Template.Name),
 				slog.String("source", "builtin:"+y.Path))
 		} else {
+			overrideTemplates.Add(1)
 			yamlLog.Warn("router already registered; skipping builtin",
 				slog.String("router", y.Template.Name),
 				slog.String("source", "builtin:"+y.Path))
@@ -495,6 +499,7 @@ func (rt *Yaml) _tpl(name string, data _tpl_data) ([]string, error) {
 		}
 	}
 	if tpl == nil {
+		metrics.RecordTemplateRenderError(rt.Template.Name, name, "undefined")
 		attrs := tplAttrs(rt.Template.Name, name, data.Cfg)
 		tplLog.LogAttrs(context.Background(), slog.LevelWarn, "operation not defined for router", attrs...)
 		return nil, errs.OperationUnknown
@@ -504,6 +509,7 @@ func (rt *Yaml) _tpl(name string, data _tpl_data) ([]string, error) {
 	for i, t := range tpl {
 		tt, err := rt.compiledTemplate(t)
 		if err != nil {
+			metrics.RecordTemplateRenderError(rt.Template.Name, name, "parse_failed")
 			attrs := tplAttrs(rt.Template.Name, name, data.Cfg)
 			attrs = append(attrs,
 				slog.Int("cmd_index", i),
@@ -515,13 +521,22 @@ func (rt *Yaml) _tpl(name string, data _tpl_data) ([]string, error) {
 		buf := tplBufPool.Get().(*bytes.Buffer)
 		buf.Reset()
 		err = tt.Execute(buf, data)
-		if errors.Is(err, errs.PeerIPRequired) || errors.Is(err, errs.PeerNameRequired) {
+		if errors.Is(err, errs.PeerIPRequired) {
+			metrics.RecordTemplateRenderError(rt.Template.Name, name, "missing_peer_ip")
+			if buf.Cap() <= 4096 {
+				tplBufPool.Put(buf)
+			}
+			return nil, err
+		}
+		if errors.Is(err, errs.PeerNameRequired) {
+			metrics.RecordTemplateRenderError(rt.Template.Name, name, "missing_peer_name")
 			if buf.Cap() <= 4096 {
 				tplBufPool.Put(buf)
 			}
 			return nil, err
 		}
 		if err != nil {
+			metrics.RecordTemplateRenderError(rt.Template.Name, name, "exec_failed")
 			if buf.Cap() <= 4096 {
 				tplBufPool.Put(buf)
 			}
