@@ -942,6 +942,154 @@ func TestTextFSMParserAristaBGPPathsAggregated(t *testing.T) {
 	}
 }
 
+const aristaBGPPathsIPv6AdvertisedSample = `BGP routing table information for VRF PROUD-BEAVER
+Router identifier 0.0.0.4, local AS number 214503
+Update wait-install is disabled
+BGP routing table entry for 2a0a:3507:1::/48
+ Paths: 1 available
+  214503 214503 214503
+    2a07:5cc0:3399:4a::1 from fd00:100:64::1 (185.243.23.254)
+      Origin IGP, metric 1, localpref -, IGP metric -, weight -, tag 0
+      Received 00:25:28 ago, valid, internal, best, AS Origin valid
+      Rx SAFI: Unicast
+BGP routing table entry for 2a0d:bbc0:1::/48
+ Paths: 1 available
+  214503 214503 214503
+    2a07:5cc0:3399:4a::1 from fd00:100:64::1 (185.243.23.254)
+      Origin IGP, metric 1, localpref -, IGP metric -, weight -, tag 0
+      Received 00:25:28 ago, valid, internal, best, AS Origin valid
+      Rx SAFI: Unicast
+BGP routing table entry for 2a0d:bbc1::/48
+ Paths: 1 available
+  214503 214503 214503
+    2a07:5cc0:3399:4a::1 from fd00:100:64::1 (185.243.23.254)
+      Origin IGP, metric 1, localpref -, IGP metric -, weight -, tag 0
+      Received 00:25:28 ago, valid, internal, best, AS Origin valid
+      Rx SAFI: Unicast
+BGP routing table entry for 2a0d:bbc7::/48
+ Paths: 1 available
+  214503 214503 214503
+    2a07:5cc0:3399:4a::1 from fd00:100:64::1 (185.243.23.254)
+      Origin IGP, metric 1, localpref -, IGP metric -, weight -, tag 0
+      Received 00:25:28 ago, valid, internal, best, AS Origin valid
+      Rx SAFI: Unicast
+BGP routing table entry for 2a0d:bbc7:1::/48
+ Paths: 1 available
+  214503 214503 214503
+    2a07:5cc0:3399:4a::1 from - (0.0.0.0)
+      Origin IGP, metric 1, localpref -, IGP metric -, weight -, tag 0
+      Received 19d22h ago, valid, local, best, local-aggregate, AS Origin not validated
+      Rx SAFI: Unicast
+      1 Contributing routes:
+        2a0d:bbc7:1::/64   Proto: Connected     Origin: IGP          AS Path: Local
+`
+
+const aristaBGPPathsIPv6RejectedSample = `BGP routing table information for VRF PROUD-BEAVER
+Router identifier 0.0.0.4, local AS number 214503
+BGP routing table entry for 2a14:c380:1200::/40
+ Paths: 1 available
+  3399 203861
+    2a07:5cc0:3399:4a:: from 2a07:5cc0:3399:4a:: (195.128.255.252)
+      Origin INCOMPLETE, metric -, localpref -, IGP metric 0, weight -, tag 0
+      Received 24d19h ago, invalid, external, AS Origin invalid
+      Community: 0:300 3399:300 3399:500 3399:602 3399:701 3399:2057
+      Rx SAFI: Unicast
+`
+
+const aristaBGPPathsDashMetricSample = `BGP routing table information for VRF PROUD-BEAVER
+Router identifier 0.0.0.4, local AS number 214503
+BGP routing table entry for 2001:db8:1::/48
+ Paths: 1 available
+  3399 64512
+    2a07:5cc0:3399:4a:: from 2a07:5cc0:3399:4a:: (195.128.255.252)
+      Origin INCOMPLETE, metric -, localpref 100, IGP metric 0, weight 0, tag 0
+      Received 1d00h ago, valid, external
+      Rx SAFI: Unicast
+`
+
+// TestTextFSMParserAristaBGPPathsIPv6PeerRoutes verifies IPv6 peer-route outputs including local-aggregate `from -` and `-` metric/localpref fields.
+func TestTextFSMParserAristaBGPPathsIPv6PeerRoutes(t *testing.T) {
+	t.Run("advertised", func(t *testing.T) {
+		r := TextFSMParser{}.Parse(OpBGPPeerRoutesAdvertised, []byte(aristaBGPPathsIPv6AdvertisedSample),
+			Config{Template: "arista_eos_show_bgp_paths"})
+		if r.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Status = %v, want OK", r.Status)
+		}
+		paths, ok := r.Payload.(*pb.BGPPaths)
+		if !ok {
+			t.Fatalf("Payload type = %T, want *pb.BGPPaths", r.Payload)
+		}
+		if got := len(paths.Paths); got != 5 {
+			t.Fatalf("len(Paths) = %d, want 5", got)
+		}
+		p0 := paths.Paths[0]
+		if p0.Prefix != "2a0a:3507:1::/48" || p0.PeerIp != "fd00:100:64::1" || p0.AgeSeconds != 1528 || !p0.Best {
+			t.Errorf("path0 = %+v, want 2a0a:3507:1::/48 from fd00:100:64::1 best age=1528", p0)
+		}
+		p4 := paths.Paths[4]
+		if p4.Prefix != "2a0d:bbc7:1::/48" {
+			t.Errorf("path4 Prefix = %q, want 2a0d:bbc7:1::/48", p4.Prefix)
+		}
+		if p4.PeerIp != "" {
+			t.Errorf("path4 PeerIp = %q, want empty", p4.PeerIp)
+		}
+		if p4.Nexthop != "2a07:5cc0:3399:4a::1" {
+			t.Errorf("path4 Nexthop = %q, want 2a07:5cc0:3399:4a::1", p4.Nexthop)
+		}
+		if got, want := p4.AsPath, []uint32{214503, 214503, 214503}; !equalU32(got, want) {
+			t.Errorf("path4 AsPath = %v, want %v", got, want)
+		}
+		if p4.Origin != "igp" || p4.Med != 1 || p4.LocalPref != 0 || !p4.Best || p4.AgeSeconds != 1720800 {
+			t.Errorf("path4 = %+v, want origin=igp med=1 local_pref=0 best=true age=1720800", p4)
+		}
+	})
+
+	t.Run("rejected", func(t *testing.T) {
+		r := TextFSMParser{}.Parse(OpBGPPeerRoutesRejected, []byte(aristaBGPPathsIPv6RejectedSample),
+			Config{Template: "arista_eos_show_bgp_paths"})
+		if r.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Status = %v, want OK", r.Status)
+		}
+		paths, ok := r.Payload.(*pb.BGPPaths)
+		if !ok {
+			t.Fatalf("Payload type = %T, want *pb.BGPPaths", r.Payload)
+		}
+		if got := len(paths.Paths); got != 1 {
+			t.Fatalf("len(Paths) = %d, want 1", got)
+		}
+		p := paths.Paths[0]
+		if p.Prefix != "2a14:c380:1200::/40" || p.Nexthop != "2a07:5cc0:3399:4a::" || p.PeerIp != "2a07:5cc0:3399:4a::" {
+			t.Errorf("unexpected prefix/nh/peer: %+v", p)
+		}
+		if got, want := p.AsPath, []uint32{3399, 203861}; !equalU32(got, want) {
+			t.Errorf("AsPath = %v, want %v", got, want)
+		}
+		if p.Origin != "incomplete" || p.Med != 0 || p.LocalPref != 0 || p.Best || p.AgeSeconds != 2142000 {
+			t.Errorf("unexpected attributes: %+v", p)
+		}
+		wantComms := []string{"0:300", "3399:300", "3399:500", "3399:602", "3399:701", "3399:2057"}
+		if !equalStr(p.Communities, wantComms) {
+			t.Errorf("Communities = %v, want %v", p.Communities, wantComms)
+		}
+	})
+
+	t.Run("dash_metric_numeric_localpref", func(t *testing.T) {
+		r := TextFSMParser{}.Parse(OpBGPPeerRoutesReceived, []byte(aristaBGPPathsDashMetricSample),
+			Config{Template: "arista_eos_show_bgp_paths"})
+		if r.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Status = %v, want OK", r.Status)
+		}
+		paths, ok := r.Payload.(*pb.BGPPaths)
+		if !ok || len(paths.Paths) != 1 {
+			t.Fatalf("unexpected payload: %+v", r.Payload)
+		}
+		p := paths.Paths[0]
+		if p.Med != 0 || p.LocalPref != 100 || p.Origin != "incomplete" {
+			t.Errorf("Med=%d LocalPref=%d Origin=%q, want 0/100/incomplete", p.Med, p.LocalPref, p.Origin)
+		}
+	})
+}
+
 const aristaBGPTableSample = `BGP routing table information for VRF PROUD-BEAVER
 Router identifier 0.0.0.4, local AS number 214503
 Route status codes: s - suppressed, * - valid, > - active, E - ECMP head, e - ECMP

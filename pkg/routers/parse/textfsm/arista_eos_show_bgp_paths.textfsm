@@ -14,7 +14,7 @@ Start
   ^\s*BGP routing table entry for\s+${prefix}
   ^\s+Local(?:\s+\(aggregated\s+by\s+\d+\s+\S+\))?\s*$$
   ^\s+(?P<_as>${as_path})(?:\s+\(aggregated\s+by\s+\d+\s+\S+\))?\s*$$
-  ^\s+${nexthop}\s+(?:\(metric\s+\d+\)\s+)?from\s+${peer_ip}\s+\(\S+\) -> InPath
+  ^\s+${nexthop}\s+(?:\(metric\s+\d+\)\s+)?from\s+(?:${peer_ip}|-)\s+\(\S+\) -> InPath
 
 InPath
   ^\s*BGP routing table entry for\s+ -> Continue.Record
@@ -23,8 +23,8 @@ InPath
   ^\s*BGP routing table entry for\s+${prefix}
   ^\s+Local(?:\s+\(aggregated\s+by\s+\d+\s+\S+\))?\s*$$
   ^\s+(?P<_as>${as_path})(?:\s+\(aggregated\s+by\s+\d+\s+\S+\))?\s*$$
-  ^\s+${nexthop}\s+(?:\(metric\s+\d+\)\s+)?from\s+${peer_ip}\s+\(\S+\)
-  ^\s+Origin\s+${origin}(?:,\s+metric\s+${med})?(?:,\s+localpref\s+${local_pref})?(?:,[^\n]*?\b${best}\b[^\n]*|,[^\n]*)?\s*$$
+  ^\s+${nexthop}\s+(?:\(metric\s+\d+\)\s+)?from\s+(?:${peer_ip}|-)\s+\(\S+\)
+  ^\s+Origin\s+${origin}(?:,\s+metric\s+(?:${med}|-))?(?:,\s+localpref\s+(?:${local_pref}|-))?(?:,[^\n]*?\b${best}\b[^\n]*|,[^\n]*)?\s*$$
   ^\s+Received\s+${age}\s+ago(?:,[^\n]*?\b${best}\b[^\n]*|,[^\n]*)?\s*$$
   ^\s+Community:\s+${communities}\s*$$
   ^\s+Extended Community:.*$$

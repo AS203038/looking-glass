@@ -552,7 +552,7 @@ To test a new template locally:
 | `bird`              | `pkg/routers/bird.yml`                     | BIRD 2 route server / daemon via `birdc` using `bird_community` / `bird_large_community` helpers. |
 | `frrouting`         | `pkg/routers/frrouting.yml`                | Unix `ping`/`traceroute`; `vtysh -c` for BGP. Best base for Linux hosts.  |
 | `cisco_ios`         | `pkg/routers/cisco_ios.yml`                | Uses `{{.IP.Family}}` directly for `bgp.route`.                            |
-| `arista_eos`        | `pkg/routers/arista_eos.yml`               | EOS wants `ip`/`ipv6` before `bgp`, not `ipv4`/`ipv6` — uses a conditional. |
+| `arista_eos`        | `pkg/routers/arista_eos.yml`               | EOS wants `ip`/`ipv6` before `bgp`, not `ipv4`/`ipv6` — uses a conditional; IPv6 `peer_routes` uses `show ipv6 bgp peers` while IPv4 uses `show ip bgp neighbors`. |
 | `juniper_junos`     | `pkg/routers/juniper_junos.yml`            | Per-VRF tables (`<VRF>.inet.0`); `aspath-regex` requires double-quotes.   |
 | `nokia_sros`        | `pkg/routers/nokia_sros.yml`               | Single `bgp.route` command (SR OS auto-detects family); large-community via `large:` shorthand. |
 | `mikrotik_routeros` | `pkg/routers/mikrotik_routeros.yml`        | RouterOS 7 only; RouterOS 6 lacks the columns these queries filter on.    |

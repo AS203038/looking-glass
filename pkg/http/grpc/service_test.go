@@ -981,7 +981,7 @@ func TestBGPPeerRoutesAristaEOSFamilySelection(t *testing.T) {
 	}
 	select {
 	case got := <-cmds:
-		want := "show ipv6 bgp neighbors 2001:db8::1 received-routes detail vrf PROUD-BEAVER"
+		want := "show ipv6 bgp peers 2001:db8::1 received-routes detail vrf PROUD-BEAVER"
 		if got != want {
 			t.Errorf("command = %q, want %q", got, want)
 		}

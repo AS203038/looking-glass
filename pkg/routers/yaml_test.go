@@ -184,13 +184,31 @@ func TestYamlRendering(t *testing.T) {
 		if aristaRouter == nil {
 			t.Fatal("arista_eos template not found in registry")
 		}
-		for _, peerIP := range []string{"192.0.2.10", "2001:db8::1"} {
-			cmds, err := aristaRouter.BGPPeerRoutes(cfg, peerIP, "", "rejected")
-			if err != nil {
-				t.Fatalf("arista_eos BGPPeerRoutes rejected (%s) failed: %v", peerIP, err)
-			}
-			if len(cmds) != 1 || !strings.Contains(cmds[0], "received-routes filtered detail") {
-				t.Errorf("expected Arista EOS BGPPeerRoutes(rejected, %s) to include 'received-routes filtered detail', got: %v", peerIP, cmds)
+		aristaModes := []struct {
+			mode   string
+			suffix string
+		}{
+			{mode: "received", suffix: "received-routes detail vrf MGMT"},
+			{mode: "accepted", suffix: "routes detail vrf MGMT"},
+			{mode: "rejected", suffix: "received-routes filtered detail vrf MGMT"},
+			{mode: "advertised", suffix: "advertised-routes detail vrf MGMT"},
+		}
+		for _, tc := range aristaModes {
+			for _, peer := range []struct {
+				ip     string
+				prefix string
+			}{
+				{ip: "192.0.2.10", prefix: "show ip bgp neighbors 192.0.2.10 "},
+				{ip: "2001:db8::1", prefix: "show ipv6 bgp peers 2001:db8::1 "},
+			} {
+				cmds, err := aristaRouter.BGPPeerRoutes(cfg, peer.ip, "", tc.mode)
+				if err != nil {
+					t.Fatalf("arista_eos BGPPeerRoutes %s (%s) failed: %v", tc.mode, peer.ip, err)
+				}
+				want := peer.prefix + tc.suffix
+				if len(cmds) != 1 || cmds[0] != want {
+					t.Errorf("arista_eos BGPPeerRoutes(%s, %s) = %v, want [%q]", tc.mode, peer.ip, cmds, want)
+				}
 			}
 		}
 	})
