@@ -153,4 +153,35 @@ describe('RouterPicker', () => {
 		expect(window.location.search).toBe('');
 		expect(window.location.hash).toBe('#routers=ams-01&cmd=bgp_route');
 	});
+
+	it('renders quiet healthy tiles, unreachable labels, and unified Clear button', async () => {
+		getRoutersMock.mockResolvedValueOnce({
+			routers: [
+				fromJson(Pb.RouterSchema, {
+					id: '1',
+					name: 'ams-01',
+					location: 'amsterdam',
+					health: { healthy: true }
+				}),
+				fromJson(Pb.RouterSchema, {
+					id: '2',
+					name: 'fra-01',
+					location: 'frankfurt',
+					health: { healthy: false }
+				})
+			],
+			nextPage: 0
+		});
+
+		const { findByRole, getByRole, getByTitle } = render(RouterPicker);
+		const healthyTile = await findByRole('button', { name: 'ams-01 — healthy' });
+		expect(healthyTile.textContent).not.toContain('healthy');
+
+		const downTile = getByRole('button', { name: 'fra-01 — unreachable' });
+		expect(downTile.textContent).toContain('unreachable');
+		expect((downTile as HTMLButtonElement).disabled).toBe(true);
+
+		await fireEvent.click(getByTitle('Clear selected routers'));
+		expect(get(selectedIds).size).toBe(0);
+	});
 });

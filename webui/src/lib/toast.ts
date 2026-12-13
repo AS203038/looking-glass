@@ -14,6 +14,7 @@ export interface Toast {
 	message?: string;
 	action?: ToastAction;
 	ttl: number;
+	dedupeKey?: string;
 }
 
 const MAX_TOASTS = 5;
@@ -38,6 +39,15 @@ export function pushToast(t: Omit<Toast, 'id' | 'ttl'> & { ttl?: number }): numb
 	const ttl = t.ttl ?? 6000;
 	const toast: Toast = { id, ttl, ...t };
 	toasts.update((list) => {
+		if (toast.dedupeKey) {
+			const idx = list.findIndex((existing) => existing.dedupeKey === toast.dedupeKey);
+			if (idx !== -1) {
+				clearTimer(list[idx].id);
+				const next = [...list];
+				next[idx] = toast;
+				return next;
+			}
+		}
 		const next = [...list, toast];
 		while (next.length > MAX_TOASTS) {
 			const evicted = next.shift();

@@ -4,15 +4,17 @@
 		history,
 		deleteHistoryEntry,
 		clearHistory,
+		restoreHistory,
 		type HistoryEntry
 	} from '$lib/stores/history';
 	import { COMMANDS, restoreHistoryEntry, runWithRouters } from '$lib/stores/query';
+	import { focusTrap } from '$lib/focusTrap';
+	import { pushToast } from '$lib/toast';
 	import { now, relativeTime, absoluteTime, isoTime } from '$lib/time';
 	import { transitionDuration } from '$lib/motion';
 	import X from '@lucide/svelte/icons/x';
 	import History from '@lucide/svelte/icons/history';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
-	import Eye from '@lucide/svelte/icons/eye';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Search from '@lucide/svelte/icons/search';
 
@@ -66,6 +68,12 @@
 		return { done, error };
 	}
 
+	function routerSummary(entry: HistoryEntry): string {
+		if (entry.routers.length === 0) return '';
+		if (entry.routers.length <= 2) return entry.routers.map((r) => r.name).join(', ');
+		return `${entry.routers[0].name}, ${entry.routers[1].name} +${entry.routers.length - 2}`;
+	}
+
 	function viewEntry(entry: HistoryEntry) {
 		restoreHistoryEntry(entry);
 		onClose();
@@ -74,6 +82,20 @@
 	function rerunEntry(entry: HistoryEntry) {
 		void runWithRouters(entry.command, entry.parameter, entry.routers);
 		onClose();
+	}
+
+	function handleClearAll() {
+		const snapshot = [...$history];
+		clearHistory();
+		pushToast({
+			kind: 'info',
+			title: 'History cleared',
+			action: {
+				label: 'Undo',
+				onClick: () => restoreHistory(snapshot)
+			},
+			ttl: 6000
+		});
 	}
 
 	function onKeyDown(e: KeyboardEvent) {
@@ -88,6 +110,7 @@
 
 {#if open}
 	<div
+		use:focusTrap={open}
 		class="fixed inset-0 z-50 flex justify-end"
 		role="dialog"
 		aria-modal="true"
@@ -113,11 +136,11 @@
 				<History size={16} class="opacity-70" />
 				<h2 class="text-sm font-semibold tracking-wide uppercase">Query History</h2>
 				{#if $history.length > 0}
-					<span class="lg-badge">{$history.length}</span>
+					<span class="lg-badge lg-badge-sm">{$history.length}</span>
 					<button
 						type="button"
-						class="lg-btn lg-btn-ghost ml-auto h-8 !px-2 text-xs"
-						onclick={clearHistory}
+						class="lg-btn lg-btn-ghost lg-btn-sm ml-auto"
+						onclick={handleClearAll}
 						title="Clear all history"
 					>
 						<Trash2 size={13} />
@@ -129,7 +152,7 @@
 				<button
 					bind:this={closeBtnEl}
 					type="button"
-					class="lg-btn lg-btn-ghost h-8 w-8 !p-0"
+					class="lg-btn lg-btn-ghost lg-btn-icon-sm"
 					aria-label="Close history panel"
 					onclick={onClose}
 				>
@@ -147,7 +170,7 @@
 						<input
 							bind:this={filterInputEl}
 							type="search"
-							class="lg-input !py-1.5 !pl-8 text-xs"
+							class="lg-input py-1.5 pl-8 text-xs"
 							placeholder="Filter history by action, parameter, or router…"
 							aria-label="Filter query history"
 							bind:value={filterQuery}
@@ -166,78 +189,92 @@
 						No history entries match <span class="font-mono">"{filterQuery}"</span>.
 					</p>
 				{:else}
-					<ul class="flex flex-col gap-2">
+					<ul class="flex flex-col gap-1.5">
 						{#each filteredHistory as entry (entry.id)}
 							{@const outcomes = outcomeCounts(entry)}
-							<li class="lg-card flex flex-col gap-2 p-3">
-								<div class="flex items-start justify-between gap-2">
-									<div class="min-w-0 flex-1">
-										<div class="flex flex-wrap items-center gap-1.5">
-											<span class="lg-badge lg-badge-info">{labelFor(entry.command)}</span>
-											{#if outcomes.done > 0}
-												<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">
-													{outcomes.done} done
-												</span>
-											{/if}
-											{#if outcomes.error > 0}
-												<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">
-													{outcomes.error} failed
+							{@const routersText = routerSummary(entry)}
+							<li class="lg-card flex items-stretch overflow-hidden">
+								<button
+									type="button"
+									class="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2 text-left transition-colors hover:bg-(--color-surface)/40"
+									onclick={() => viewEntry(entry)}
+									title="View results snapshot"
+								>
+									<div class="flex items-center justify-between gap-2">
+										<div class="flex min-w-0 items-center gap-1.5">
+											<span class="text-xs font-semibold" style="color: var(--color-accent);">
+												{labelFor(entry.command)}
+											</span>
+											{#if entry.parameter}
+												<span class="truncate font-mono text-xs" title={entry.parameter}>
+													{entry.parameter}
 												</span>
 											{/if}
 										</div>
-										{#if entry.parameter}
-											<p class="mt-1 truncate font-mono text-xs" title={entry.parameter}>
-												{entry.parameter}
-											</p>
+										<time
+											class="shrink-0 font-mono text-[11px]"
+											style="color: var(--color-fg-subtle);"
+											datetime={isoTime(entry.timestamp)}
+											title={absoluteTime(entry.timestamp)}
+										>
+											{relativeTime(entry.timestamp, $now)}
+										</time>
+									</div>
+
+									<div
+										class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]"
+										style="color: var(--color-fg-muted);"
+									>
+										{#if routersText}
+											<span class="truncate">{routersText}</span>
 										{/if}
-										{#if entry.routers.length > 0}
-											<div class="mt-1.5 flex flex-wrap items-center gap-1">
-												{#each entry.routers.slice(0, 3) as rt (rt.id)}
-													<span class="lg-badge !px-1.5 !py-0 text-[10px]">{rt.name}</span>
-												{/each}
-												{#if entry.routers.length > 3}
-													<span class="text-[10px]" style="color: var(--color-fg-subtle);">
-														+{entry.routers.length - 3}
-													</span>
-												{/if}
-											</div>
+										{#if outcomes.done > 0}
+											<span class="inline-flex items-center gap-1">
+												<span
+													class="lg-status-dot"
+													style="background-color: var(--color-success);"
+													aria-hidden="true"
+												></span>
+												{outcomes.done} ok
+											</span>
+										{/if}
+										{#if outcomes.error > 0}
+											<span
+												class="inline-flex items-center gap-1"
+												style="color: var(--color-danger);"
+											>
+												<span
+													class="lg-status-dot"
+													style="background-color: var(--color-danger);"
+													aria-hidden="true"
+												></span>
+												{outcomes.error} failed
+											</span>
 										{/if}
 									</div>
-									<time
-										class="shrink-0 font-mono text-[11px]"
-										style="color: var(--color-fg-subtle);"
-										datetime={isoTime(entry.timestamp)}
-										title={absoluteTime(entry.timestamp)}
-									>
-										{relativeTime(entry.timestamp, $now)}
-									</time>
-								</div>
+								</button>
 
-								<div class="flex flex-wrap items-center gap-1.5">
+								<div
+									class="flex shrink-0 items-center gap-0.5 border-l px-1.5"
+									style="border-color: var(--color-border);"
+								>
 									<button
 										type="button"
-										class="lg-btn lg-btn-outline h-7 !px-2 text-xs"
-										onclick={() => viewEntry(entry)}
-									>
-										<Eye size={12} />
-										View
-									</button>
-									<button
-										type="button"
-										class="lg-btn lg-btn-outline h-7 !px-2 text-xs"
+										class="lg-btn lg-btn-ghost lg-btn-icon-sm"
+										aria-label="Re-run query"
+										title="Re-run query"
 										onclick={() => rerunEntry(entry)}
 									>
-										<RotateCcw size={12} />
-										Re-run
+										<RotateCcw size={13} />
 									</button>
 									<button
 										type="button"
-										class="lg-btn lg-btn-ghost ml-auto h-7 w-7 !p-0"
+										class="lg-btn lg-btn-ghost lg-btn-icon-sm"
 										aria-label="Delete history entry"
 										title="Delete"
 										onclick={() => deleteHistoryEntry(entry.id)}
 									>
-										<Trash2 size={12} />
+										<Trash2 size={13} />
 									</button>
 								</div>
 							</li>

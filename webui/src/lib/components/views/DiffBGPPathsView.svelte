@@ -3,7 +3,6 @@
 	import { computeVirtualWindow } from '$lib/virtual';
 	import { communityDisplayMode, diffCommunities } from '$lib/stores/communities';
 	import CommunityChip from '$lib/components/CommunityChip.svelte';
-	import Check from '@lucide/svelte/icons/check';
 
 	interface Props {
 		oldPaths: Pb.BGPPaths;
@@ -133,62 +132,45 @@
 </script>
 
 <div
-	class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
+	class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 font-mono text-xs"
 	style="border-color: var(--color-border); color: var(--color-fg-muted);"
 >
-	<div class="flex flex-wrap items-center gap-2">
+	<div class="flex flex-wrap items-center gap-1.5">
 		<span>
 			{filteredRows.length} path{filteredRows.length === 1 ? '' : 's'}
 		</span>
 		{#if diffCounts.added > 0}
-			<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">+{diffCounts.added}</span>
+			<span class="lg-badge lg-badge-success lg-badge-sm">+{diffCounts.added}</span>
 		{/if}
 		{#if diffCounts.removed > 0}
-			<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">-{diffCounts.removed}</span>
+			<span class="lg-badge lg-badge-danger lg-badge-sm">-{diffCounts.removed}</span>
 		{/if}
 		{#if diffCounts.changed > 0}
-			<span class="lg-badge lg-badge-warning !px-1.5 !py-0 text-[10px]">~{diffCounts.changed}</span>
+			<span class="lg-badge lg-badge-warning lg-badge-sm">~{diffCounts.changed}</span>
 		{/if}
 	</div>
 	<div class="flex items-center gap-2">
 		<button
 			type="button"
-			class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
-			class:font-semibold={changesOnly}
-			style="border-color: {changesOnly
-				? 'var(--color-accent)'
-				: 'var(--color-border)'}; background-color: {changesOnly
-				? 'color-mix(in oklab, var(--color-accent) 16%, transparent)'
-				: 'transparent'}; color: {changesOnly ? 'var(--color-accent)' : 'var(--color-fg-muted)'};"
+			class="lg-chip py-0.5 text-[11px]"
 			aria-pressed={changesOnly}
 			onclick={() => (changesOnly = !changesOnly)}
 		>
 			Changes only
 		</button>
-		<div
-			class="inline-flex overflow-hidden rounded-md border"
-			style="border-color: var(--color-border);"
-			role="group"
-			aria-label="Community display mode"
-		>
+		<div class="lg-segmented" role="group" aria-label="Community display mode">
 			<button
 				type="button"
-				class="px-2 py-0.5 text-[11px]"
-				class:font-semibold={$communityDisplayMode === 'decoded'}
-				style:background-color={$communityDisplayMode === 'decoded'
-					? 'var(--color-bg-inset)'
-					: 'transparent'}
+				class="lg-segmented-btn text-[11px]"
+				data-active={$communityDisplayMode === 'decoded'}
 				onclick={() => communityDisplayMode.set('decoded')}
 			>
 				Labels
 			</button>
 			<button
 				type="button"
-				class="px-2 py-0.5 text-[11px]"
-				class:font-semibold={$communityDisplayMode === 'raw'}
-				style:background-color={$communityDisplayMode === 'raw'
-					? 'var(--color-bg-inset)'
-					: 'transparent'}
+				class="lg-segmented-btn text-[11px]"
+				data-active={$communityDisplayMode === 'raw'}
 				onclick={() => communityDisplayMode.set('raw')}
 			>
 				Numeric
@@ -209,15 +191,15 @@
 			style="background-color: var(--color-bg-inset); color: var(--color-fg-subtle);"
 		>
 			<tr class="text-left">
-				<th class="w-8 px-2 py-2" aria-label="Best path"></th>
-				<th class="w-6 px-2 py-2 font-normal">Diff</th>
-				<th class="px-3 py-2 font-normal">Prefix</th>
-				<th class="px-3 py-2 font-normal">Next Hop</th>
-				<th class="px-3 py-2 text-right font-normal">Metric</th>
-				<th class="px-3 py-2 text-right font-normal">LocPrf</th>
-				<th class="px-3 py-2 font-normal">AS Path</th>
-				<th class="px-3 py-2 font-normal">Peer</th>
-				<th class="px-3 py-2 font-normal">Communities</th>
+				<th class="w-8 px-2 py-2 tracking-wider uppercase" aria-label="Best path"></th>
+				<th class="w-6 px-2 py-2 font-normal tracking-wider uppercase">Diff</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Prefix</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Next-hop</th>
+				<th class="px-3 py-2 text-right font-normal tracking-wider uppercase">MED</th>
+				<th class="px-3 py-2 text-right font-normal tracking-wider uppercase">LocPref</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">AS-path</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Peer</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Communities</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -259,9 +241,7 @@
 								<span class="line-through opacity-50" title="Lost best path">▼</span>
 							{/if}
 						{:else if row?.best}
-							<span title="Best path">
-								<Check size={14} class="mt-0.5 text-(--color-success)" />
-							</span>
+							<span style="color: var(--color-success);" title="Best path">▸</span>
 						{/if}
 					</td>
 					<td class="px-2 py-1.5 align-top font-bold">

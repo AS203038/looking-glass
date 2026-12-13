@@ -3,7 +3,7 @@ import { get } from 'svelte/store';
 import { fromJson } from '@bufbuild/protobuf';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import type { ExecResult } from './query';
-import { clearHistory, deleteHistoryEntry, history, pushHistory } from './history';
+import { clearHistory, deleteHistoryEntry, history, pushHistory, restoreHistory } from './history';
 
 const makeRouter = (id: number, name: string) =>
 	fromJson(Pb.RouterSchema, { id: String(id), name, location: 'ams' });
@@ -69,17 +69,21 @@ describe('history store', () => {
 		expect(get(history).length).toBe(2);
 	});
 
-	it('supports deleting individual entries and clearing history', () => {
+	it('supports deleting individual entries, clearing history, and restoring snapshots', () => {
 		const rt = makeRouter(1, 'rt-1');
 		pushHistory('ping', '1.1.1.1', [rt], { '1': makeResult() });
 		pushHistory('ping', '8.8.8.8', [rt], { '1': makeResult({ queryParameter: '8.8.8.8' }) });
 		const entries = get(history);
 		expect(entries).toHaveLength(2);
 
+		const snapshot = [...entries];
 		deleteHistoryEntry(entries[0].id);
 		expect(get(history)).toHaveLength(1);
 		clearHistory();
 		expect(get(history)).toHaveLength(0);
+
+		restoreHistory(snapshot);
+		expect(get(history)).toHaveLength(2);
 	});
 
 	it('strips >1 MiB bytes and >2000 parsed rows before localStorage serialization while keeping in-memory entry intact', () => {

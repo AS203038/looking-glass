@@ -15,6 +15,7 @@
 	import ResultCard from './ResultCard.svelte';
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import Minimize2 from '@lucide/svelte/icons/minimize-2';
@@ -23,7 +24,7 @@
 	import X from '@lucide/svelte/icons/x';
 
 	let innerHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 992);
-	let handleHeight = $state(44);
+	let handleHeight = $state(40);
 	let errorsOnly = $state(false);
 	let layoutMode = $state<'grid' | 'tabs' | null>(null);
 	let activeRouterId = $state('');
@@ -75,34 +76,34 @@
 		ordered.length <= 1 ? 'grid' : (layoutMode ?? (ordered.length >= 4 ? 'tabs' : 'grid'))
 	);
 
-	$effect(() => {
-		if (ordered.length === 0) {
-			activeRouterId = '';
-			return;
-		}
-		if (!ordered.some((r) => r.routerId === activeRouterId)) {
-			activeRouterId = ordered[0].routerId;
-		}
-	});
-
-	const activeTabResult = $derived(
-		ordered.find((r) => r.routerId === activeRouterId) ?? ordered[0] ?? null
-	);
-
 	const displayedResults = $derived(
 		errorsOnly ? ordered.filter((r) => r.status === 'error') : ordered
 	);
 
+	$effect(() => {
+		if (displayedResults.length === 0) {
+			activeRouterId = '';
+			return;
+		}
+		if (!displayedResults.some((r) => r.routerId === activeRouterId)) {
+			activeRouterId = displayedResults[0].routerId;
+		}
+	});
+
+	const activeTabResult = $derived(
+		displayedResults.find((r) => r.routerId === activeRouterId) ?? displayedResults[0] ?? null
+	);
+
 	function onTabKeyDown(e: KeyboardEvent, idx: number) {
-		if (ordered.length <= 1) return;
+		if (displayedResults.length <= 1) return;
 		if (e.key === 'ArrowRight') {
 			e.preventDefault();
-			const next = ordered[(idx + 1) % ordered.length];
+			const next = displayedResults[(idx + 1) % displayedResults.length];
 			activeRouterId = next.routerId;
 			document.getElementById(`lg-tab-${next.routerId}`)?.focus();
 		} else if (e.key === 'ArrowLeft') {
 			e.preventDefault();
-			const prev = ordered[(idx - 1 + ordered.length) % ordered.length];
+			const prev = displayedResults[(idx - 1 + displayedResults.length) % displayedResults.length];
 			activeRouterId = prev.routerId;
 			document.getElementById(`lg-tab-${prev.routerId}`)?.focus();
 		}
@@ -126,7 +127,7 @@
 
 	const maxPx = $derived(maxHeight(innerHeight, $dockHeight));
 	const halfPx = $derived(Math.max(200, maxPx / 2));
-	const peekPx = $derived(handleHeight || 44);
+	const peekPx = $derived(handleHeight || 40);
 
 	const currentHeightPx = $derived.by(() => {
 		if (dragging) return dragHeightPx;
@@ -243,19 +244,18 @@
 			tabindex="-1"
 			aria-label="Results controls"
 			bind:offsetHeight={handleHeight}
-			class="relative flex h-11 shrink-0 cursor-row-resize items-center gap-2 border-b px-4 select-none sm:h-9 sm:px-6"
+			class="relative flex h-10 shrink-0 cursor-row-resize items-center gap-2 border-b px-4 select-none sm:h-9 sm:px-6"
 			style="border-color: var(--color-border); touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none;"
 			onpointerdown={onHandlePointerDown}
 			onpointermove={onHandlePointerMove}
 			onpointerup={endDrag}
 			onpointercancel={endDrag}
-			oncontextmenu={(e) => e.preventDefault()}
 		>
-			<span
-				class="pointer-events-none absolute top-1.5 left-1/2 h-1.5 w-12 -translate-x-1/2 rounded-full sm:top-1 sm:h-1 sm:w-10"
-				style="background-color: var(--color-overlay); opacity: 0.5;"
+			<GripHorizontal
+				size={14}
+				class="hidden shrink-0 opacity-40 sm:inline-block"
 				aria-hidden="true"
-			></span>
+			/>
 
 			<button
 				type="button"
@@ -290,20 +290,20 @@
 
 			<span class="ml-auto flex shrink-0 items-center gap-1.5" aria-live="polite">
 				{#if counts.running > 0}
-					<span class="lg-badge lg-badge-info">{counts.running} running</span>
+					<span class="lg-badge lg-badge-info lg-badge-sm">{counts.running} running</span>
 				{/if}
-				{#if counts.done > 0}
-					<span class="lg-badge lg-badge-success">{counts.done} done</span>
+				{#if counts.done > 0 && (counts.running > 0 || counts.error > 0)}
+					<span class="lg-badge lg-badge-success lg-badge-sm">{counts.done} done</span>
 				{/if}
 				{#if counts.error > 0}
-					<span class="lg-badge lg-badge-danger">{counts.error} failed</span>
+					<span class="lg-badge lg-badge-danger lg-badge-sm">{counts.error} failed</span>
 				{/if}
 			</span>
 
 			{#if ordered.length > 1}
 				<button
 					type="button"
-					class="lg-btn lg-btn-ghost h-8 shrink-0 !px-2 text-xs sm:h-7"
+					class="lg-btn lg-btn-ghost lg-btn-sm shrink-0"
 					aria-label={effectiveLayout === 'tabs' ? 'Switch to grid view' : 'Switch to tabbed view'}
 					title={effectiveLayout === 'tabs'
 						? 'Show all routers in grid'
@@ -327,7 +327,7 @@
 			{#if $lastRun}
 				<button
 					type="button"
-					class="lg-btn lg-btn-ghost h-8 shrink-0 !px-2 text-xs sm:h-7"
+					class="lg-btn lg-btn-ghost lg-btn-sm shrink-0"
 					aria-label="Re-run query"
 					title="Re-run query (captures a new snapshot to compare)"
 					disabled={$isRunning}
@@ -344,7 +344,7 @@
 
 			<button
 				type="button"
-				class="lg-btn lg-btn-ghost h-8 w-8 shrink-0 !p-0 sm:h-7 sm:w-7"
+				class="lg-btn lg-btn-ghost lg-btn-icon-sm shrink-0"
 				aria-label={$sheetState === 'full' ? 'Restore half height' : 'Maximize results panel'}
 				title={$sheetState === 'full' ? 'Restore half height' : 'Maximize results panel'}
 				onpointerdown={(e) => e.stopPropagation()}
@@ -362,7 +362,7 @@
 
 			<button
 				type="button"
-				class="lg-btn lg-btn-ghost h-8 w-8 shrink-0 !p-0 sm:h-7 sm:w-7"
+				class="lg-btn lg-btn-ghost lg-btn-icon-sm shrink-0"
 				aria-label="Dismiss results panel"
 				title="Dismiss"
 				onpointerdown={(e) => e.stopPropagation()}
@@ -378,42 +378,55 @@
 		{#if $sheetState === 'half' || $sheetState === 'full' || dragging}
 			<div
 				id="lg-results-body"
-				class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 sm:px-6"
+				class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-2.5 sm:px-5 sm:py-3"
 				style="overscroll-behavior: contain; --sheet-body-height: {currentHeightPx - peekPx}px;"
 			>
 				{#if ordered.length > 1}
 					{#if effectiveLayout === 'tabs'}
 						<div
-							class="flex shrink-0 flex-wrap items-center gap-1.5"
-							role="tablist"
-							aria-label="Router results"
+							class="flex shrink-0 items-center justify-between gap-2 border-b"
+							style="border-color: var(--color-border);"
 						>
-							{#each ordered as r, idx (r.routerId)}
-								{@const active = activeTabResult?.routerId === r.routerId}
+							<div
+								class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+								role="tablist"
+								aria-label="Router results"
+								style="scrollbar-width: none;"
+							>
+								{#each displayedResults as r, idx (r.routerId)}
+									{@const active = activeTabResult?.routerId === r.routerId}
+									<button
+										id={`lg-tab-${r.routerId}`}
+										type="button"
+										role="tab"
+										aria-selected={active}
+										tabindex={active ? 0 : -1}
+										class="lg-tab"
+										onclick={() => (activeRouterId = r.routerId)}
+										onkeydown={(e) => onTabKeyDown(e, idx)}
+									>
+										<span
+											class="lg-status-dot {r.status === 'running' ? 'animate-pulse' : ''}"
+											style="background-color: {statusDotColor(r)};"
+											aria-hidden="true"
+										></span>
+										<span>{r.routerName}</span>
+									</button>
+								{/each}
+							</div>
+							{#if counts.error > 0}
 								<button
-									id={`lg-tab-${r.routerId}`}
 									type="button"
-									role="tab"
-									aria-selected={active}
-									tabindex={active ? 0 : -1}
-									class="lg-badge gap-1.5 transition-colors"
-									style={active
-										? 'border-color: var(--color-accent); background-color: color-mix(in oklab, var(--color-accent) 16%, transparent); color: var(--color-fg);'
-										: ''}
-									onclick={() => (activeRouterId = r.routerId)}
-									onkeydown={(e) => onTabKeyDown(e, idx)}
+									class="lg-chip lg-chip-danger mb-1 shrink-0 py-0.5 text-[11px]"
+									aria-pressed={errorsOnly}
+									onclick={() => (errorsOnly = !errorsOnly)}
 								>
-									<span
-										class="h-1.5 w-1.5 rounded-full {r.status === 'running' ? 'animate-pulse' : ''}"
-										style="background-color: {statusDotColor(r)};"
-										aria-hidden="true"
-									></span>
-									<span>{r.routerName}</span>
+									Errors only ({counts.error})
 								</button>
-							{/each}
+							{/if}
 						</div>
 						{#if activeTabResult}
-							<ResultCard result={activeTabResult} fillHeight={true} />
+							<ResultCard result={activeTabResult} fillHeight={true} compactHeader={true} />
 						{/if}
 					{:else}
 						<div
@@ -424,12 +437,12 @@
 							{#each ordered as r (r.routerId)}
 								<button
 									type="button"
-									class="lg-badge gap-1.5 transition-colors hover:bg-(--color-surface)"
+									class="lg-chip py-0.5 text-[11px]"
 									onclick={() => jumpToCard(r.routerId)}
 									title={`Jump to ${r.routerName}`}
 								>
 									<span
-										class="h-1.5 w-1.5 rounded-full {r.status === 'running' ? 'animate-pulse' : ''}"
+										class="lg-status-dot {r.status === 'running' ? 'animate-pulse' : ''}"
 										style="background-color: {statusDotColor(r)};"
 										aria-hidden="true"
 									></span>
@@ -439,10 +452,7 @@
 							{#if counts.error > 0}
 								<button
 									type="button"
-									class="lg-btn ml-auto h-6 !px-2 text-[11px] {errorsOnly
-										? 'lg-btn-outline'
-										: 'lg-btn-ghost'}"
-									style={errorsOnly ? 'color: var(--color-danger);' : ''}
+									class="lg-chip lg-chip-danger ml-auto py-0.5 text-[11px]"
 									aria-pressed={errorsOnly}
 									onclick={() => (errorsOnly = !errorsOnly)}
 								>
@@ -463,7 +473,7 @@
 				{:else}
 					<div class="flex min-h-0 w-full flex-1 flex-col">
 						{#each displayedResults as r (r.routerId)}
-							<ResultCard result={r} singleRouter={true} fillHeight={true} />
+							<ResultCard result={r} singleRouter={true} fillHeight={true} compactHeader={true} />
 						{/each}
 					</div>
 				{/if}

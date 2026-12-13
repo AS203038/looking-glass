@@ -179,5 +179,20 @@ describe('ResultsSheet', () => {
 		await fireEvent.click(fraTab);
 		expect(fraTab.getAttribute('aria-selected')).toBe('true');
 		expect(queryByText('timeout')).toBeTruthy();
+
+		// Errors only works in Tabs mode too
+		await fireEvent.click(getByRole('button', { name: /Errors only \(1\)/i }));
+		expect(queryByText('ams-01')).toBeNull();
+		expect(getByRole('tab', { name: 'fra-01' })).toBeTruthy();
+	});
+
+	it('consolidates download and JSON export into a portaled Export menu when structured output exists', async () => {
+		const { findByRole, getByRole } = render(ResultsSheet);
+		const exportBtn = getByRole('button', { name: /Export/i });
+		await fireEvent.click(exportBtn);
+		const menu = await findByRole('menu', { name: 'Export options' });
+		expect(menu.parentElement).toBe(document.body);
+		expect(menu.textContent).toContain('Download .txt');
+		expect(menu.textContent).toContain('Export .json');
 	});
 });

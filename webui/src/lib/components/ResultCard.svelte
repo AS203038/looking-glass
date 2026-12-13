@@ -22,19 +22,18 @@
 	import RawDiffView from './result/RawDiffView.svelte';
 	import StructuredView from './result/StructuredView.svelte';
 	import CircleX from '@lucide/svelte/icons/circle-x';
-	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Clock from '@lucide/svelte/icons/clock';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Square from '@lucide/svelte/icons/square';
-	import X from '@lucide/svelte/icons/x';
 
 	interface Props {
 		result: ExecResult;
 		singleRouter?: boolean;
 		fillHeight?: boolean;
+		compactHeader?: boolean;
 	}
-	let { result, singleRouter = false, fillHeight = false }: Props = $props();
+	let { result, singleRouter = false, fillHeight = false, compactHeader = false }: Props = $props();
 
 	const WINDOW_STEP = 500;
 	const decoder = new TextDecoder('utf-8', { fatal: false });
@@ -124,6 +123,11 @@
 		void compareEntryId;
 		windowLimit = WINDOW_STEP;
 	});
+
+	function handleCompareChange(entryId: string) {
+		compareEntryId = entryId;
+		search = '';
+	}
 
 	function decode(bytes: Uint8Array | null | undefined): string {
 		if (!bytes) return '';
@@ -247,6 +251,16 @@
 		if (!result.parsed) return;
 		triggerDownload(formatParsedAsJsonBlob(result.parsed), 'json');
 	}
+
+	const durationText = $derived(result.durationMs != null ? formatDuration(result.durationMs) : '');
+
+	const awaitingFirstBytes = $derived(
+		result.status === 'pending' ||
+			(result.status === 'running' &&
+				result.parsed == null &&
+				((result.bytes?.byteLength ?? 0) === 0 || looksLikeJSON(result.bytes)))
+	);
+	const fatalError = $derived(result.status === 'error' && !hasPartialData);
 </script>
 
 <article
@@ -255,155 +269,114 @@
 	style={fillHeight ? undefined : 'max-height: calc(var(--sheet-body-height) - 2rem);'}
 	in:fade={{ duration: transitionDuration(150) }}
 >
-	<header
-		class="flex flex-wrap items-center gap-2 border-b px-4 py-3"
-		style="border-color: var(--color-border);"
-	>
-		<div class="flex min-w-0 flex-1 flex-col">
-			<span class="truncate text-sm font-semibold">{result.routerName}</span>
-			{#if result.routerLocation}
-				<span class="flex items-center gap-1 text-xs" style="color: var(--color-fg-muted);">
-					<MapPin size={11} class="opacity-60" />
-					<span class="capitalize">{result.routerLocation}</span>
-				</span>
-			{/if}
-		</div>
-
-		{#if result.status === 'pending'}
-			<span class="lg-badge">queued</span>
-		{:else if result.status === 'running'}
-			<span class="lg-badge lg-badge-info gap-1.5">
-				<span class="h-1.5 w-1.5 animate-pulse rounded-full" style="background-color: currentColor;"
-				></span>
-				{#if result.retryAttempt > 0}
-					retrying (#{result.retryAttempt})…
+	{#if awaitingFirstBytes || fatalError}
+		<header
+			class="flex flex-wrap items-center gap-2 border-b px-3 py-2"
+			style="border-color: var(--color-border);"
+		>
+			<div class="flex min-w-0 items-center gap-2">
+				{#if result.status === 'pending'}
+					<span class="lg-badge lg-badge-sm">queued</span>
+				{:else if result.status === 'running'}
+					<span class="lg-badge lg-badge-info lg-badge-sm gap-1">
+						<span
+							class="h-1.5 w-1.5 animate-pulse rounded-full"
+							style="background-color: currentColor;"
+						></span>
+						{#if result.retryAttempt > 0}
+							retrying (#{result.retryAttempt})…
+						{:else}
+							streaming
+							{#if elapsedSec > 0}
+								<span class="font-mono opacity-80">· {elapsedSec}s</span>
+							{/if}
+						{/if}
+					</span>
+				{:else if result.errorKind === 'timeout'}
+					<span class="lg-badge lg-badge-warning lg-badge-sm">
+						<Clock size={10} />
+						timed out
+					</span>
+				{:else if result.errorKind === 'canceled'}
+					<span class="lg-badge lg-badge-sm">stopped</span>
 				{:else}
-					streaming…
-					{#if liveCountLabel}
-						<span class="font-mono">· {liveCountLabel}</span>
-					{/if}
-					{#if elapsedSec > 0}
-						<span class="font-mono opacity-80">· {elapsedSec}s</span>
-					{/if}
+					<span class="lg-badge lg-badge-danger lg-badge-sm">
+						<CircleX size={10} />
+						error
+					</span>
 				{/if}
-			</span>
-			{#if !singleRouter}
-				<button
-					type="button"
-					class="lg-btn lg-btn-ghost h-6 !px-1.5 text-[11px]"
-					style="color: var(--color-danger);"
-					aria-label="Stop {result.routerName}"
-					title="Stop streaming from {result.routerName}"
-					onclick={() => cancelRouter(result.routerId)}
-				>
-					<Square size={10} />
-					Stop
-				</button>
-			{/if}
-		{:else if result.status === 'done'}
-			<span class="lg-badge lg-badge-success">
-				<CircleCheck size={12} />
-				done
-			</span>
-		{:else if result.errorKind === 'timeout'}
-			<span class="lg-badge lg-badge-warning">
-				<Clock size={12} />
-				timed out{result.partial ? ' (partial)' : ''}
-			</span>
-		{:else if result.errorKind === 'canceled'}
-			<span class="lg-badge">
-				stopped{result.partial ? ' (partial)' : ''}
-			</span>
-		{:else}
-			<span class="lg-badge lg-badge-danger">
-				<CircleX size={12} />
-				error{result.partial ? ' (partial)' : ''}
-			</span>
-		{/if}
 
-		<div class="ml-auto flex items-center gap-2">
-			{#if pastRuns.length > 0}
-				<div class="flex items-center gap-1">
-					<select
-						class="lg-input h-7 min-w-[100px] px-2 py-1 text-xs"
-						style="background-color: var(--color-bg-inset);"
-						aria-label="Compare with previous run"
-						value={compareEntryId}
-						onchange={(e) => (compareEntryId = e.currentTarget.value)}
+				<span class="truncate font-semibold {compactHeader ? 'text-xs' : 'text-sm'}">
+					{result.routerName}
+				</span>
+
+				{#if result.routerLocation}
+					<span
+						class="hidden items-center gap-0.5 text-[11px] capitalize sm:inline-flex"
+						style="color: var(--color-fg-subtle);"
 					>
-						<option value="">Compare…</option>
-						{#each pastRuns as past (past.entryId)}
-							<option value={past.entryId}>vs {relativeTime(past.timestamp, $now)}</option>
-						{/each}
-					</select>
-					{#if compareEntryId}
-						<button
-							type="button"
-							class="lg-btn lg-btn-ghost h-7 w-7 shrink-0 !p-0"
-							aria-label="Exit comparison mode"
-							title="Exit comparison mode"
-							onclick={() => (compareEntryId = '')}
-						>
-							<X size={13} />
-						</button>
-					{/if}
-				</div>
-			{/if}
+						<MapPin size={10} class="opacity-60" />
+						{result.routerLocation}
+					</span>
+				{/if}
+			</div>
 
-			{#if result.cached}
-				<span
-					class="lg-badge lg-badge-info tracking-wider uppercase"
-					style="font-size: 9px; padding: 0.125rem 0.375rem; height: max-content;"
-				>
-					Cached
-				</span>
-			{/if}
+			<div class="ml-auto flex items-center gap-2">
+				{#if result.timestamp}
+					<time
+						class="hidden font-mono text-[11px] sm:inline"
+						style="color: var(--color-fg-subtle);"
+						datetime={isoTime(result.timestamp)}
+						title={absoluteTime(result.timestamp)}
+					>
+						{relativeTime(result.timestamp, $now)}
+					</time>
+				{/if}
 
-			{#if result.timestamp}
-				<time
-					class="flex items-center gap-1 font-mono text-xs"
-					style="color: var(--color-fg-subtle);"
-					datetime={isoTime(result.timestamp)}
-					title={absoluteTime(result.timestamp)}
-				>
-					<Clock size={11} class="opacity-60" />
-					{relativeTime(result.timestamp, $now)}
-				</time>
-			{/if}
+				{#if result.durationMs != null}
+					<span
+						class="font-mono text-[11px]"
+						style="color: var(--color-fg-subtle);"
+						title="Query duration"
+					>
+						· {formatDuration(result.durationMs)}
+					</span>
+				{/if}
 
-			{#if result.durationMs != null}
-				<span
-					class="font-mono text-[11px]"
-					style="color: var(--color-fg-subtle);"
-					title="Query duration"
-				>
-					· {formatDuration(result.durationMs)}
-				</span>
-			{/if}
+				{#if !singleRouter && result.status === 'running'}
+					<button
+						type="button"
+						class="lg-btn lg-btn-ghost lg-btn-xs"
+						style="color: var(--color-danger);"
+						aria-label="Stop {result.routerName}"
+						title="Stop streaming from {result.routerName}"
+						onclick={() => cancelRouter(result.routerId)}
+					>
+						<Square size={10} />
+						Stop
+					</button>
+				{:else if !singleRouter && result.status === 'error'}
+					<button
+						type="button"
+						class="lg-btn lg-btn-ghost lg-btn-icon-sm"
+						aria-label={`Re-run ${result.routerName}`}
+						title={`Re-run query on ${result.routerName}`}
+						onclick={() => void rerunRouter(result.routerId)}
+					>
+						<RotateCcw size={12} />
+					</button>
+				{/if}
+			</div>
+		</header>
 
-			{#if !singleRouter && (result.status === 'done' || result.status === 'error')}
-				<button
-					type="button"
-					class="lg-btn lg-btn-ghost h-6 w-6 !p-0"
-					aria-label={`Re-run ${result.routerName}`}
-					title={`Re-run query on ${result.routerName}`}
-					onclick={() => void rerunRouter(result.routerId)}
-				>
-					<RotateCcw size={12} />
-				</button>
-			{/if}
-		</div>
-	</header>
-
-	{#if result.status === 'pending' || (result.status === 'running' && result.parsed == null && ((result.bytes?.byteLength ?? 0) === 0 || looksLikeJSON(result.bytes)))}
-		<div class="flex justify-center p-8">
-			<Loader
-				label={result.retryAttempt > 0 ? `retrying (${result.retryAttempt})` : result.status}
-				size="sm"
-			/>
-		</div>
-	{:else if result.status === 'error' && !hasPartialData}
-		{#if result.errorKind === 'timeout'}
+		{#if awaitingFirstBytes}
+			<div class="flex justify-center p-8">
+				<Loader
+					label={result.retryAttempt > 0 ? `retrying (${result.retryAttempt})` : result.status}
+					size="sm"
+				/>
+			</div>
+		{:else if result.errorKind === 'timeout'}
 			<div
 				class="flex items-start gap-2 p-4 text-sm"
 				style="color: var(--color-warning); background-color: color-mix(in oklab, var(--color-warning) 10%, transparent);"
@@ -421,21 +394,25 @@
 			</div>
 		{/if}
 	{:else}
-		{#if result.status === 'error' && hasPartialData}
-			<div
-				class="flex items-start gap-2 border-b px-3 py-2 text-xs"
-				style={result.errorKind === 'error'
-					? 'border-color: var(--color-border); color: var(--color-danger); background-color: color-mix(in oklab, var(--color-danger) 8%, transparent);'
-					: 'border-color: var(--color-border); color: var(--color-warning); background-color: color-mix(in oklab, var(--color-warning) 10%, transparent);'}
-			>
-				<Clock size={14} class="mt-0.5 shrink-0" />
-				<span class="font-mono break-words whitespace-pre-wrap">
-					{result.error} — showing partial results
-				</span>
-			</div>
-		{/if}
-
 		<ResultToolbar
+			routerName={result.routerName}
+			routerLocation={result.routerLocation}
+			status={result.status}
+			errorKind={result.errorKind}
+			partial={result.partial}
+			retryAttempt={result.retryAttempt}
+			{liveCountLabel}
+			{elapsedSec}
+			cached={result.cached}
+			timestamp={result.timestamp}
+			{durationText}
+			{singleRouter}
+			{compactHeader}
+			{pastRuns}
+			{compareEntryId}
+			onCompareChange={handleCompareChange}
+			onCancelRouter={() => cancelRouter(result.routerId)}
+			onRerunRouter={() => void rerunRouter(result.routerId)}
 			comparing={compareWith !== null}
 			{canStructured}
 			compareHasParsed={compareWith?.parsed != null}
@@ -455,6 +432,20 @@
 			onDownload={downloadTxt}
 			onDownloadJson={downloadJson}
 		/>
+
+		{#if result.status === 'error' && hasPartialData}
+			<div
+				class="flex items-start gap-2 border-b px-3 py-1.5 text-xs"
+				style={result.errorKind === 'error'
+					? 'border-color: var(--color-border); color: var(--color-danger); background-color: color-mix(in oklab, var(--color-danger) 8%, transparent);'
+					: 'border-color: var(--color-border); color: var(--color-warning); background-color: color-mix(in oklab, var(--color-warning) 10%, transparent);'}
+			>
+				<Clock size={13} class="mt-0.5 shrink-0" />
+				<span class="font-mono break-words whitespace-pre-wrap">
+					{result.error} — showing partial results
+				</span>
+			</div>
+		{/if}
 
 		{#if compareWith}
 			{#if diffViewMode === 'diff'}

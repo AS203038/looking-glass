@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
 	import { transitionDuration } from '$lib/motion';
+	import { focusTrap } from '$lib/focusTrap';
 	import X from '@lucide/svelte/icons/x';
 	import Keyboard from '@lucide/svelte/icons/keyboard';
 
@@ -32,7 +33,9 @@
 		{ keys: ['⌘K', 'Ctrl+K'], desc: 'Focus command parameter input' },
 		{ keys: ['⌘↵', 'Ctrl+↵'], desc: 'Execute selected query' },
 		{ keys: ['H'], desc: 'Toggle query history drawer' },
+		{ keys: ['←', '→'], desc: 'Switch router tabs in results sheet' },
 		{ keys: ['↑', '↓'], desc: 'Resize results sheet (when header focused)' },
+		{ keys: ['Shift+Click'], desc: 'Execute table pivot immediately' },
 		{ keys: ['Esc'], desc: 'Close modal/drawer or collapse results sheet' },
 		{ keys: ['?'], desc: 'Toggle this shortcuts help dialog' }
 	] as const;
@@ -49,6 +52,7 @@
 
 {#if open}
 	<div
+		use:focusTrap={open}
 		class="fixed inset-0 z-50 flex items-center justify-center p-4"
 		role="dialog"
 		aria-modal="true"
@@ -77,7 +81,7 @@
 				<button
 					bind:this={closeBtnEl}
 					type="button"
-					class="lg-btn lg-btn-ghost ml-auto h-8 w-8 !p-0"
+					class="lg-btn lg-btn-ghost lg-btn-icon-sm ml-auto"
 					aria-label="Close keyboard shortcuts"
 					onclick={onClose}
 				>

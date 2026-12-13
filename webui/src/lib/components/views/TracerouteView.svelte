@@ -143,7 +143,8 @@
 									{#if branch.asn > 0}
 										<button
 											type="button"
-											class="lg-badge !px-1.5 !py-0 text-[10px] hover:underline"
+											class="rounded px-1.5 py-0 text-[10px] hover:underline"
+											style="background-color: var(--color-surface); color: var(--color-fg-muted);"
 											title={`Pivot: bgp_aspath_regex _${branch.asn}_ (Shift+Click to run)`}
 											onclick={(e) =>
 												pivotQuery({

@@ -29,7 +29,7 @@
 				: 'var(--color-success)'
 	);
 
-	const showRangeBar = $derived(stats.rttMaxMs > 0 && stats.rttMaxMs >= stats.rttMinMs);
+	const showRangeBar = $derived(stats.rttMaxMs > stats.rttMinMs);
 
 	const avgMarkerPct = $derived.by(() => {
 		const span = stats.rttMaxMs - stats.rttMinMs;

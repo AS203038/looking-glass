@@ -99,7 +99,7 @@
 </script>
 
 <div
-	class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 font-mono text-xs"
+	class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 font-mono text-xs"
 	style="border-color: var(--color-border); color: var(--color-fg-muted);"
 >
 	<div class="flex items-center gap-3">
@@ -109,40 +109,33 @@
 		{#if summary.routerId}
 			<span>router-id <span style="color: var(--color-fg);">{summary.routerId}</span></span>
 		{/if}
+		{#if searchQuery || stateFilter !== 'all'}
+			<span>{rows.length}/{allPeers.length} shown</span>
+		{/if}
 	</div>
 	<div class="ml-auto flex flex-wrap items-center gap-2">
 		{#if allPeers.length > 0}
-			<div
-				class="inline-flex overflow-hidden rounded-md border"
-				style="border-color: var(--color-border);"
-				role="group"
-				aria-label="Filter peers by state"
-			>
+			<div class="lg-segmented" role="group" aria-label="Filter peers by state">
 				<button
 					type="button"
-					class="px-2 py-0.5 text-[11px]"
-					class:font-semibold={stateFilter === 'all'}
-					style:background-color={stateFilter === 'all' ? 'var(--color-bg-inset)' : 'transparent'}
+					class="lg-segmented-btn text-[11px]"
+					data-active={stateFilter === 'all'}
 					onclick={() => (stateFilter = 'all')}
 				>
 					All ({allPeers.length})
 				</button>
 				<button
 					type="button"
-					class="px-2 py-0.5 text-[11px]"
-					class:font-semibold={stateFilter === 'established'}
-					style:background-color={stateFilter === 'established'
-						? 'var(--color-bg-inset)'
-						: 'transparent'}
+					class="lg-segmented-btn text-[11px]"
+					data-active={stateFilter === 'established'}
 					onclick={() => (stateFilter = 'established')}
 				>
 					Established ({establishedCount})
 				</button>
 				<button
 					type="button"
-					class="px-2 py-0.5 text-[11px]"
-					class:font-semibold={stateFilter === 'down'}
-					style:background-color={stateFilter === 'down' ? 'var(--color-bg-inset)' : 'transparent'}
+					class="lg-segmented-btn text-[11px]"
+					data-active={stateFilter === 'down'}
 					onclick={() => (stateFilter = 'down')}
 				>
 					Down ({downCount})
@@ -159,7 +152,7 @@
 				placeholder="Search ASN, IP, Desc…"
 				aria-label="Filter BGP peers"
 				bind:value={searchQuery}
-				class="lg-input w-52 !py-1 !pl-8 font-mono text-xs"
+				class="lg-input h-7 w-48 py-0.5 pl-8 font-mono text-xs"
 			/>
 		</div>
 	</div>
@@ -251,7 +244,11 @@
 			{#each rows as p, i (i)}
 				<tr class="lg-table-row border-t" style="border-color: var(--color-border);">
 					{#if hasDescriptions}
-						<td class="px-3 py-1.5 whitespace-nowrap" style="color: var(--color-fg-subtle);">
+						<td
+							class="max-w-[16rem] truncate px-3 py-1.5 whitespace-nowrap"
+							style="color: var(--color-fg-subtle);"
+							title={p.description || undefined}
+						>
 							{p.description || '—'}
 						</td>
 					{/if}
@@ -284,7 +281,11 @@
 						{p.addressFamily?.replace('-unicast', '') ?? '—'}
 					</td>
 					<td class="px-3 py-1.5">
-						<span class="lg-badge {bgpStateBadgeClass(p.state)} !px-1.5 !py-0 text-[10px]">
+						<span
+							class="lg-badge {bgpStateBadgeClass(p.state)} {isPeerEstablished(p.state)
+								? 'lg-badge-quiet'
+								: ''} lg-badge-sm"
+						>
 							{p.state}
 						</span>
 						{#if p.stateDetail}
@@ -303,14 +304,4 @@
 			{/each}
 		</tbody>
 	</table>
-</div>
-<div
-	class="border-t px-4 py-2 font-mono text-xs"
-	style="border-color: var(--color-border); color: var(--color-fg-muted);"
->
-	{#if searchQuery || stateFilter !== 'all'}
-		Showing {rows.length} of {allPeers.length} peers (filtered)
-	{:else}
-		{rows.length} peer{rows.length === 1 ? '' : 's'}
-	{/if}
 </div>

@@ -30,6 +30,9 @@ export const userPreferredState = writable<SheetState>(readPersistedState() ?? '
 /** Live dock height in pixels, fed by a ResizeObserver in CommandDock. */
 export const dockHeight = writable<number>(DEFAULT_DOCK_HEIGHT);
 
+/** Whether the CommandDock is temporarily expanded while the sheet is in full mode. */
+export const dockExpandedInFull = writable<boolean>(false);
+
 if (browser) {
 	userPreferredState.subscribe((s) => {
 		try {
@@ -53,9 +56,22 @@ export function toggleSheet() {
 /** Sets the sheet state explicitly. */
 export function setSheetState(state: SheetState) {
 	sheetState.set(state);
+	if (state === 'full') {
+		dockExpandedInFull.set(false);
+	}
 	if (state === 'half' || state === 'full') {
 		userPreferredState.set(state);
 	}
+}
+
+/** Expands the CommandDock while the sheet is maximized. */
+export function expandDock() {
+	dockExpandedInFull.set(true);
+}
+
+/** Collapses the CommandDock back into its slim summary bar while the sheet is maximized. */
+export function collapseDock() {
+	dockExpandedInFull.set(false);
 }
 
 /** Sets the sheet state to peek. */
@@ -71,7 +87,11 @@ export function hideSheet() {
 /** Called by run() to expand the sheet to preferred state. */
 export function onRunStarted() {
 	const pref = get(userPreferredState);
-	sheetState.set(pref === 'hidden' || pref === 'peek' ? 'half' : pref);
+	const next = pref === 'hidden' || pref === 'peek' ? 'half' : pref;
+	if (next === 'full') {
+		dockExpandedInFull.set(false);
+	}
+	sheetState.set(next);
 }
 
 /** Returns the maximum height the sheet can occupy. */

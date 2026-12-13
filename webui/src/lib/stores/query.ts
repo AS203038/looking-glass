@@ -8,7 +8,7 @@ import {
 	selectedRouters,
 	selectMany
 } from './routers';
-import { onRunStarted } from './sheet';
+import { expandDock, onRunStarted } from './sheet';
 import { pushHistory, type HistoryEntry } from './history';
 import { pushToast } from '$lib/toast';
 
@@ -1349,6 +1349,7 @@ export function pivotQuery(opts: {
 		void run(opts.command, opts.parameter);
 		return;
 	}
+	expandDock();
 	if (typeof document !== 'undefined') {
 		requestAnimationFrame(() => {
 			if (opts.command === 'bgp_peer_routes') {
@@ -1363,6 +1364,7 @@ export function pivotQuery(opts: {
 		kind: 'info',
 		title: 'Query ready',
 		message: `${opts.command} ${opts.parameter}`.trim(),
+		dedupeKey: 'pivot-ready',
 		action: hasSelection
 			? {
 					label: 'Run',

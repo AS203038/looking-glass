@@ -207,3 +207,8 @@ export function deleteHistoryEntry(id: string) {
 export function clearHistory() {
 	history.set([]);
 }
+
+/** Restores a full history snapshot (for example, after undoing Clear all). */
+export function restoreHistory(entries: HistoryEntry[]) {
+	history.set(entries);
+}

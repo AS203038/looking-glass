@@ -55,7 +55,7 @@
 	>
 		<div class="flex h-full min-w-0 flex-col bg-(--color-bg)">
 			<div
-				class="shrink-0 border-b px-3 py-1.5 text-[10px] font-semibold tracking-wider uppercase"
+				class="shrink-0 border-b px-3 py-1 text-[10px] font-semibold tracking-wider uppercase"
 				style="background-color: var(--color-surface); border-color: var(--color-border); color: var(--color-fg-muted);"
 			>
 				Older
@@ -83,7 +83,7 @@
 		</div>
 		<div class="flex h-full min-w-0 flex-col bg-(--color-bg)">
 			<div
-				class="shrink-0 border-b px-3 py-1.5 text-[10px] font-semibold tracking-wider uppercase"
+				class="shrink-0 border-b px-3 py-1 text-[10px] font-semibold tracking-wider uppercase"
 				style="background-color: var(--color-surface); border-color: var(--color-border); color: var(--color-fg-muted);"
 			>
 				Newer

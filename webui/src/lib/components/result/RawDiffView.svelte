@@ -88,32 +88,22 @@
 	</div>
 {:else}
 	<div
-		class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
+		class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 font-mono text-xs"
 		style="border-color: var(--color-border); color: var(--color-fg-muted);"
 	>
-		<div class="flex flex-wrap items-center gap-2">
+		<div class="flex flex-wrap items-center gap-1.5">
 			<span>{filteredDiffLines.length} lines</span>
 			{#if diffCounts.added > 0}
-				<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">
-					+{diffCounts.added}
-				</span>
+				<span class="lg-badge lg-badge-success lg-badge-sm">+{diffCounts.added}</span>
 			{/if}
 			{#if diffCounts.removed > 0}
-				<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">
-					-{diffCounts.removed}
-				</span>
+				<span class="lg-badge lg-badge-danger lg-badge-sm">-{diffCounts.removed}</span>
 			{/if}
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
 			<button
 				type="button"
-				class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
-				class:font-semibold={changesOnly}
-				style="border-color: {changesOnly
-					? 'var(--color-accent)'
-					: 'var(--color-border)'}; background-color: {changesOnly
-					? 'color-mix(in oklab, var(--color-accent) 16%, transparent)'
-					: 'transparent'}; color: {changesOnly ? 'var(--color-accent)' : 'var(--color-fg-muted)'};"
+				class="lg-chip py-0.5 text-[11px]"
 				aria-pressed={changesOnly}
 				onclick={() => (changesOnly = !changesOnly)}
 			>
@@ -129,7 +119,7 @@
 					placeholder="Filter diff…"
 					aria-label="Filter diff lines"
 					bind:value={searchQuery}
-					class="lg-input w-44 !py-0.5 !pl-7 font-mono text-xs"
+					class="lg-input h-7 w-40 py-0.5 pl-7 font-mono text-xs"
 				/>
 			</div>
 		</div>

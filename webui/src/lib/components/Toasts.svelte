@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
 	import { toasts, dismissToast, type Toast } from '$lib/toast';
+	import { dockHeight } from '$lib/stores/sheet';
 	import { transitionDuration } from '$lib/motion';
 	import X from '@lucide/svelte/icons/x';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -21,37 +22,37 @@
 				return Info;
 		}
 	}
-	function badgeClassFor(kind: Toast['kind']) {
+
+	function iconColorFor(kind: Toast['kind']): string {
 		switch (kind) {
 			case 'error':
-				return 'lg-badge-danger';
+				return 'var(--color-danger)';
 			case 'warning':
-				return 'lg-badge-warning';
+				return 'var(--color-warning)';
 			case 'success':
-				return 'lg-badge-success';
+				return 'var(--color-success)';
 			case 'info':
 			default:
-				return 'lg-badge-info';
+				return 'var(--color-info)';
 		}
 	}
 </script>
 
 <div
-	class="pointer-events-none fixed top-16 right-4 z-50 flex w-full max-w-sm flex-col gap-2 sm:right-6"
+	class="pointer-events-none fixed right-4 z-50 flex w-full max-w-sm flex-col gap-2 sm:right-6"
+	style="bottom: calc({Math.max(0, $dockHeight)}px + 12px);"
 	aria-live="polite"
 	aria-atomic="false"
 >
 	{#each $toasts as t (t.id)}
 		{@const Icon = iconFor(t.kind)}
 		<div
-			class="lg-card pointer-events-auto flex items-start gap-3 p-3 shadow-lg"
-			in:fly={{ y: -8, duration: transitionDuration(180) }}
+			class="lg-card pointer-events-auto flex items-start gap-2.5 p-3 shadow-lg"
+			in:fly={{ y: 8, duration: transitionDuration(180) }}
 			out:fade={{ duration: transitionDuration(140) }}
 			role={t.kind === 'error' ? 'alert' : 'status'}
 		>
-			<span class={['lg-badge mt-0.5', badgeClassFor(t.kind)].join(' ')}>
-				<Icon size={14} />
-			</span>
+			<Icon size={16} class="mt-0.5 shrink-0" style="color: {iconColorFor(t.kind)};" />
 			<div class="min-w-0 flex-1">
 				<p class="text-sm font-medium" style="color: var(--color-fg);">{t.title}</p>
 				{#if t.message}
@@ -63,7 +64,7 @@
 			{#if t.action}
 				<button
 					type="button"
-					class="lg-btn lg-btn-outline h-7 shrink-0 !px-2.5 text-xs"
+					class="lg-btn lg-btn-outline lg-btn-sm shrink-0"
 					onclick={() => {
 						t.action?.onClick();
 						dismissToast(t.id);
@@ -74,7 +75,7 @@
 			{/if}
 			<button
 				type="button"
-				class="lg-btn lg-btn-ghost h-7 w-7 !p-0"
+				class="lg-btn lg-btn-ghost lg-btn-icon-sm shrink-0"
 				aria-label="Dismiss"
 				onclick={() => dismissToast(t.id)}
 			>

@@ -4,7 +4,7 @@ import { fromJson } from '@bufbuild/protobuf';
 import * as Pb from '@as203038/lg-protobuf/lookingglass/v0/lookingglass_pb';
 import { _reset as resetRouters, routers, selectMany } from '$lib/stores/routers';
 import { _resetQuery, command, hasRun, parameter } from '$lib/stores/query';
-import { hideSheet, sheetState } from '$lib/stores/sheet';
+import { collapseDock, hideSheet, setSheetState, sheetState } from '$lib/stores/sheet';
 import { get } from 'svelte/store';
 import { _resetCommunitiesStore, communityCatalog } from '$lib/stores/communities';
 import * as grpc from '$lib/grpc';
@@ -16,6 +16,8 @@ describe('CommandDock', () => {
 		_resetCommunitiesStore();
 		resetRouters();
 		_resetQuery();
+		hideSheet();
+		collapseDock();
 		routers.set([
 			fromJson(Pb.RouterSchema, {
 				id: '1',
@@ -226,5 +228,43 @@ describe('CommandDock', () => {
 		await fireEvent.input(paramInput, { target: { value: '65535:666' } });
 		const status = container.querySelector('p[aria-live="polite"]')!;
 		expect(status.textContent).toContain('BLACKHOLE');
+	});
+
+	it('shows compact selected-routers popover and auto-collapses when ResultsSheet is full', async () => {
+		routers.set([
+			fromJson(Pb.RouterSchema, {
+				id: '1',
+				name: 'ams-01',
+				location: 'ams',
+				health: { healthy: true }
+			}),
+			fromJson(Pb.RouterSchema, {
+				id: '2',
+				name: 'fra-01',
+				location: 'fra',
+				health: { healthy: true }
+			})
+		]);
+		selectMany([1n, 2n]);
+
+		const { findByRole, findByTitle, getByRole, queryByRole } = render(CommandDock);
+		const trigger = getByRole('button', { name: /2 routers/i });
+		await fireEvent.click(trigger);
+
+		const popover = await findByRole('dialog', { name: 'Selected routers' });
+		expect(popover.textContent).toContain('ams-01');
+		expect(popover.textContent).toContain('fra-01');
+
+		await fireEvent.click(getByRole('button', { name: 'Clear all' }));
+		expect(queryByRole('dialog', { name: 'Selected routers' })).toBeNull();
+		expect(getByRole('button', { name: /0 routers/i })).toBeTruthy();
+
+		// Re-select and enter full sheet mode
+		selectMany([1n]);
+		setSheetState('full');
+		collapseDock();
+		const expandBtn = await findByTitle('Expand query bar (⌘K)');
+		await fireEvent.click(expandBtn);
+		expect(getByRole('button', { name: 'Traceroute' })).toBeTruthy();
 	});
 });

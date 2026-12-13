@@ -36,6 +36,7 @@
 	<main class="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 pt-6 pb-2 sm:px-6 sm:pt-8">
 		{@render children()}
 	</main>
+	<Footer />
 	<div
 		class="sticky bottom-0 z-20 flex flex-col"
 		style="padding-bottom: env(safe-area-inset-bottom);"
@@ -43,7 +44,6 @@
 		<ResultsSheet />
 		<CommandDock />
 	</div>
-	<Footer />
 </div>
 
 <Toasts />

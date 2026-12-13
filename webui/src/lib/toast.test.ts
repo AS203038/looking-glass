@@ -51,4 +51,32 @@ describe('toast store', () => {
 		items[0].action?.onClick();
 		expect(onClick).toHaveBeenCalledOnce();
 	});
+
+	it('replaces existing toast in place when dedupeKey matches and refreshes its timer', () => {
+		pushToast({
+			kind: 'info',
+			title: 'Query ready',
+			message: 'ping 1.1.1.1',
+			dedupeKey: 'pivot-ready',
+			ttl: 1000
+		});
+		vi.advanceTimersByTime(700);
+		pushToast({
+			kind: 'info',
+			title: 'Query ready',
+			message: 'bgp_route 8.8.8.0/24',
+			dedupeKey: 'pivot-ready',
+			ttl: 1000
+		});
+
+		const items = get(toasts);
+		expect(items).toHaveLength(1);
+		expect(items[0].message).toBe('bgp_route 8.8.8.0/24');
+
+		vi.advanceTimersByTime(500);
+		expect(get(toasts)).toHaveLength(1);
+
+		vi.advanceTimersByTime(600);
+		expect(get(toasts)).toHaveLength(0);
+	});
 });

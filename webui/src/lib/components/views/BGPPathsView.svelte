@@ -1,11 +1,13 @@
 <script lang="ts">
 	import type { Pb } from '$lib/grpc';
+	import { portal } from '$lib/portal';
 	import { formatBgpAge } from '$lib/bgp';
 	import { computeVirtualWindow } from '$lib/virtual';
 	import { formatPeerRoutesParam, pivotQuery } from '$lib/stores/query';
 	import { communityDisplayMode, communitySearchText } from '$lib/stores/communities';
 	import CommunityChip from '$lib/components/CommunityChip.svelte';
 	import Search from '@lucide/svelte/icons/search';
+	import X from '@lucide/svelte/icons/x';
 
 	interface Props {
 		paths: Pb.BGPPaths;
@@ -17,12 +19,98 @@
 	let { paths, routerId, nextPageToken = '', loadingMore = false, onLoadMore }: Props = $props();
 
 	const SPACE = ' ';
+	const MAX_INLINE_COMMUNITIES = 4;
+	const INLINE_WHEN_OVERFLOW = 3;
 
 	type SortKey = 'prefix' | 'med' | 'localPref' | 'ageSeconds';
+	interface CommItem {
+		raw: string;
+		isLarge: boolean;
+	}
+	interface CommOverflowState {
+		key: string;
+		comms: CommItem[];
+		anchorRect: { top: number; bottom: number; left: number };
+	}
 	let searchQuery = $state('');
 	let bestOnly = $state(false);
 	let sortKey = $state<SortKey | null>(null);
 	let sortAsc = $state(true);
+	let overflowPopover = $state<CommOverflowState | null>(null);
+	let overflowPopoverEl: HTMLDivElement | undefined = $state();
+	let overflowHeight = $state(200);
+
+	const overflowPos = $derived.by(() => {
+		if (!overflowPopover) return null;
+		const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+		const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+		const margin = 8;
+		const gap = 6;
+		const popW = Math.min(320, vw - margin * 2);
+		const { anchorRect } = overflowPopover;
+		const left = Math.max(margin, Math.min(anchorRect.left, vw - popW - margin));
+		const spaceBelow = vh - anchorRect.bottom - margin;
+		const spaceAbove = anchorRect.top - margin;
+		const effectiveH = overflowHeight > 0 ? overflowHeight : 200;
+		const preferAbove = spaceBelow < effectiveH + gap && spaceAbove > spaceBelow;
+		const top = preferAbove ? undefined : Math.max(margin, anchorRect.bottom + gap);
+		const bottom = preferAbove ? Math.max(margin, vh - anchorRect.top + gap) : undefined;
+		return { left, top, bottom };
+	});
+
+	function allCommunities(p: Pb.BGPPath): CommItem[] {
+		const items: CommItem[] = [];
+		for (const raw of p.communities ?? []) items.push({ raw, isLarge: false });
+		for (const raw of p.largeCommunities ?? []) items.push({ raw, isLarge: true });
+		return items;
+	}
+
+	function openOverflowPopover(e: MouseEvent, key: string, comms: CommItem[]) {
+		if (overflowPopover?.key === key) {
+			overflowPopover = null;
+			return;
+		}
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		overflowPopover = {
+			key,
+			comms,
+			anchorRect: { top: rect.top, bottom: rect.bottom, left: rect.left }
+		};
+	}
+
+	function onWindowPointerDown(e: PointerEvent) {
+		if (!overflowPopover) return;
+		const target = e.target as HTMLElement | null;
+		if (target?.closest('[data-lg-comm-more]') || target?.closest('[data-lg-community-popover]')) {
+			return;
+		}
+		if (overflowPopoverEl && !overflowPopoverEl.contains(target)) {
+			overflowPopover = null;
+		}
+	}
+
+	function onWindowKeyDown(e: KeyboardEvent) {
+		if (overflowPopover && e.key === 'Escape') {
+			overflowPopover = null;
+		}
+	}
+
+	$effect(() => {
+		if (!overflowPopover || typeof window === 'undefined') return;
+		const onScroll = (e: Event) => {
+			if (e.target instanceof Node && overflowPopoverEl?.contains(e.target)) return;
+			overflowPopover = null;
+		};
+		const onResize = () => {
+			overflowPopover = null;
+		};
+		window.addEventListener('scroll', onScroll, true);
+		window.addEventListener('resize', onResize);
+		return () => {
+			window.removeEventListener('scroll', onScroll, true);
+			window.removeEventListener('resize', onResize);
+		};
+	});
 
 	function toggleSort(key: SortKey) {
 		if (sortKey === key) {
@@ -114,6 +202,7 @@
 
 	function onScroll() {
 		if (scrollEl) scrollTop = scrollEl.scrollTop;
+		if (overflowPopover) overflowPopover = null;
 	}
 
 	$effect(() => {
@@ -146,8 +235,10 @@
 	}
 </script>
 
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
+
 <div
-	class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 font-mono text-xs"
+	class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 font-mono text-xs"
 	style="border-color: var(--color-border); color: var(--color-fg-muted);"
 >
 	<span>
@@ -161,32 +252,18 @@
 		{#if hasBest}
 			<button
 				type="button"
-				class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
-				class:font-semibold={bestOnly}
-				style="border-color: {bestOnly
-					? 'var(--color-success)'
-					: 'var(--color-border)'}; background-color: {bestOnly
-					? 'color-mix(in oklab, var(--color-success) 16%, transparent)'
-					: 'transparent'}; color: {bestOnly ? 'var(--color-success)' : 'var(--color-fg-muted)'};"
+				class="lg-chip lg-chip-success py-0.5 text-[11px]"
 				aria-pressed={bestOnly}
 				onclick={() => (bestOnly = !bestOnly)}
 			>
 				Best only
 			</button>
 		{/if}
-		<div
-			class="inline-flex overflow-hidden rounded-md border"
-			style="border-color: var(--color-border);"
-			role="group"
-			aria-label="Community display mode"
-		>
+		<div class="lg-segmented" role="group" aria-label="Community display mode">
 			<button
 				type="button"
-				class="px-2 py-0.5 text-[11px]"
-				class:font-semibold={$communityDisplayMode === 'decoded'}
-				style:background-color={$communityDisplayMode === 'decoded'
-					? 'var(--color-bg-inset)'
-					: 'transparent'}
+				class="lg-segmented-btn text-[11px]"
+				data-active={$communityDisplayMode === 'decoded'}
 				onclick={() => communityDisplayMode.set('decoded')}
 				title="Show decoded community labels"
 			>
@@ -194,11 +271,8 @@
 			</button>
 			<button
 				type="button"
-				class="px-2 py-0.5 text-[11px]"
-				class:font-semibold={$communityDisplayMode === 'raw'}
-				style:background-color={$communityDisplayMode === 'raw'
-					? 'var(--color-bg-inset)'
-					: 'transparent'}
+				class="lg-segmented-btn text-[11px]"
+				data-active={$communityDisplayMode === 'raw'}
 				onclick={() => communityDisplayMode.set('raw')}
 				title="Show numeric ASN:VALUE communities"
 			>
@@ -215,7 +289,7 @@
 				placeholder="Filter prefix, ASN, community…"
 				aria-label="Filter BGP paths"
 				bind:value={searchQuery}
-				class="lg-input w-56 !py-1 !pl-8 font-mono text-xs"
+				class="lg-input h-7 w-52 py-0.5 pl-8 font-mono text-xs"
 			/>
 		</div>
 	</div>
@@ -300,6 +374,10 @@
 				</tr>
 			{/if}
 			{#each visible as p, i (win.startIdx + i)}
+				{@const comms = allCommunities(p)}
+				{@const hasOverflow = comms.length > MAX_INLINE_COMMUNITIES}
+				{@const shownComms = hasOverflow ? comms.slice(0, INLINE_WHEN_OVERFLOW) : comms}
+				{@const rowKey = `${win.startIdx + i}-${p.prefix}`}
 				<tr
 					class="lg-table-row border-t align-top"
 					style="border-color: var(--color-border);{win.virtualized
@@ -407,35 +485,31 @@
 							{formatBgpAge(p.ageSeconds)}
 						</td>
 					{/if}
-					<td class={win.virtualized ? 'truncate px-3 py-1 whitespace-nowrap' : 'px-3 py-1'}>
-						{#if (p.communities ?? []).length === 0 && (p.largeCommunities ?? []).length === 0}
+					<td class={win.virtualized ? 'px-3 py-1 whitespace-nowrap' : 'px-3 py-1'}>
+						{#if comms.length === 0}
 							<span style="color: var(--color-fg-subtle);">—</span>
-						{:else if win.virtualized}
-							<span class="inline-block max-w-full truncate align-bottom">
-								{#each p.communities ?? [] as c, ci (ci)}{#if ci > 0}{SPACE}{/if}<CommunityChip
-										raw={c}
-										meta={commMeta[c]}
-										mode={$communityDisplayMode}
-									/>{/each}{#each p.largeCommunities ?? [] as c, ci (ci)}{#if ci > 0 || (p.communities ?? []).length > 0}{SPACE}{/if}<CommunityChip
-										raw={c}
-										isLarge={true}
-										meta={commMeta[c]}
-										mode={$communityDisplayMode}
-									/>{/each}
-							</span>
 						{:else}
-							<span class="inline-flex flex-wrap gap-1">
-								{#each p.communities ?? [] as c, ci (ci)}
-									<CommunityChip raw={c} meta={commMeta[c]} mode={$communityDisplayMode} />
-								{/each}
-								{#each p.largeCommunities ?? [] as c, ci (ci)}
+							<span class="inline-flex flex-wrap items-center gap-1">
+								{#each shownComms as c, ci (ci)}
 									<CommunityChip
-										raw={c}
-										isLarge={true}
-										meta={commMeta[c]}
+										raw={c.raw}
+										isLarge={c.isLarge}
+										meta={commMeta[c.raw]}
 										mode={$communityDisplayMode}
 									/>
 								{/each}
+								{#if hasOverflow}
+									<button
+										type="button"
+										data-lg-comm-more
+										class="lg-chip py-0 text-[10px] leading-4"
+										aria-expanded={overflowPopover?.key === rowKey}
+										onclick={(e) => openOverflowPopover(e, rowKey, comms)}
+										title={`Show all ${comms.length} communities`}
+									>
+										+{comms.length - INLINE_WHEN_OVERFLOW}
+									</button>
+								{/if}
 							</span>
 						{/if}
 					</td>
@@ -447,6 +521,47 @@
 		</tbody>
 	</table>
 </div>
+{#if overflowPopover && overflowPos}
+	<div
+		use:portal
+		bind:this={overflowPopoverEl}
+		bind:clientHeight={overflowHeight}
+		role="dialog"
+		tabindex="-1"
+		aria-label="All path communities"
+		class="lg-card fixed z-50 flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 p-2.5 shadow-xl"
+		style="left: {overflowPos.left}px; {overflowPos.top !== undefined
+			? `top: ${overflowPos.top}px;`
+			: `bottom: ${overflowPos.bottom}px;`}"
+	>
+		<div
+			class="flex items-center justify-between border-b pb-1"
+			style="border-color: var(--color-border);"
+		>
+			<span class="font-mono text-[11px] font-semibold" style="color: var(--color-fg-muted);">
+				Communities ({overflowPopover.comms.length})
+			</span>
+			<button
+				type="button"
+				class="lg-btn lg-btn-ghost lg-btn-icon-sm"
+				aria-label="Close communities popover"
+				onclick={() => (overflowPopover = null)}
+			>
+				<X size={12} />
+			</button>
+		</div>
+		<div class="flex max-h-48 flex-wrap gap-1 overflow-y-auto">
+			{#each overflowPopover.comms as c, ci (ci)}
+				<CommunityChip
+					raw={c.raw}
+					isLarge={c.isLarge}
+					meta={commMeta[c.raw]}
+					mode={$communityDisplayMode}
+				/>
+			{/each}
+		</div>
+	</div>
+{/if}
 {#if win.virtualized || (nextPageToken && onLoadMore)}
 	<div
 		class="flex items-center justify-between gap-2 border-t px-4 py-2 font-mono text-xs"

@@ -57,11 +57,8 @@
 	});
 
 	const fallbackTitle = $derived.by(() => {
-		if (!meta) {
-			return clickable ? `Pivot: bgp_community ${raw}` : raw;
-		}
-		const label = meta.displayLabel || meta.name || raw;
-		return `${label} (${raw})${clickable ? ' — click to pivot' : ''}`;
+		if (meta) return undefined;
+		return clickable ? `Pivot: bgp_community ${raw}` : raw;
 	});
 
 	function showPopover() {
@@ -103,9 +100,9 @@
 	<button
 		bind:this={chipEl}
 		type="button"
-		class="{badgeClass} !px-1.5 !py-0 text-[10px] hover:underline"
+		class="{badgeClass} lg-badge-sm hover:underline"
 		title={fallbackTitle}
-		onclick={() => pivotQuery({ command: 'bgp_community', parameter: raw })}
+		onclick={(e) => pivotQuery({ command: 'bgp_community', parameter: raw, execute: e.shiftKey })}
 		onmouseenter={showPopover}
 		onmouseleave={scheduleHide}
 		onfocus={showPopover}
@@ -127,7 +124,7 @@
 	<span
 		bind:this={chipEl}
 		role="note"
-		class="{badgeClass} !px-1.5 !py-0 text-[10px]"
+		class="{badgeClass} lg-badge-sm"
 		title={fallbackTitle}
 		onmouseenter={showPopover}
 		onmouseleave={scheduleHide}
@@ -152,5 +149,6 @@
 		{clickable}
 		onMouseEnter={cancelHide}
 		onMouseLeave={scheduleHide}
+		onClose={() => (open = false)}
 	/>
 {/if}

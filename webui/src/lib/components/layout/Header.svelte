@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { getEnv, parseLinks } from '$lib/env';
 	import { history } from '$lib/stores/history';
-	import { peekSheet, sheetState } from '$lib/stores/sheet';
+	import { expandDock, peekSheet, sheetState } from '$lib/stores/sheet';
 	import Menu from '@lucide/svelte/icons/menu';
 	import X from '@lucide/svelte/icons/x';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -31,21 +31,24 @@
 	function onKeyDown(e: KeyboardEvent) {
 		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
-			const paramEl = document.getElementById('lg-param') as HTMLInputElement | null;
-			const peerEl = document.getElementById('lg-peer-ip') as HTMLInputElement | null;
-			const cmdEl = document.getElementById('lg-cmd') as HTMLSelectElement | null;
-			const activePill = document.querySelector<HTMLButtonElement>(
-				'[data-lg-action-pill][aria-pressed="true"], [data-lg-action-pill]'
-			);
-			if (paramEl && !paramEl.disabled) {
-				paramEl.focus();
-			} else if (peerEl) {
-				peerEl.focus();
-			} else if (cmdEl && cmdEl.offsetParent !== null) {
-				cmdEl.focus();
-			} else if (activePill) {
-				activePill.focus();
-			}
+			expandDock();
+			requestAnimationFrame(() => {
+				const paramEl = document.getElementById('lg-param') as HTMLInputElement | null;
+				const peerEl = document.getElementById('lg-peer-ip') as HTMLInputElement | null;
+				const cmdEl = document.getElementById('lg-cmd') as HTMLSelectElement | null;
+				const activePill = document.querySelector<HTMLButtonElement>(
+					'[data-lg-action-pill][aria-pressed="true"], [data-lg-action-pill]'
+				);
+				if (paramEl && !paramEl.disabled) {
+					paramEl.focus();
+				} else if (peerEl) {
+					peerEl.focus();
+				} else if (cmdEl && cmdEl.offsetParent !== null) {
+					cmdEl.focus();
+				} else if (activePill) {
+					activePill.focus();
+				}
+			});
 			return;
 		}
 
@@ -107,15 +110,22 @@
 					{href}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="lg-btn lg-btn-ghost h-9 !px-3 text-sm"
+					class="lg-btn lg-btn-ghost lg-btn-sm h-9 px-3 text-sm"
 				>
 					<span>{name}</span>
 					<ExternalLink size={14} class="opacity-60" />
 				</a>
 			{/each}
+			{#if links.length > 0}
+				<span
+					class="mx-1 h-4 w-px"
+					style="background-color: var(--color-border);"
+					aria-hidden="true"
+				></span>
+			{/if}
 			<button
 				type="button"
-				class="lg-btn lg-btn-ghost h-9 !px-3 text-sm"
+				class="lg-btn lg-btn-ghost lg-btn-sm h-9 px-3 text-sm"
 				onclick={() => (historyOpen = true)}
 				aria-label="Open query history"
 				title="Query history (H)"
@@ -123,12 +133,12 @@
 				<History size={16} />
 				<span>History</span>
 				{#if $history.length > 0}
-					<span class="lg-badge !px-1.5 !py-0 text-[10px]">{$history.length}</span>
+					<span class="lg-badge lg-badge-sm">{$history.length}</span>
 				{/if}
 			</button>
 			<button
 				type="button"
-				class="lg-btn lg-btn-ghost h-9 w-9 !p-0"
+				class="lg-btn lg-btn-ghost lg-btn-icon"
 				onclick={() => (shortcutsOpen = true)}
 				aria-label="Keyboard shortcuts"
 				title="Keyboard shortcuts (?)"
@@ -141,7 +151,7 @@
 		<div class="ml-auto flex items-center gap-1 md:hidden">
 			<button
 				type="button"
-				class="lg-btn lg-btn-ghost relative h-9 w-9 !p-0"
+				class="lg-btn lg-btn-ghost lg-btn-icon relative"
 				onclick={() => (historyOpen = true)}
 				aria-label="Open query history"
 				title="Query history"
@@ -149,27 +159,18 @@
 				<History size={18} />
 				{#if $history.length > 0}
 					<span
-						class="lg-badge absolute -top-0.5 -right-0.5 !px-1 !py-0 text-[9px]"
+						class="lg-badge lg-badge-sm absolute -top-0.5 -right-0.5 px-1 text-[9px]"
 						style="background-color: var(--color-accent); color: var(--color-on-accent); border-color: transparent;"
 					>
 						{$history.length}
 					</span>
 				{/if}
 			</button>
-			<button
-				type="button"
-				class="lg-btn lg-btn-ghost h-9 w-9 !p-0"
-				onclick={() => (shortcutsOpen = true)}
-				aria-label="Keyboard shortcuts"
-				title="Keyboard shortcuts (?)"
-			>
-				<Keyboard size={18} />
-			</button>
 			<ThemeToggle />
 			{#if links.length > 0}
 				<button
 					type="button"
-					class="lg-btn lg-btn-ghost h-9 w-9 !p-0"
+					class="lg-btn lg-btn-ghost lg-btn-icon"
 					aria-label={drawerOpen ? 'Close navigation menu' : 'Open navigation menu'}
 					aria-expanded={drawerOpen}
 					onclick={() => (drawerOpen = !drawerOpen)}

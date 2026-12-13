@@ -71,7 +71,7 @@
 	--radius-xl: 1.25rem;
 
 	--lg-header-h: 56px;
-	--lg-picker-search-h: 56px;
+	--lg-picker-bar-h: 52px;
 }
 
 html {
@@ -206,8 +206,11 @@ select:not(:disabled) {
 
 	.lg-pivot {
 		@apply -mx-0.5 rounded px-0.5 text-left transition-colors;
+		text-decoration: underline dotted color-mix(in oklab, var(--color-fg-subtle) 45%, transparent);
+		text-underline-offset: 2px;
 	}
-	.lg-pivot:hover {
+	.lg-pivot:hover,
+	.lg-pivot:focus-visible {
 		color: var(--color-accent);
 		text-decoration: underline;
 		text-underline-offset: 2px;
@@ -238,6 +241,19 @@ select:not(:disabled) {
 	.lg-btn:disabled,
 	.lg-btn[aria-disabled='true'] {
 		@apply cursor-not-allowed opacity-50;
+	}
+
+	.lg-btn-sm {
+		@apply h-7 gap-1.5 rounded-md px-2.5 text-xs;
+	}
+	.lg-btn-xs {
+		@apply h-6 gap-1 rounded-md px-2 text-[11px];
+	}
+	.lg-btn-icon {
+		@apply h-9 w-9 p-0;
+	}
+	.lg-btn-icon-sm {
+		@apply h-7 w-7 p-0;
 	}
 
 	.lg-btn-primary {
@@ -286,6 +302,79 @@ select:not(:disabled) {
 		background-color: var(--color-bg-elevated);
 		color: var(--color-fg-muted);
 		border: 1px solid var(--color-border);
+	}
+	.lg-badge-sm {
+		@apply px-1.5 py-0 text-[10px] leading-4;
+	}
+	.lg-badge-quiet {
+		border-color: transparent;
+		background-color: color-mix(in oklab, var(--color-success) 10%, transparent);
+	}
+	.lg-status-dot {
+		@apply inline-block h-2 w-2 shrink-0 rounded-full;
+	}
+	.lg-chip {
+		@apply inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors;
+		background-color: transparent;
+		border-color: var(--color-border);
+		color: var(--color-fg-muted);
+	}
+	.lg-chip:hover:not(:disabled) {
+		border-color: var(--color-border-strong);
+		background-color: color-mix(in oklab, var(--color-surface) 50%, transparent);
+		color: var(--color-fg);
+	}
+	.lg-chip[aria-pressed='true'] {
+		border-color: var(--color-accent);
+		background-color: color-mix(in oklab, var(--color-accent) 14%, transparent);
+		color: var(--color-accent);
+	}
+	.lg-chip-success[aria-pressed='true'] {
+		border-color: var(--color-success);
+		background-color: color-mix(in oklab, var(--color-success) 14%, transparent);
+		color: var(--color-success);
+	}
+	.lg-chip-info[aria-pressed='true'] {
+		border-color: var(--color-info);
+		background-color: color-mix(in oklab, var(--color-info) 14%, transparent);
+		color: var(--color-info);
+	}
+	.lg-chip-danger[aria-pressed='true'] {
+		border-color: var(--color-danger);
+		background-color: color-mix(in oklab, var(--color-danger) 14%, transparent);
+		color: var(--color-danger);
+	}
+
+	.lg-segmented {
+		@apply inline-flex items-center overflow-hidden rounded-lg border p-0.5;
+		border-color: var(--color-border);
+		background-color: var(--color-bg-inset);
+	}
+	.lg-segmented-btn {
+		@apply inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition-colors;
+		color: var(--color-fg-muted);
+		background-color: transparent;
+	}
+	.lg-segmented-btn:hover:not(:disabled) {
+		color: var(--color-fg);
+	}
+	.lg-segmented-btn[aria-pressed='true'],
+	.lg-segmented-btn[data-active='true'] {
+		background-color: var(--color-bg-elevated);
+		color: var(--color-fg);
+		box-shadow: 0 1px 2px color-mix(in oklab, var(--color-bg-crust) 45%, transparent);
+	}
+
+	.lg-tab {
+		@apply inline-flex cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors;
+		color: var(--color-fg-muted);
+	}
+	.lg-tab:hover {
+		color: var(--color-fg);
+	}
+	.lg-tab[aria-selected='true'] {
+		border-color: var(--color-accent);
+		color: var(--color-fg);
 	}
 	.lg-badge-success {
 		background-color: color-mix(in oklab, var(--color-success) 18%, transparent);

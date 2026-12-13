@@ -5,7 +5,8 @@
 		annotationTooltip,
 		formatMplsDetail,
 		formatMplsShort,
-		formatMplsWire
+		formatMplsWire,
+		groupHopBranches
 	} from '$lib/traceroute';
 
 	interface Props {
@@ -91,6 +92,7 @@
 	});
 
 	let changesOnly = $state(false);
+	let showTrailingTimeouts = $state(false);
 
 	const diffCounts = $derived.by(() => {
 		let added = 0;
@@ -104,34 +106,55 @@
 		return { added, removed, changed };
 	});
 
-	const visibleRows = $derived(changesOnly ? rows.filter((r) => r.status !== 'unchanged') : rows);
+	const trailingTimeoutSplit = $derived.by(() => {
+		if (changesOnly)
+			return { visible: rows.filter((r) => r.status !== 'unchanged'), trailing: [] as DiffHop[] };
+		let cut = rows.length;
+		while (cut > 0) {
+			const item = rows[cut - 1];
+			if (
+				item.status !== 'unchanged' ||
+				!item.new ||
+				!groupHopBranches(item.new.probes).allTimedOut
+			) {
+				break;
+			}
+			cut--;
+		}
+		if (rows.length - cut >= 3) {
+			return { visible: rows.slice(0, cut), trailing: rows.slice(cut) };
+		}
+		return { visible: rows, trailing: [] as DiffHop[] };
+	});
+
+	const visibleRows = $derived(
+		changesOnly || showTrailingTimeouts || trailingTimeoutSplit.trailing.length === 0
+			? changesOnly
+				? trailingTimeoutSplit.visible
+				: rows
+			: trailingTimeoutSplit.visible
+	);
 </script>
 
 <div
-	class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 font-mono text-xs"
+	class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 font-mono text-xs"
 	style="border-color: var(--color-border); color: var(--color-fg-muted);"
 >
-	<div class="flex flex-wrap items-center gap-2">
+	<div class="flex flex-wrap items-center gap-1.5">
 		<span>{visibleRows.length} hop{visibleRows.length === 1 ? '' : 's'}</span>
 		{#if diffCounts.added > 0}
-			<span class="lg-badge lg-badge-success !px-1.5 !py-0 text-[10px]">+{diffCounts.added}</span>
+			<span class="lg-badge lg-badge-success lg-badge-sm">+{diffCounts.added}</span>
 		{/if}
 		{#if diffCounts.removed > 0}
-			<span class="lg-badge lg-badge-danger !px-1.5 !py-0 text-[10px]">-{diffCounts.removed}</span>
+			<span class="lg-badge lg-badge-danger lg-badge-sm">-{diffCounts.removed}</span>
 		{/if}
 		{#if diffCounts.changed > 0}
-			<span class="lg-badge lg-badge-warning !px-1.5 !py-0 text-[10px]">~{diffCounts.changed}</span>
+			<span class="lg-badge lg-badge-warning lg-badge-sm">~{diffCounts.changed}</span>
 		{/if}
 	</div>
 	<button
 		type="button"
-		class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
-		class:font-semibold={changesOnly}
-		style="border-color: {changesOnly
-			? 'var(--color-accent)'
-			: 'var(--color-border)'}; background-color: {changesOnly
-			? 'color-mix(in oklab, var(--color-accent) 16%, transparent)'
-			: 'transparent'}; color: {changesOnly ? 'var(--color-accent)' : 'var(--color-fg-muted)'};"
+		class="lg-chip py-0.5 text-[11px]"
 		aria-pressed={changesOnly}
 		onclick={() => (changesOnly = !changesOnly)}
 	>
@@ -146,11 +169,11 @@
 			style="background-color: var(--color-bg-inset); color: var(--color-fg-subtle);"
 		>
 			<tr class="text-left">
-				<th class="w-8 px-3 py-2 font-normal">#</th>
-				<th class="px-3 py-2 font-normal">Diff</th>
-				<th class="px-3 py-2 font-normal">Host (Old)</th>
-				<th class="px-3 py-2 font-normal">Host (New)</th>
-				<th class="px-3 py-2 text-right font-normal">RTT</th>
+				<th class="w-12 px-3 py-2 font-normal tracking-wider uppercase">TTL</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Diff</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Host (Old)</th>
+				<th class="px-3 py-2 font-normal tracking-wider uppercase">Host (New)</th>
+				<th class="px-3 py-2 text-right font-normal tracking-wider uppercase">RTT</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -275,6 +298,46 @@
 					</td>
 				</tr>
 			{/each}
+			{#if !changesOnly && trailingTimeoutSplit.trailing.length > 0 && !showTrailingTimeouts}
+				{@const firstTtl = trailingTimeoutSplit.trailing[0].ttl}
+				{@const lastTtl =
+					trailingTimeoutSplit.trailing[trailingTimeoutSplit.trailing.length - 1].ttl}
+				<tr class="border-t opacity-70" style="border-color: var(--color-border);">
+					<td
+						class="px-3 py-1.5 text-right whitespace-nowrap"
+						style="color: var(--color-fg-muted);"
+					>
+						{firstTtl}–{lastTtl}
+					</td>
+					<td class="px-3 py-1.5" style="color: var(--color-fg-subtle);"></td>
+					<td colspan="2" class="px-3 py-1.5" style="color: var(--color-fg-subtle);">
+						* * * &middot; {trailingTimeoutSplit.trailing.length} unchanged timed-out hops
+					</td>
+					<td class="px-3 py-1.5 text-right">
+						<button
+							type="button"
+							class="rounded px-2 py-0.5 text-[11px] hover:underline"
+							style="background-color: var(--color-surface); color: var(--color-fg);"
+							onclick={() => (showTrailingTimeouts = true)}
+						>
+							Show all
+						</button>
+					</td>
+				</tr>
+			{:else if !changesOnly && trailingTimeoutSplit.trailing.length > 0 && showTrailingTimeouts}
+				<tr class="border-t opacity-70" style="border-color: var(--color-border);">
+					<td colspan="5" class="px-3 py-1 text-right">
+						<button
+							type="button"
+							class="rounded px-2 py-0.5 text-[11px] hover:underline"
+							style="background-color: var(--color-surface); color: var(--color-fg);"
+							onclick={() => (showTrailingTimeouts = false)}
+						>
+							Collapse trailing timeouts ({trailingTimeoutSplit.trailing.length})
+						</button>
+					</td>
+				</tr>
+			{/if}
 		</tbody>
 	</table>
 </div>

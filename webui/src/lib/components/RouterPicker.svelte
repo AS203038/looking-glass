@@ -9,6 +9,7 @@
 		selectedIds,
 		selectedRouters,
 		toggleSelection,
+		clearSelection,
 		selectMany,
 		deselectMany,
 		loadRouters,
@@ -20,14 +21,12 @@
 	import type { Pb } from '$lib/grpc';
 	import { pushToast } from '$lib/toast';
 	import Loader from './Loader.svelte';
-	import { now, relativeTime, absoluteTime, isoTime } from '$lib/time';
+	import { now, relativeTime, absoluteTime } from '$lib/time';
 	import Search from '@lucide/svelte/icons/search';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Check from '@lucide/svelte/icons/check';
 	import CircleX from '@lucide/svelte/icons/circle-x';
-	import CircleCheck from '@lucide/svelte/icons/circle-check';
-	import RouterIcon from '@lucide/svelte/icons/router';
 	import CheckCheck from '@lucide/svelte/icons/check-check';
 	import EraserIcon from '@lucide/svelte/icons/eraser';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -217,7 +216,7 @@
 				}
 			},
 			{
-				rootMargin: '-72px 0px -60% 0px',
+				rootMargin: '-116px 0px -60% 0px',
 				threshold: [0, 0.25, 0.5]
 			}
 		);
@@ -239,82 +238,18 @@
 		if (!ts) return null;
 		return new Date(Number(ts.seconds) * 1000);
 	}
+
+	function routerTitle(rt: Pb.Router, healthy: boolean, lastCheck: Date | null): string {
+		const state = healthy ? 'Healthy' : 'Unreachable';
+		const check = lastCheck
+			? `Last check: ${absoluteTime(lastCheck)} (${relativeTime(lastCheck, $now)})`
+			: '';
+		return [state, check].filter(Boolean).join(' · ');
+	}
 </script>
 
-<section aria-labelledby="router-picker-title" class="flex w-full flex-col gap-3">
-	<header class="flex flex-wrap items-center gap-2">
-		<h2 id="router-picker-title" class="text-sm font-semibold tracking-wide uppercase">Routers</h2>
-		{#if $loadState === 'ready'}
-			{#if unreachableCount > 0}
-				<button
-					type="button"
-					class="lg-badge {hideUnhealthy ? 'lg-badge-success' : ''} transition-colors"
-					style={!hideUnhealthy
-						? 'color: var(--color-success); border-color: color-mix(in oklab, var(--color-success) 35%, transparent);'
-						: 'box-shadow: 0 0 0 1px var(--color-success);'}
-					aria-pressed={hideUnhealthy}
-					onclick={() => (hideUnhealthy = !hideUnhealthy)}
-					title={hideUnhealthy
-						? 'Showing only healthy routers (click to show all)'
-						: `${unreachableCount} unreachable — click to hide unreachable routers`}
-				>
-					{healthyRouters.length}/{$routers.length} healthy
-				</button>
-			{:else}
-				<span class="lg-badge lg-badge-success">{$routers.length} healthy</span>
-			{/if}
-			{#if hasAnyBmp}
-				<button
-					type="button"
-					class="lg-badge transition-colors {bmpOnly ? 'lg-badge-info' : ''}"
-					style={bmpOnly ? 'box-shadow: 0 0 0 1px var(--color-info);' : ''}
-					aria-pressed={bmpOnly}
-					onclick={() => (bmpOnly = !bmpOnly)}
-					title={bmpOnly
-						? 'Showing BMP routers only (click to show all)'
-						: 'Filter to BMP-active routers'}
-				>
-					BMP ({bmpCount})
-				</button>
-			{/if}
-			{#if $selectedIds.size > 0}
-				<button
-					type="button"
-					class="lg-badge lg-badge-info transition-colors"
-					style={selectedOnly ? 'box-shadow: 0 0 0 1px var(--color-info);' : ''}
-					aria-pressed={selectedOnly}
-					onclick={() => (selectedOnly = !selectedOnly)}
-					title={selectedOnly
-						? 'Showing selected routers only (click to show all)'
-						: 'Filter to selected routers'}
-				>
-					{$selectedIds.size} selected
-				</button>
-			{/if}
-			<div class="ml-auto flex flex-wrap items-center gap-1.5">
-				{#if grouped.length > 1}
-					<button
-						type="button"
-						class="lg-btn lg-btn-ghost h-7 !px-2 text-xs"
-						onclick={toggleAllGroups}
-					>
-						{allGroupsCollapsed ? 'Expand all' : 'Collapse all'}
-					</button>
-				{/if}
-				{#if healthyRouters.length > 0 && !allHealthySelected}
-					<button
-						type="button"
-						class="lg-btn lg-btn-ghost h-7 !px-2 text-xs"
-						onclick={selectAllHealthy}
-						title="Select all healthy routers"
-					>
-						<CheckCheck size={12} />
-						Select all healthy
-					</button>
-				{/if}
-			</div>
-		{/if}
-	</header>
+<section aria-labelledby="router-picker-title" class="flex w-full flex-col gap-4">
+	<h2 id="router-picker-title" class="sr-only">Routers</h2>
 
 	{#if $loadState === 'loading' && $routers.length === 0}
 		<div class="lg-card flex justify-center p-8" in:fade={{ duration: transitionDuration(150) }}>
@@ -329,7 +264,7 @@
 					<p class="font-mono text-xs break-words opacity-80">{$loadError}</p>
 				{/if}
 			</div>
-			<button type="button" class="lg-btn lg-btn-outline h-8 text-xs" onclick={retryLoadRouters}>
+			<button type="button" class="lg-btn lg-btn-outline lg-btn-sm" onclick={retryLoadRouters}>
 				<RotateCcw size={13} />
 				Retry
 			</button>
@@ -340,21 +275,21 @@
 		</div>
 	{:else}
 		<div
-			class="sticky z-10 flex items-center backdrop-blur-md"
+			class="sticky z-10 -mx-1 flex min-h-[var(--lg-picker-bar-h)] flex-wrap items-center gap-2 border-b px-1 py-2 backdrop-blur-md"
 			style="top: var(--lg-header-h);
-			       height: var(--lg-picker-search-h);
-			       background-color: color-mix(in oklab, var(--color-bg) 85%, transparent);"
+			       border-color: var(--color-border);
+			       background-color: color-mix(in oklab, var(--color-bg) 88%, transparent);"
 		>
-			<div class="relative w-full">
+			<div class="relative min-w-[12rem] flex-1">
 				<Search
-					size={16}
-					class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 opacity-60"
+					size={15}
+					class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 opacity-55"
 				/>
 				<input
 					id="lg-router-search"
 					type="search"
-					class="lg-input pr-20 pl-9"
-					placeholder="Filter by name or location…"
+					class="lg-input h-9 py-1.5 pr-16 pl-9"
+					placeholder="Filter routers by name or location…"
 					bind:value={query}
 					onfocus={() => (searchFocused = true)}
 					onblur={() => (searchFocused = false)}
@@ -365,13 +300,94 @@
 				>
 					{#if isFiltered}
 						<span class="font-mono text-xs" style="color: var(--color-fg-subtle);">
-							{filtered.length} / {$routers.length}
+							{filtered.length}/{$routers.length}
 						</span>
 					{:else if !searchFocused}
 						<kbd class="lg-kbd hidden sm:inline-flex" aria-hidden="true">/</kbd>
 					{/if}
 				</div>
 			</div>
+
+			{#if $loadState === 'ready'}
+				<div class="flex flex-wrap items-center gap-1.5">
+					{#if unreachableCount > 0}
+						<button
+							type="button"
+							class="lg-chip lg-chip-success"
+							aria-pressed={hideUnhealthy}
+							onclick={() => (hideUnhealthy = !hideUnhealthy)}
+							title={hideUnhealthy
+								? 'Showing only healthy routers (click to show all)'
+								: `${unreachableCount} unreachable — click to hide unreachable routers`}
+						>
+							{healthyRouters.length}/{$routers.length} healthy
+						</button>
+					{:else}
+						<span class="px-1.5 text-xs font-medium" style="color: var(--color-fg-subtle);">
+							{$routers.length} router{$routers.length === 1 ? '' : 's'}
+						</span>
+					{/if}
+
+					{#if hasAnyBmp}
+						<button
+							type="button"
+							class="lg-chip lg-chip-info"
+							aria-pressed={bmpOnly}
+							onclick={() => (bmpOnly = !bmpOnly)}
+							title={bmpOnly
+								? 'Showing BMP routers only (click to show all)'
+								: 'Filter to BMP-active routers'}
+						>
+							BMP ({bmpCount})
+						</button>
+					{/if}
+
+					{#if $selectedIds.size > 0}
+						<button
+							type="button"
+							class="lg-chip lg-chip-info"
+							aria-pressed={selectedOnly}
+							onclick={() => (selectedOnly = !selectedOnly)}
+							title={selectedOnly
+								? 'Showing selected routers only (click to show all)'
+								: 'Filter to selected routers'}
+						>
+							{$selectedIds.size} selected
+						</button>
+					{/if}
+				</div>
+
+				<div class="ml-auto flex flex-wrap items-center gap-1">
+					{#if grouped.length > 1}
+						<button type="button" class="lg-btn lg-btn-ghost lg-btn-sm" onclick={toggleAllGroups}>
+							{allGroupsCollapsed ? 'Expand all' : 'Collapse all'}
+						</button>
+					{/if}
+					{#if healthyRouters.length > 0 && !allHealthySelected}
+						<button
+							type="button"
+							class="lg-btn lg-btn-ghost lg-btn-sm"
+							onclick={selectAllHealthy}
+							title="Select all healthy routers"
+						>
+							<CheckCheck size={13} />
+							<span class="hidden sm:inline">Select all healthy</span>
+							<span class="sm:hidden">All</span>
+						</button>
+					{/if}
+					{#if $selectedIds.size > 0}
+						<button
+							type="button"
+							class="lg-btn lg-btn-ghost lg-btn-sm"
+							onclick={clearSelection}
+							title="Clear selected routers"
+						>
+							<EraserIcon size={13} />
+							<span>Clear</span>
+						</button>
+					{/if}
+				</div>
+			{/if}
 		</div>
 
 		{#if grouped.length === 0}
@@ -387,48 +403,49 @@
 					{/if}
 				</p>
 				{#if isFiltered}
-					<button type="button" class="lg-btn lg-btn-outline h-8 text-xs" onclick={resetFilters}>
+					<button type="button" class="lg-btn lg-btn-outline lg-btn-sm" onclick={resetFilters}>
 						Reset filters
 					</button>
 				{/if}
 			</div>
 		{:else}
-			<div class="flex gap-3">
-				<div class="flex min-w-0 flex-1 flex-col gap-3">
+			<div class="flex gap-4">
+				<div class="flex min-w-0 flex-1 flex-col gap-5">
 					{#each grouped as [location, routerGroup] (location)}
 						{@const expanded = isExpanded(location)}
 						{@const selState = groupSelectionState(routerGroup)}
 						{@const selectedInGroup = routerGroup.filter((r) => $selectedIds.has(r.id)).length}
 						{@const healthyInGroup = routerGroup.filter((r) => r.health?.healthy === true).length}
 						{@const anchorId = locationAnchorId(location)}
-						<div class="lg-card scroll-mt-[120px]" id={anchorId}>
+						<section class="scroll-mt-[120px]" id={anchorId}>
 							<div
-								class="sticky z-[5] flex items-center gap-2 rounded-t-xl border-b px-4 py-2.5 backdrop-blur-md"
-								style="top: calc(var(--lg-header-h) + var(--lg-picker-search-h));
-								       background-color: color-mix(in oklab, var(--color-bg-elevated) 95%, transparent);
-								       border-color: var(--color-border);"
+								class="flex items-center gap-2 border-b pb-1.5"
+								style="border-color: var(--color-border);"
 							>
 								<button
 									type="button"
-									class="flex flex-1 items-center gap-2 text-left text-sm font-medium hover:opacity-80"
+									class="flex flex-1 items-center gap-2 text-left text-xs font-semibold tracking-wide uppercase hover:opacity-80"
 									onclick={() => toggleGroup(location)}
 									aria-expanded={expanded}
 									aria-controls={`${anchorId}-content`}
 								>
-									<MapPin size={14} class="opacity-60" />
-									<span class="capitalize">{location}</span>
-									<span class="font-mono text-xs" style="color: var(--color-fg-subtle);">
+									<MapPin size={13} class="opacity-60" />
+									<span>{location}</span>
+									<span class="font-mono font-normal" style="color: var(--color-fg-subtle);">
 										{healthyInGroup < routerGroup.length
 											? `${healthyInGroup}/${routerGroup.length}`
 											: routerGroup.length}
 									</span>
 									{#if selectedInGroup > 0}
-										<span class="lg-badge lg-badge-info !px-1.5 !py-0 text-[10px]">
-											{selectedInGroup} selected
+										<span
+											class="font-normal tracking-normal normal-case"
+											style="color: var(--color-info);"
+										>
+											· {selectedInGroup} selected
 										</span>
 									{/if}
 									<ChevronDown
-										size={16}
+										size={14}
 										class="opacity-60 transition-transform {expanded ? 'rotate-0' : '-rotate-90'}"
 									/>
 								</button>
@@ -437,7 +454,7 @@
 									{#if selState !== 'all'}
 										<button
 											type="button"
-											class="lg-btn lg-btn-ghost h-7 !px-2 text-xs"
+											class="lg-btn lg-btn-ghost lg-btn-xs"
 											onclick={() => selectAllInGroup(routerGroup)}
 											title="Select all healthy routers in {location}"
 										>
@@ -448,7 +465,7 @@
 									{#if selState !== 'none'}
 										<button
 											type="button"
-											class="lg-btn lg-btn-ghost h-7 !px-2 text-xs"
+											class="lg-btn lg-btn-ghost lg-btn-xs"
 											onclick={() => clearGroup(routerGroup)}
 											title="Deselect all routers in {location}"
 										>
@@ -462,7 +479,7 @@
 							{#if expanded}
 								<div
 									id={`${anchorId}-content`}
-									class="grid gap-2 p-3"
+									class="grid gap-2 pt-2.5"
 									style="grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));"
 								>
 									{#each routerGroup as rt (rt.id)}
@@ -472,7 +489,7 @@
 										<button
 											type="button"
 											data-router-id={rt.id.toString()}
-											class="group relative flex scroll-mt-[140px] flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50 {selected
+											class="group relative flex scroll-mt-[140px] items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55 {selected
 												? 'shadow-sm'
 												: healthy
 													? 'hover:border-(--color-border-strong) hover:bg-(--color-surface)/40'
@@ -481,78 +498,60 @@
 												? 'var(--color-accent)'
 												: 'var(--color-border)'};
 											       background-color: {selected
-												? 'color-mix(in oklab, var(--color-accent) 12%, transparent)'
-												: 'transparent'};"
+												? 'color-mix(in oklab, var(--color-accent) 12%, var(--color-bg-elevated))'
+												: 'var(--color-bg-elevated)'};"
 											onclick={() => healthy && toggleSelection(rt.id)}
 											disabled={!healthy}
 											aria-pressed={selected}
-											aria-label={`${rt.name} — ${healthy ? 'healthy' : 'unhealthy'}`}
+											aria-label={`${rt.name} — ${healthy ? 'healthy' : 'unreachable'}${rt.bmpActive ? ', BMP active' : ''}`}
+											title={routerTitle(rt, healthy, lastCheck)}
 										>
-											<span class="flex w-full items-center gap-2">
-												<RouterIcon size={14} class="shrink-0 opacity-60" />
-												<span class="truncate text-sm font-medium">{rt.name}</span>
-												{#if rt.bmpActive}
-													<span
-														class="lg-badge lg-badge-info !px-1.5 !py-0 text-[10px]"
-														title="BMP real-time telemetry active"
-													>
-														BMP
-													</span>
-												{/if}
-												{#if selected}
-													<span
-														class="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-														style="background-color: var(--color-accent);
-														       color: var(--color-on-accent);"
-														aria-hidden="true"
-													>
-														<Check size={12} />
-													</span>
-												{/if}
-											</span>
-
 											<span
-												class="flex w-full items-center gap-1.5 text-xs"
-												style="color: var(--color-fg-muted);"
-											>
-												{#if healthy}
-													<CircleCheck
-														size={12}
-														style="color: var(--color-success);"
-														aria-hidden="true"
-													/>
-													<span>healthy</span>
-												{:else}
-													<CircleX
-														size={12}
-														style="color: var(--color-danger);"
-														aria-hidden="true"
-													/>
-													<span>unreachable</span>
-												{/if}
-												{#if lastCheck}
-													<span aria-hidden="true">·</span>
-													<time
-														class="font-mono"
-														datetime={isoTime(lastCheck)}
-														title={`Last health check: ${absoluteTime(lastCheck)}`}
-													>
-														{relativeTime(lastCheck, $now)}
-													</time>
-												{/if}
-											</span>
+												class="lg-status-dot"
+												style="background-color: {healthy
+													? 'var(--color-success)'
+													: 'var(--color-danger)'};"
+												aria-hidden="true"
+											></span>
+											<span class="min-w-0 flex-1 truncate text-sm font-medium">{rt.name}</span>
+											{#if rt.bmpActive}
+												<span
+													class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium"
+													style="background-color: color-mix(in oklab, var(--color-info) 12%, transparent); color: var(--color-info);"
+													title="BMP real-time telemetry active"
+												>
+													BMP
+												</span>
+											{/if}
+											{#if selected}
+												<span
+													class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+													style="background-color: var(--color-accent);
+													       color: var(--color-on-accent);"
+													aria-hidden="true"
+												>
+													<Check size={11} />
+												</span>
+											{:else if !healthy}
+												<span
+													class="shrink-0 text-[11px] font-medium"
+													style="color: var(--color-danger);"
+												>
+													unreachable
+												</span>
+											{/if}
 										</button>
 									{/each}
 								</div>
 							{/if}
-						</div>
+						</section>
 					{/each}
 				</div>
 
 				{#if showQuickNav}
 					<nav
 						class="sticky hidden h-max max-h-[calc(100vh-14rem)] w-32 shrink-0 flex-col gap-0.5 overflow-y-auto rounded-lg border p-2 lg:flex"
-						style="top: calc(var(--lg-header-h) + var(--lg-picker-search-h) + 8px);
+						style="top: calc(var(--lg-header-h) + var(--lg-picker-bar-h) + 8px);
 						       background-color: var(--color-bg-elevated);
 						       border-color: var(--color-border);"
 						aria-label="Jump to location"
