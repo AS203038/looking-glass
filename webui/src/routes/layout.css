@@ -74,7 +74,12 @@
 	--lg-picker-search-h: 56px;
 }
 
+html {
+	color-scheme: light;
+}
+
 .dark {
+	color-scheme: dark;
 	--color-ctp-rosewater: #f5e0dc;
 	--color-ctp-flamingo: #f2cdcd;
 	--color-ctp-pink: #f5c2e7;
@@ -141,6 +146,34 @@ body {
 	font-family: var(--font-sans);
 	-webkit-font-smoothing: antialiased;
 	text-rendering: optimizeLegibility;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation-duration: 240ms;
+		animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+	}
+
+	html.theme-transitioning,
+	html.theme-transitioning *,
+	html.theme-transitioning *::before,
+	html.theme-transitioning *::after {
+		transition-property:
+			background-color, border-color, color, fill, stroke, box-shadow, outline-color;
+		transition-duration: 240ms;
+		transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+		transition-delay: 0ms;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+	}
 }
 
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {

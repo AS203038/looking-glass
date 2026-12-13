@@ -9,11 +9,13 @@
 		<link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<meta name="color-scheme" content="light dark" />
 		<meta name="theme-color" content="#eff1f5" media="(prefers-color-scheme: light)" />
 		<meta name="theme-color" content="#1e1e2e" media="(prefers-color-scheme: dark)" />
 		%sveltekit.head%
 		<style>
 			:root {
+				color-scheme: light;
 				--lg-base: #eff1f5;
 				--lg-crust: #dce0e8;
 				--lg-text: #4c4f69;
@@ -21,6 +23,7 @@
 				--lg-overlay: rgba(76, 79, 105, 0.18);
 			}
 			html.dark {
+				color-scheme: dark;
 				--lg-base: #1e1e2e;
 				--lg-crust: #11111b;
 				--lg-text: #cdd6f4;
