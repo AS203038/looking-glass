@@ -1,0 +1,1088 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://as203038.github.io/looking-glass/bmp/">
+      
+      
+        <link rel="prev" href="../configuration/">
+      
+      
+        <link rel="next" href="../metrics/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>BMP Support - Looking Glass</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#bgp-monitoring-protocol-bmp-support" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Looking Glass" class="md-header__button md-logo" aria-label="Looking Glass" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Looking Glass
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              BMP Support
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="blue"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="blue"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/AS203038/looking-glass" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Looking Glass" class="md-nav__button md-logo" aria-label="Looking Glass" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Looking Glass
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AS203038/looking-glass" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Welcome
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BMP Support
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BMP Support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-overview-of-bmp-in-looking-glass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Overview of BMP in Looking Glass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-benefits-of-bmp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Benefits of BMP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-drawbacks-and-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Drawbacks and Limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-bmp-and-ssh-mutual-exclusivity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. BMP and SSH Mutual Exclusivity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. BMP and SSH Mutual Exclusivity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-mutual-exclusivity-decision-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Mutual Exclusivity Decision Flow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#operational-modes-explained" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operational Modes Explained
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-configuration-reference-operational-quirks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Configuration Reference &amp; Operational Quirks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Configuration Reference &amp; Operational Quirks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#enabling-bmp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Enabling BMP
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#device-matching" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Device Matching
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#longest-prefix-match-lpm-probing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Longest Prefix Match (LPM) Probing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics & Dashboards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../router-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Router Templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../router-hardening/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Router Hardening
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-overview-of-bmp-in-looking-glass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Overview of BMP in Looking Glass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-benefits-of-bmp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Benefits of BMP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-drawbacks-and-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Drawbacks and Limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-bmp-and-ssh-mutual-exclusivity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. BMP and SSH Mutual Exclusivity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. BMP and SSH Mutual Exclusivity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-mutual-exclusivity-decision-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Mutual Exclusivity Decision Flow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#operational-modes-explained" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operational Modes Explained
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-configuration-reference-operational-quirks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Configuration Reference &amp; Operational Quirks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Configuration Reference &amp; Operational Quirks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#enabling-bmp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Enabling BMP
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#device-matching" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Device Matching
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#longest-prefix-match-lpm-probing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Longest Prefix Match (LPM) Probing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="bgp-monitoring-protocol-bmp-support">BGP Monitoring Protocol (BMP) Support<a class="headerlink" href="#bgp-monitoring-protocol-bmp-support" title="Permanent link">&para;</a></h1>
+<p>Looking Glass integrates a production-grade, vendor-agnostic BGP Monitoring Protocol (BMP, RFC 7854 / RFC 8671 / RFC 9069) collector with full BGP-4 wire decoding (RFC 4271 / 4760 / 4724 / 6793 / 7911 / 8092 / 8654 / 8950 / 9072). This document describes how BMP is implemented in Looking Glass, its benefits and drawbacks, how it interacts with standard SSH-based operations, configuration guidelines, and operational details.</p>
+<hr />
+<h2 id="1-overview-of-bmp-in-looking-glass">1. Overview of BMP in Looking Glass<a class="headerlink" href="#1-overview-of-bmp-in-looking-glass" title="Permanent link">&para;</a></h2>
+<p>The Looking Glass BMP collector runs a background TCP listener that receives real-time BGP telemetry directly from BMP-capable routers and route servers. Instead of running heavy command-line parsing over SSH on every user request, Looking Glass ingests standard BMP streams to build and maintain a real-time copy of the routing tables (Adj-RIB-In pre-policy and post-policy, Adj-RIB-Out, and Loc-RIB) and BGP peer session states.</p>
+<p>Each incoming TCP session runs a bounded two-stage pipeline:
+1. <strong>Reader</strong>: Validates BMP framing (<code>maxBMPMessageLen</code> 1 MiB cap), parses Initiation, Termination, Peer Up (including Sent/Received BGP OPEN messages, negotiated capabilities, and ADD-PATH flags), Peer Down (notification/FSM reasons), Stats Reports, and Route Monitoring messages (supporting 2-byte/4-byte ASNs, <code>AS4_PATH</code>, ADD-PATH, Extended Next Hop, End-of-RIB, and mixed IPv4/IPv6 UPDATEs), and pushes events onto a bounded queue.
+2. <strong>Coalescing Writer</strong>: Batches consecutive route updates per <code>(table, peer)</code> into single <code>HMGet</code> + Redis <code>Pipeline</code> operations (flushing on <code>flush_batch_size</code>, <code>flush_interval</code>, or lifecycle/EoR barriers), refreshes session heartbeats (<code>stale_ttl</code>), and reconciles stale peers after reconnection.</p>
+<p>This telemetry is stored in <strong>Redis</strong>, structured across specific namespaces:</p>
+<ul>
+<li><strong>Router Session Metadata</strong> (<code>lg:bmp:session:&lt;router&gt;</code>): JSON <code>RouterSessionInfo</code> holding <code>session_id</code>, <code>local_asn</code>, <code>router_id</code>, <code>sys_name</code>, <code>sys_descr</code>, and heartbeat timestamps with <code>stale_ttl</code> expiry.</li>
+<li><strong>BGP Peers Index</strong> (<code>lg:bmp:peers:&lt;router&gt;</code>): A Hash mapping canonical peer key (<code>&lt;peer_ip&gt;</code> or <code>&lt;peer_ip&gt;@&lt;rd&gt;</code>) to <code>PeerInfo</code> (ASN, BGP ID, description, negotiated address families, dynamic uptime from <code>established_at</code>, state detail, and received/accepted/sent prefix counts).</li>
+<li><strong>Adj-RIB-In</strong> (<code>lg:bmp:rib:&lt;router&gt;:&lt;peer_key&gt;</code>): A Hash mapping BGP prefixes to <code>RouteInfo</code> (or JSON arrays of <code>RouteInfo</code> when ADD-PATH supplies multiple Path IDs for a prefix), including AS-Path, Next-Hop, Origin, MED, Local-Pref, Communities, Large Communities, and pre/post-policy flags.</li>
+<li><strong>Adj-RIB-Out</strong> (<code>lg:bmp:rib:out:&lt;router&gt;:&lt;peer_key&gt;</code>): A Hash storing routes advertised <em>to</em> each peer when the router emits RFC 8671 <code>O=1</code> messages (<code>BGPPeerRoutes</code> in <code>advertised</code> mode).</li>
+<li><strong>Loc-RIB</strong> (<code>lg:bmp:locrib:&lt;router&gt;</code>): A Hash storing local bestpath selections when the router emits RFC 9069 <code>PeerType=3</code> Loc-RIB feeds, used to annotate <code>Bestpath</code> on <code>BGPRoute</code> lookups and support Loc-RIB-only BMP routers.</li>
+<li><strong>Secondary Lookup Indexes</strong> (Redis Sets, streamed via <code>SScan</code>, or intersected via <code>SInter</code> for multi-ASN queries):<ul>
+<li><strong>AS Path Index</strong>: <code>lg:bmp:index:as:&lt;router&gt;:&lt;asn&gt;</code> contains IPv6-safe members formatted as <code>&lt;peer_key&gt;|&lt;prefix&gt;</code> for rapid AS-Path filtering. Only patterns whose ASNs are bounded on both sides by <code>_</code>, <code>^</code>, <code>$</code>, space, or tab use the index; bare ASN patterns (e.g. <code>"64512"</code>) and regex alternation/quantifiers fall back to <code>HScan</code>.</li>
+<li><strong>Community Index</strong>: <code>lg:bmp:index:community:&lt;router&gt;:&lt;community&gt;</code> maps Standard Communities to <code>&lt;peer_key&gt;|&lt;prefix&gt;</code>.</li>
+<li><strong>Large Community Index</strong>: <code>lg:bmp:index:large_community:&lt;router&gt;:&lt;lc&gt;</code> maps Large Communities to <code>&lt;peer_key&gt;|&lt;prefix&gt;</code>.</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h2 id="2-benefits-of-bmp">2. Benefits of BMP<a class="headerlink" href="#2-benefits-of-bmp" title="Permanent link">&para;</a></h2>
+<p>Implementing BMP in Looking Glass offers several advantages over traditional SSH command scraping:</p>
+<ul>
+<li><strong>Extreme Performance (<code>&lt; 1ms</code> Lookups)</strong>: Since the routing table is cached in-memory inside Redis, BGP lookups bypass the router completely. Query latency drops from seconds (needed for SSH handshakes and CLI scraping) to sub-millisecond speeds.</li>
+<li><strong>Zero CPU Load on Core Routers</strong>: In high-traffic environments, hundreds of users querying a Looking Glass simultaneously can exhaust SSH connection pools or peg the CPU of a production router's control plane. BMP shifts all lookup computation and querying load away from the router to Looking Glass and Redis.</li>
+<li><strong>SSH-Free (Credential-Free) Setup</strong>: For high-scale public Internet Exchange Points (IXPs) or route servers, exposing SSH credentials to a looking glass application is a security risk. In BMP mode, Looking Glass can run without <em>any</em> SSH credentials or key access configured for the router, relying purely on the incoming BMP telemetry stream.</li>
+<li><strong>Automatic Route Reconciliation &amp; Session Fencing</strong>: When a <code>PeerUp</code> message is received, Looking Glass flushes pre-existing RIB-In/RIB-Out entries and secondary index Sets for that peer before processing the fresh dump. On collector reconnection, the new session fences and cancels any prior in-process session for the same router, runs <code>ReconcileStalePeers</code> after End-of-RIB (or a 10s fallback), and if a router disconnects without a <code>Termination</code> message sets <code>stale_ttl</code> expiry on <code>lg:bmp:session:&lt;router&gt;</code>, <code>lg:bmp:peers:&lt;router&gt;</code>, and <code>lg:bmp:locrib:&lt;router&gt;</code> so <code>IsBMPActive</code> becomes <code>false</code> once expired (per-peer RIB and index keys are cleaned on reconnect/<code>PeerUp</code>/<code>PeerDown</code>/<code>Termination</code>/reconciliation).</li>
+<li><strong>Instantaneous Session Teardown</strong>: When a <code>Termination</code> message is processed, Looking Glass immediately deletes the router's session, peers, Loc-RIB, and all per-peer RIB/index keys in Redis. When a <code>PeerDown</code> message is processed, Looking Glass immediately flushes that peer's Adj-RIB-In, Adj-RIB-Out, and secondary index entries while retaining the peer record in <code>lg:bmp:peers:&lt;router&gt;</code> with <code>state: "down"</code> and <code>state_detail</code> (so <code>BGPSummary</code> surfaces the down reason and <code>IsBMPActive</code> remains <code>true</code>).</li>
+</ul>
+<hr />
+<h2 id="3-drawbacks-and-limitations">3. Drawbacks and Limitations<a class="headerlink" href="#3-drawbacks-and-limitations" title="Permanent link">&para;</a></h2>
+<p>While BMP is highly performant, it has distinct architectural trade-offs that operators must understand:</p>
+<ul>
+<li><strong>BGP-Only Scope</strong>: BMP only monitors BGP telemetry. It cannot execute active diagnostics like <code>ping</code> or <code>traceroute</code>. If a router is deployed in a BMP-only/SSH-free setup, trying to execute a ping or traceroute will return a clear error.</li>
+<li><strong>Adj-RIB-Out &amp; Loc-RIB Require Router Support</strong>: <code>BGPPeerRoutes</code> in <code>advertised</code> mode requires the router to send RFC 8671 Adj-RIB-Out (<code>O=1</code>) Route Monitoring messages, and <code>best</code> path annotation requires RFC 9069 Loc-RIB (<code>PeerType=3</code>) feeds. Routers exporting Adj-RIB-In only will report empty <code>advertised</code> results under BMP mode.</li>
+<li><strong>Vendor-Dependent Attribute Coverage</strong>: Some vendors may omit specific path attributes (such as transit communities, MEDs, or Local Preference) in their BMP Route Monitoring messages or format them in a proprietary manner.</li>
+<li><strong>Hard Redis Dependency</strong>: The BMP collector cannot operate without Redis. If <code>bmp.enabled</code> is <code>true</code> while <code>redis.enabled</code> is <code>false</code>, Looking Glass logs an error and does not start the BMP collector.</li>
+</ul>
+<hr />
+<h2 id="4-bmp-and-ssh-mutual-exclusivity">4. BMP and SSH Mutual Exclusivity<a class="headerlink" href="#4-bmp-and-ssh-mutual-exclusivity" title="Permanent link">&para;</a></h2>
+<p>In Looking Glass, BGP queries for a single router are <strong>mutually exclusive</strong> between BMP and SSH modes.</p>
+<h3 id="the-mutual-exclusivity-decision-flow">The Mutual Exclusivity Decision Flow<a class="headerlink" href="#the-mutual-exclusivity-decision-flow" title="Permanent link">&para;</a></h3>
+<p>When a client requests a BGP query (<code>BGPSummary</code>, <code>BGPRoute</code>, <code>BGPPeerRoutes</code>, <code>BGPCommunity</code>, <code>BGPLargeCommunity</code>, or <code>BGPASPath</code>, and their <code>*Stream</code> variants), the Looking Glass server determines how to serve the request:</p>
+<pre class="mermaid"><code>flowchart TD
+    Start["Client BGP Request"] --&gt; Scoped{"Scoped IPv6 link-local peer?&lt;br&gt;(e.g. fe80::1%eth0)"}
+    Scoped --&gt;|Yes| SSHConfigured
+    Scoped --&gt;|No| Decision{"Is BMP telemetry active in Redis?&lt;br&gt;&lt;code&gt;IsBMPActive(router_name)&lt;/code&gt;"}
+
+    Decision --&gt;|Yes| BMPActive["&lt;b&gt;[BMP Active Mode]&lt;/b&gt;&lt;br&gt;- Serve instantly from Redis BMP indices&lt;br&gt;- Bypasses SSH completely"]
+    Decision --&gt;|No| SSHConfigured{"Is SSH configured?&lt;br&gt;&lt;code&gt;HasSSHCredentials(router)&lt;/code&gt;"}
+
+    SSHConfigured --&gt;|Yes| SSHExec["&lt;b&gt;[SSH Fallback Mode]&lt;/b&gt;&lt;br&gt;Execute CLI over SSH and parse raw output"]
+    SSHConfigured --&gt;|No| Fail["&lt;b&gt;[Auth / Exec Error]&lt;/b&gt;&lt;br&gt;Fail immediately (no SSH dial)"]</code></pre>
+<h3 id="operational-modes-explained">Operational Modes Explained<a class="headerlink" href="#operational-modes-explained" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>BMP Active Mode</strong>: If Looking Glass detects active peer or Loc-RIB telemetry in Redis for a router (<code>IsBMPActive</code> is true), BGP queries are served <strong>exclusively</strong> from Redis and <strong>never</strong> make an SSH connection. Unary RPCs (and <code>STREAM_MODE_RAW</code> streams) include the banner <code>Served from stateless BMP Redis store\n</code>; <code>STREAM_MODE_PREFER_STRUCTURED</code> streams omit this raw banner chunk.<ul>
+<li><em>Exception</em>: In <code>BGPPeerRoutes</code> / <code>BGPPeerRoutesStream</code>, passing a scoped IPv6 link-local <code>peer_ip</code> (such as <code>fe80::1%eth0</code>) intentionally bypasses BMP lookup and falls back to SSH.</li>
+</ul>
+</li>
+<li><strong>SSH Fallback Mode (with SSH configured)</strong>: If there is no active BMP telemetry in Redis (e.g., the BMP session is down and <code>stale_ttl</code> has expired, or has never connected), the server falls back to standard SSH execution. It connects to the router using configured credentials, runs the templated CLI commands, and parses the raw text.</li>
+<li><strong>BMP-Only Setup (No SSH credentials)</strong>: If the router has no SSH username configured in <code>config.yaml</code> (<code>HasSSHCredentials</code> checks <code>username != ""</code>) and BMP telemetry is inactive, <code>withSSHClient</code> immediately returns <code>errs.AuthFailed</code> (logged internally at <code>WARN</code>) without attempting any SSH dial or socket connection; the gRPC/ConnectRPC layer maps this via <code>execError</code> to <code>errs.ExecFailed</code> (<code>"execution error"</code>, Connect code <code>unavailable</code>) on the wire.</li>
+</ol>
+<blockquote>
+<p>⚠️ <strong>Warning on Hybrid/Fallback Setups</strong>: If you configure both SSH credentials and BMP on a single router, an interruption in the BMP session lasting beyond <code>stale_ttl</code> will cause BGP queries to fall back to SSH template execution. Under heavy looking glass traffic, this can suddenly flood your router's control plane with SSH login requests and CLI parsing jobs. For production high-traffic deployments, <strong>BMP-Only setups</strong> (omitting SSH credentials) are strongly recommended to enforce absolute protection.</p>
+</blockquote>
+<hr />
+<h2 id="5-configuration-reference-operational-quirks">5. Configuration Reference &amp; Operational Quirks<a class="headerlink" href="#5-configuration-reference-operational-quirks" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>⚠️ <strong>Security Note — Privileged Interface</strong>: The BMP TCP listener (<code>bmp.listen</code>, default <code>:11019</code>) is a <strong>privileged, unauthenticated telemetry interface</strong>. Operators <strong>must</strong> protect it at the network/host firewall layer (or private management VRF/VPN) so only trusted routers can connect. Use <code>bmp.allowed_cidrs</code> and <code>bmp.strict_router_match: true</code> for defence in depth; exposed unauthenticated BMP ports allow attackers to inject spoofed BGP telemetry into Redis.</p>
+</blockquote>
+<h3 id="enabling-bmp">Enabling BMP<a class="headerlink" href="#enabling-bmp" title="Permanent link">&para;</a></h3>
+<p>To enable the BMP collector, configure the top-level <code>bmp</code> block in <code>config.yaml</code> (alongside <code>redis</code>):</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">bmp</span><span class="p">:</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">listen</span><span class="p">:</span><span class="w"> </span><span class="s">":11019"</span><span class="w">             </span><span class="c1"># TCP listen address for incoming feeds</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nt">max_connections</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span><span class="w">         </span><span class="c1"># Max concurrent BMP TCP connections</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">read_timeout</span><span class="p">:</span><span class="w"> </span><span class="s">"0s"</span><span class="w">           </span><span class="c1"># Optional idle read deadline (0 = TCP keepalives)</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span><span class="nt">stale_ttl</span><span class="p">:</span><span class="w"> </span><span class="s">"90s"</span><span class="w">             </span><span class="c1"># Session heartbeat &amp; disconnect grace TTL</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span><span class="nt">flush_interval</span><span class="p">:</span><span class="w"> </span><span class="s">"100ms"</span><span class="w">      </span><span class="c1"># Write-coalescing flush interval</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span><span class="nt">flush_batch_size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span><span class="w">        </span><span class="c1"># Max updates buffered per flush</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span><span class="nt">allowed_cidrs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span><span class="w">            </span><span class="c1"># Optional IP/CIDR allowlist</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">  </span><span class="nt">strict_router_match</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">   </span><span class="c1"># Reject unmatched BMP feeds when true</span>
+</span></code></pre></div>
+<ul>
+<li><strong><code>enabled</code></strong>: Set to <code>true</code> to start the concurrent background TCP server and enable BMP lookups. Requires a configured <code>redis</code> block.</li>
+<li><strong><code>listen</code></strong>: The address and TCP port where Looking Glass listens for BMP client connections (defaults to <code>":11019"</code>).</li>
+<li><strong><code>max_connections</code></strong>: Caps concurrent incoming BMP TCP feeds (defaults to <code>256</code>).</li>
+<li><strong><code>read_timeout</code></strong>: Optional idle read deadline per BMP frame (<code>0</code> relies on OS TCP keepalives set at 30s).</li>
+<li><strong><code>stale_ttl</code></strong>: Controls both the active session heartbeat TTL in Redis and the grace period before disconnected router state expires (defaults to <code>90s</code>).</li>
+<li><strong><code>flush_interval</code> / <code>flush_batch_size</code></strong>: Controls write coalescing into batched Redis <code>HMGet</code> + <code>Pipeline</code> operations (defaults to <code>100ms</code> and <code>256</code> updates).</li>
+<li><strong><code>allowed_cidrs</code></strong>: Optional list of IPv4/IPv6 addresses or CIDR prefixes allowed to connect to the BMP TCP port.</li>
+<li><strong><code>strict_router_match</code></strong>: When <code>true</code>, closes connections that do not match any configured device (by <code>bmp_address</code>, <code>hostname</code>, <code>source4</code>/<code>source6</code>, or <code>Initiation</code> <code>sysName</code>) instead of falling back to the raw remote IP.</li>
+<li><strong>Frame Size Cap &amp; Pagination</strong>: Incoming BMP frames larger than 1 MiB (<code>maxBMPMessageLen</code>) are rejected before payload allocation. <code>BGPPeerRoutes</code> queries stream via Redis <code>HScan</code> (<code>limit</code> / <code>page_token</code>), and single-ASN / community secondary index lookups stream via <code>SScan</code> (multi-ASN AS-path queries use Redis <code>SInter</code>).</li>
+</ul>
+<h3 id="device-matching">Device Matching<a class="headerlink" href="#device-matching" title="Permanent link">&para;</a></h3>
+<p>When a router dials the Looking Glass BMP TCP port, Looking Glass associates the incoming telemetry with one of the devices in <code>devices</code> using the following order (normalizing IPv4-mapped IPv6 addresses):</p>
+<ol>
+<li><strong><code>devices[].bmp_address</code> or literal <code>devices[].hostname</code> IP</strong> <em>(checked together in Pass 1 in device list order)</em>: Explicit IPv4/IPv6 address, CIDR prefix (e.g. <code>"198.51.100.0/24"</code>), or literal IP in <code>hostname</code> (with <code>:port</code> stripped). Note that an earlier device matching by literal <code>hostname</code> wins over a later device matching by <code>bmp_address</code>.</li>
+<li><strong><code>devices[].source4</code> / <code>source6</code></strong>: Non-loopback configured source addresses (or loopback when connecting from loopback).</li>
+<li><strong>DNS resolution</strong>: Resolves non-IP <code>bmp_address</code> or <code>hostname</code> values (2s timeout).</li>
+<li>
+<p><strong>BMP <code>Initiation</code> <code>sysName</code></strong>: Case-insensitive match against <code>devices[].name</code> or stripped <code>devices[].hostname</code>.</p>
+</li>
+<li>
+<p><strong>Fallback Behavior</strong>: If none of the above match and <code>strict_router_match</code> is <code>false</code>, Looking Glass registers telemetry under the normalized remote IP address. If your router dials from a loopback or management IP that differs from <code>hostname</code>, set <code>bmp_address</code> on the device entry (or enable <code>strict_router_match: true</code> during rollout to catch mismatches early).</p>
+</li>
+</ol>
+<h3 id="longest-prefix-match-lpm-probing">Longest Prefix Match (LPM) Probing<a class="headerlink" href="#longest-prefix-match-lpm-probing" title="Permanent link">&para;</a></h3>
+<p>Looking Glass's BMP lookup engine implements a global Longest Prefix Match (LPM) algorithm:</p>
+<ol>
+<li><strong>Enclosing Candidate Generation</strong>: For a bare IP (<code>192.0.2.1</code>), Looking Glass generates all 33 IPv4 (or 129 IPv6) enclosing masks from <code>/32</code> down to <code>/0</code>. For a CIDR (<code>192.0.2.0/24</code>), generation starts at the prefix's own mask length (<code>/24</code> down to <code>/0</code>) so more-specifics are never returned as enclosing matches.</li>
+<li><strong>Pipelined <code>HMGet</code> Probing</strong>: Looking Glass probes all peer Adj-RIB-In hashes in pipelined batches of 64 peers, followed by Loc-RIB (<code>lg:bmp:locrib:&lt;router&gt;</code>) via <code>HMGet</code>.</li>
+<li><strong>Global LPM Selection</strong>: Looking Glass picks the longest prefix mask across all peers/Loc-RIB that has at least one non-rejected path, returns all non-rejected paths at that exact winning prefix length, and sets <code>Bestpath = true</code> on paths matching Loc-RIB.</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.expand", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

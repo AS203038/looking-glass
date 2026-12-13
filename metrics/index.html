@@ -1,0 +1,1979 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://as203038.github.io/looking-glass/metrics/">
+      
+      
+        <link rel="prev" href="../bmp/">
+      
+      
+        <link rel="next" href="../deployment/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Metrics & Dashboards - Looking Glass</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="blue">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#prometheus-metrics-grafana-dashboard" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Looking Glass" class="md-header__button md-logo" aria-label="Looking Glass" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Looking Glass
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Metrics & Dashboards
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="blue"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="blue"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/AS203038/looking-glass" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Looking Glass" class="md-nav__button md-logo" aria-label="Looking Glass" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Looking Glass
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AS203038/looking-glass" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Welcome
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bmp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BMP Support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics & Dashboards
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics & Dashboards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#startup-safety-fail-fast-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Startup Safety &amp; Fail-Fast Behavior
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kubernetes-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Kubernetes Deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grafana-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grafana Dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metric-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Metric Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Metric Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#process-build-runtime-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Process, Build, Runtime &amp; Inventory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#http-edge-listener" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTTP Edge Listener
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#connectrpc-streaming-api-microversions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ConnectRPC, Streaming &amp; API Microversions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#output-parsers-target-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output Parsers &amp; Target Validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#router-fleet-health-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Router Fleet &amp; Health Checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ssh-pools-auth-netconf-transport" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SSH Pools, Auth &amp; NETCONF Transport
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#redis-rpc-response-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Redis &amp; RPC Response Cache
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bmp-collector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BMP Collector
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bgp-communities" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BGP Communities
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../router-templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Router Templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../router-hardening/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Router Hardening
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#startup-safety-fail-fast-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Startup Safety &amp; Fail-Fast Behavior
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kubernetes-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Kubernetes Deployment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grafana-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grafana Dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metric-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Metric Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Metric Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#process-build-runtime-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Process, Build, Runtime &amp; Inventory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#http-edge-listener" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTTP Edge Listener
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#connectrpc-streaming-api-microversions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ConnectRPC, Streaming &amp; API Microversions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#output-parsers-target-validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output Parsers &amp; Target Validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#router-fleet-health-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Router Fleet &amp; Health Checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ssh-pools-auth-netconf-transport" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SSH Pools, Auth &amp; NETCONF Transport
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#redis-rpc-response-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Redis &amp; RPC Response Cache
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bmp-collector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BMP Collector
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bgp-communities" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BGP Communities
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="prometheus-metrics-grafana-dashboard">Prometheus Metrics &amp; Grafana Dashboard<a class="headerlink" href="#prometheus-metrics-grafana-dashboard" title="Permanent link">&para;</a></h1>
+<p>Looking Glass exposes comprehensive Prometheus metrics on a <strong>separate, dedicated HTTP listener</strong> configured under <code>metrics:</code> in <code>config.yaml</code>. Keeping exposition completely isolated from <code>grpc.listen</code> ensures public-facing Ingresses, LoadBalancers, and proxies serving the WebUI and gRPC API cannot accidentally expose operational telemetry.</p>
+<hr />
+<h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
+<p>Metrics are <strong>disabled by default</strong>. When enabled without an explicit <code>listen</code> address, Looking Glass binds <code>":9090"</code> (use <code>"127.0.0.1:9090"</code> if you want loopback-only local binding):</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">metrics</span><span class="p">:</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="nt">listen</span><span class="p">:</span><span class="w"> </span><span class="s">":9090"</span><span class="w">          </span><span class="c1"># Use "127.0.0.1:9090" for loopback-only binding</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">"/metrics"</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="nt">go_runtime</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="nt">per_peer_bmp</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Default</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>metrics.enabled</code></td>
+<td style="text-align: left;"><code>false</code></td>
+<td style="text-align: left;">Enables the isolated Prometheus metrics HTTP server and internal metric recording.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>metrics.listen</code></td>
+<td style="text-align: left;"><code>":9090"</code></td>
+<td style="text-align: left;">TCP <code>host:port</code> bind address (defaults to <code>":9090"</code>; set <code>"127.0.0.1:9090"</code> for loopback-only local binding).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>metrics.path</code></td>
+<td style="text-align: left;"><code>"/metrics"</code></td>
+<td style="text-align: left;">Clean single-slash HTTP path (must start with <code>/</code>, no queries, fragments, <code>..</code> segments, or backslashes).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>metrics.go_runtime</code></td>
+<td style="text-align: left;"><code>true</code></td>
+<td style="text-align: left;">Registers Prometheus Go runtime, process, and build collectors (<code>go_*</code>, <code>process_*</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>metrics.per_peer_bmp</code></td>
+<td style="text-align: left;"><code>false</code></td>
+<td style="text-align: left;">Emits per-BGP-peer BMP gauges (<code>looking_glass_bmp_peer_up</code>, <code>looking_glass_bmp_peer_prefixes</code>). Disabled by default to bound series cardinality on full-table routers.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="startup-safety-fail-fast-behavior">Startup Safety &amp; Fail-Fast Behavior<a class="headerlink" href="#startup-safety-fail-fast-behavior" title="Permanent link">&para;</a></h3>
+<p>When <code>metrics.enabled: true</code>:</p>
+<ol>
+<li><code>ValidateConfig</code> rejects overlapping <code>metrics.listen</code> / <code>grpc.listen</code> or <code>metrics.listen</code> / <code>bmp.listen</code> bindings (when <code>bmp.enabled: true</code>), invalid ports (outside <code>0</code>–<code>65535</code>; port <code>0</code> requests an OS-assigned ephemeral port and skips overlap checks), and unsafe <code>metrics.path</code> strings before starting listeners.</li>
+<li><code>ListenAndServe</code> binds <code>metrics.listen</code> synchronously via <code>net.Listen</code>. If binding fails, the server exits immediately with exit code <code>5</code> (<code>exitMetricsStart</code>) and logs an error on component <code>metrics</code>.</li>
+<li>The metrics server mounts <strong>only</strong> <code>GET</code> and <code>HEAD</code> handlers at <code>metrics.path</code> (returning <code>404</code> elsewhere and <code>405</code> with <code>Allow: GET, HEAD</code> for other methods) with <code>X-Content-Type-Options: nosniff</code>, <code>Cache-Control: no-store</code>, and <code>X-Frame-Options: DENY</code>.</li>
+<li><code>Makefile</code>'s <code>docker-run</code> target publishes <code>-p 9090:9090</code>, while <code>Dockerfile</code> intentionally does <strong>not</strong> declare <code>EXPOSE 9090</code>.</li>
+</ol>
+<hr />
+<h2 id="kubernetes-deployment">Kubernetes Deployment<a class="headerlink" href="#kubernetes-deployment" title="Permanent link">&para;</a></h2>
+<p>In Kubernetes, bind <code>metrics.listen: ":9090"</code> on the container without exposing port <code>9090</code> on any external <code>Ingress</code> or <code>LoadBalancer</code>. Restrict scraping inside the cluster using a <code>ServiceMonitor</code> / <code>PodMonitor</code> and <code>NetworkPolicy</code>:</p>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v1</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Service</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nt">metadata</span><span class="p">:</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass-metrics</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">labels</span><span class="p">:</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">    </span><span class="nt">app</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="nt">spec</span><span class="p">:</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span><span class="nt">selector</span><span class="p">:</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span><span class="nt">app</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span><span class="nt">ports</span><span class="p">:</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">metrics</span>
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">      </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">9090</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">      </span><span class="nt">targetPort</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">9090</span>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">      </span><span class="nt">protocol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">TCP</span>
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="nn">---</span>
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">monitoring.coreos.com/v1</span>
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ServiceMonitor</span>
+</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="nt">metadata</span><span class="p">:</span>
+</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass</span>
+</span><span id="__span-1-20"><a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="nt">spec</span><span class="p">:</span>
+</span><span id="__span-1-21"><a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a><span class="w">  </span><span class="nt">selector</span><span class="p">:</span>
+</span><span id="__span-1-22"><a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a><span class="w">    </span><span class="nt">matchLabels</span><span class="p">:</span>
+</span><span id="__span-1-23"><a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a><span class="w">      </span><span class="nt">app</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass</span>
+</span><span id="__span-1-24"><a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="w">  </span><span class="nt">endpoints</span><span class="p">:</span>
+</span><span id="__span-1-25"><a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">metrics</span>
+</span><span id="__span-1-26"><a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a><span class="w">      </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/metrics</span>
+</span><span id="__span-1-27"><a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a><span class="w">      </span><span class="nt">interval</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30s</span>
+</span><span id="__span-1-28"><a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a><span class="nn">---</span>
+</span><span id="__span-1-29"><a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">networking.k8s.io/v1</span>
+</span><span id="__span-1-30"><a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">NetworkPolicy</span>
+</span><span id="__span-1-31"><a id="__codelineno-1-31" name="__codelineno-1-31" href="#__codelineno-1-31"></a><span class="nt">metadata</span><span class="p">:</span>
+</span><span id="__span-1-32"><a id="__codelineno-1-32" name="__codelineno-1-32" href="#__codelineno-1-32"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass-metrics-ingress</span>
+</span><span id="__span-1-33"><a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a><span class="nt">spec</span><span class="p">:</span>
+</span><span id="__span-1-34"><a id="__codelineno-1-34" name="__codelineno-1-34" href="#__codelineno-1-34"></a><span class="w">  </span><span class="nt">podSelector</span><span class="p">:</span>
+</span><span id="__span-1-35"><a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a><span class="w">    </span><span class="nt">matchLabels</span><span class="p">:</span>
+</span><span id="__span-1-36"><a id="__codelineno-1-36" name="__codelineno-1-36" href="#__codelineno-1-36"></a><span class="w">      </span><span class="nt">app</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">looking-glass</span>
+</span><span id="__span-1-37"><a id="__codelineno-1-37" name="__codelineno-1-37" href="#__codelineno-1-37"></a><span class="w">  </span><span class="nt">policyTypes</span><span class="p">:</span>
+</span><span id="__span-1-38"><a id="__codelineno-1-38" name="__codelineno-1-38" href="#__codelineno-1-38"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Ingress</span>
+</span><span id="__span-1-39"><a id="__codelineno-1-39" name="__codelineno-1-39" href="#__codelineno-1-39"></a><span class="w">  </span><span class="nt">ingress</span><span class="p">:</span>
+</span><span id="__span-1-40"><a id="__codelineno-1-40" name="__codelineno-1-40" href="#__codelineno-1-40"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">from</span><span class="p">:</span>
+</span><span id="__span-1-41"><a id="__codelineno-1-41" name="__codelineno-1-41" href="#__codelineno-1-41"></a><span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">namespaceSelector</span><span class="p">:</span>
+</span><span id="__span-1-42"><a id="__codelineno-1-42" name="__codelineno-1-42" href="#__codelineno-1-42"></a><span class="w">            </span><span class="nt">matchLabels</span><span class="p">:</span>
+</span><span id="__span-1-43"><a id="__codelineno-1-43" name="__codelineno-1-43" href="#__codelineno-1-43"></a><span class="w">              </span><span class="nt">kubernetes.io/metadata.name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">monitoring</span>
+</span><span id="__span-1-44"><a id="__codelineno-1-44" name="__codelineno-1-44" href="#__codelineno-1-44"></a><span class="w">      </span><span class="nt">ports</span><span class="p">:</span>
+</span><span id="__span-1-45"><a id="__codelineno-1-45" name="__codelineno-1-45" href="#__codelineno-1-45"></a><span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">9090</span>
+</span><span id="__span-1-46"><a id="__codelineno-1-46" name="__codelineno-1-46" href="#__codelineno-1-46"></a><span class="w">          </span><span class="nt">protocol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">TCP</span>
+</span></code></pre></div>
+<hr />
+<h2 id="grafana-dashboard">Grafana Dashboard<a class="headerlink" href="#grafana-dashboard" title="Permanent link">&para;</a></h2>
+<p>Import <a href="https://github.com/AS203038/looking-glass/blob/next/deploy/grafana/looking-glass-dashboard.json"><code>deploy/grafana/looking-glass-dashboard.json</code></a> into Grafana (also bundled in GoReleaser server release archives):</p>
+<ul>
+<li><strong>Template variables:</strong> <code>datasource</code> (Prometheus), <code>job</code>, <code>instance</code>, <code>router</code>, <code>op</code>.</li>
+<li><strong>9 organized sections:</strong></li>
+<li>Overview &amp; Golden Signals</li>
+<li>Router Fleet &amp; Health Checks</li>
+<li>ConnectRPC, Streaming &amp; API Microversions</li>
+<li>SSH Pools, Commands &amp; NETCONF (including OpenSSH CA cert expiration countdown)</li>
+<li>Output Parsers &amp; Templates</li>
+<li>Redis &amp; RPC Response Cache</li>
+<li>BMP Collector Telemetry</li>
+<li>BGP Communities, DNS &amp; HTTP Edge</li>
+<li>Go Runtime, Process, Logs &amp; Metrics Endpoint (<code>promhttp_metric_handler_*</code>)</li>
+</ul>
+<hr />
+<h2 id="metric-reference">Metric Reference<a class="headerlink" href="#metric-reference" title="Permanent link">&para;</a></h2>
+<h3 id="process-build-runtime-inventory">Process, Build, Runtime &amp; Inventory<a class="headerlink" href="#process-build-runtime-inventory" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_build_info</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>version</code>, <code>go_version</code></td>
+<td style="text-align: left;">Build metadata (<code>1</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_start_time_seconds</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Unix timestamp when the metrics registry initialized.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_runtime_gomaxprocs</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Configured <code>GOMAXPROCS</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_runtime_gomemlimit_bytes</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Configured <code>GOMEMLIMIT</code> in bytes (<code>0</code> if unlimited).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_feature_enabled</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>feature</code></td>
+<td style="text-align: left;">Enabled state (<code>1</code>/<code>0</code>) for each major subsystem (<code>grpc</code>, <code>web</code>, <code>redis</code>, <code>bmp</code>, <code>communities</code>, <code>communities_rpki_cdr</code>, <code>communities_well_known_http</code>, <code>communities_publish</code>, <code>sentry</code>, <code>security_txt</code>, <code>grpc_tls</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_routers_configured</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Active configured routers in <code>RouterMap</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_routers_dropped_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>reason</code></td>
+<td style="text-align: left;">Devices skipped at startup (<code>empty_hostname</code>, <code>unknown_type</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_router_templates_loaded</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>source</code></td>
+<td style="text-align: left;">Loaded YAML templates by source (<code>builtin</code>, <code>override</code>, <code>custom</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_template_render_errors_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router_type</code>, <code>op</code>, <code>reason</code></td>
+<td style="text-align: left;">Router template command rendering errors.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_log_messages_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>component</code>, <code>level</code></td>
+<td style="text-align: left;">Structured <code>slog</code> messages emitted after level filtering.</td>
+</tr>
+</tbody>
+</table>
+<p>When <code>metrics.go_runtime: true</code>, standard Prometheus <code>go_*</code>, <code>process_*</code>, and <code>promhttp_metric_handler_requests_total</code>, <code>promhttp_metric_handler_requests_in_flight</code>, and <code>promhttp_metric_handler_errors_total</code> metrics are also exported.</p>
+<h3 id="http-edge-listener">HTTP Edge Listener<a class="headerlink" href="#http-edge-listener" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_http_requests_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>route</code>, <code>method</code>, <code>code</code></td>
+<td style="text-align: left;">Total HTTP requests on the main listener (<code>route</code> normalized via allowlist).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_http_requests_in_flight</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>route</code></td>
+<td style="text-align: left;">In-flight HTTP requests on the main listener.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_http_request_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>route</code>, <code>method</code></td>
+<td style="text-align: left;">HTTP request duration in seconds.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_http_response_bytes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>route</code></td>
+<td style="text-align: left;">HTTP response body bytes written.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_http_etag_not_modified_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>route</code></td>
+<td style="text-align: left;"><code>304 Not Modified</code> responses served by ETag validation.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="connectrpc-streaming-api-microversions">ConnectRPC, Streaming &amp; API Microversions<a class="headerlink" href="#connectrpc-streaming-api-microversions" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_requests_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>method</code>, <code>stream</code>, <code>code</code></td>
+<td style="text-align: left;">Completed ConnectRPC requests by Connect status code.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_requests_in_flight</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>method</code>, <code>stream</code></td>
+<td style="text-align: left;">Currently executing ConnectRPC requests.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>method</code>, <code>stream</code>, <code>outcome</code></td>
+<td style="text-align: left;">Total ConnectRPC execution duration.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_api_version_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>method</code>, <code>version</code>, <code>deprecated</code></td>
+<td style="text-align: left;">Requests by negotiated <code>Api-Version</code> microversion (<code>1.0</code>, <code>1.1</code>, <code>unspecified</code>, <code>other</code>) and <code>Deprecation</code> status.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_router_requests_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>router</code>, <code>source</code>, <code>outcome</code></td>
+<td style="text-align: left;">Router-scoped diagnostic operations by source (<code>ssh</code>, <code>netconf</code>, <code>bmp</code>, <code>cache</code>, etc.).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_router_errors_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>router</code>, <code>stage</code></td>
+<td style="text-align: left;">Router-scoped diagnostic errors by stage.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_router_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>op</code>, <code>router</code>, <code>source</code></td>
+<td style="text-align: left;">Router-scoped diagnostic latency.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_stream_mode_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>mode</code></td>
+<td style="text-align: left;">Streaming RPC requests by requested <code>StreamMode</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_stream_fallback_raw_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>router</code></td>
+<td style="text-align: left;"><code>STREAM_MODE_PREFER_STRUCTURED</code> streams that fell back to raw chunks.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_response_bytes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>router</code>, <code>source</code></td>
+<td style="text-align: left;">Raw diagnostic payload bytes returned.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_stream_messages_sent_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>event</code></td>
+<td style="text-align: left;">Streaming ConnectRPC frames emitted by event type.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="output-parsers-target-validation">Output Parsers &amp; Target Validation<a class="headerlink" href="#output-parsers-target-validation" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_parse_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router_type</code>, <code>op</code>, <code>parser_kind</code>, <code>status</code></td>
+<td style="text-align: left;">Output parser executions (<code>native_json</code>, <code>textfsm</code>, <code>builtin</code>, etc.).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_parse_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router_type</code>, <code>op</code>, <code>parser_kind</code></td>
+<td style="text-align: left;">Output parser execution duration.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_parse_input_bytes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router_type</code>, <code>op</code>, <code>parser_kind</code></td>
+<td style="text-align: left;">Raw router output bytes fed into parsers.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_dns_lookups_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>result</code></td>
+<td style="text-align: left;">Server-side DNS target resolution outcomes.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_dns_lookup_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Server-side DNS resolution duration.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_target_validation_rejected_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>reason</code></td>
+<td style="text-align: left;">Diagnostic target inputs rejected by validation.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="router-fleet-health-checks">Router Fleet &amp; Health Checks<a class="headerlink" href="#router-fleet-health-checks" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_router_info</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>type</code>, <code>location</code>, <code>transport</code>, <code>has_ssh</code>, <code>host_key_mode</code></td>
+<td style="text-align: left;">Scrape-time metadata per configured router.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_router_health_up</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>type</code>, <code>location</code></td>
+<td style="text-align: left;">Current health indicator (<code>1</code> = healthy, <code>0</code> = unhealthy).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_router_health_last_check_timestamp_seconds</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Unix timestamp of latest health evaluation (<code>0</code> if unchecked).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_health_probes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>source</code>, <code>method</code>, <code>result</code></td>
+<td style="text-align: left;">Individual health evaluations (<code>local</code> vs <code>redis</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_health_probe_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Local probe latency per router.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_health_transitions_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>to</code></td>
+<td style="text-align: left;">Health state flips (<code>healthy</code>, <code>unhealthy</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_health_sweep_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Full fleet sweep duration.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_health_coordination_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>result</code></td>
+<td style="text-align: left;">Redis health lease/lock/state operations.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ssh-pools-auth-netconf-transport">SSH Pools, Auth &amp; NETCONF Transport<a class="headerlink" href="#ssh-pools-auth-netconf-transport" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_pool_max_size</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Configured SSH connection pool capacity per router.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_pool_connections</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>state</code></td>
+<td style="text-align: left;">Live SSH pool occupancy (<code>in_use</code>, <code>idle</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_pool_checkouts_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>result</code></td>
+<td style="text-align: left;">SSH pool checkout attempts.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_pool_recycles_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>result</code></td>
+<td style="text-align: left;">SSH connection return/discard actions.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_keepalives_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>stage</code>, <code>result</code></td>
+<td style="text-align: left;">SSH keepalive probes.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_dials_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code>, <code>result</code></td>
+<td style="text-align: left;">SSH TCP/handshake dial attempts.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_dial_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">SSH dial + handshake latency.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_auth_errors_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>reason</code></td>
+<td style="text-align: left;">SSH key/certificate/host-key configuration errors.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_cert_valid_before_timestamp_seconds</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Finite OpenSSH user certificate expiration Unix timestamp.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_cert_validity_warnings_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>reason</code></td>
+<td style="text-align: left;">OpenSSH certificate expiry/clock warnings.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_commands_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code>, <code>result</code></td>
+<td style="text-align: left;">SSH commands executed (<code>buffered</code>, <code>stream</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_command_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code></td>
+<td style="text-align: left;">SSH command latency.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_ssh_output_bytes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code></td>
+<td style="text-align: left;">SSH stdout bytes read.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_stream_watchdog_timeouts_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>transport</code>, <code>reason</code></td>
+<td style="text-align: left;">Streaming idle/max/downstream-stall watchdog timeouts.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_netconf_sessions_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>result</code></td>
+<td style="text-align: left;">NETCONF subsystem + hello establishment outcomes.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_netconf_session_setup_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">NETCONF session setup duration.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_netconf_rpcs_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code>, <code>result</code></td>
+<td style="text-align: left;">NETCONF RPC command executions.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_netconf_rpc_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code></td>
+<td style="text-align: left;">NETCONF RPC execution duration.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_netconf_output_bytes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>mode</code></td>
+<td style="text-align: left;">NETCONF RPC reply payload bytes decoded.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="redis-rpc-response-cache">Redis &amp; RPC Response Cache<a class="headerlink" href="#redis-rpc-response-cache" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_cache_requests_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>result</code></td>
+<td style="text-align: left;">RPC response cache lookups (<code>hit</code>, <code>miss</code>, <code>error</code>, etc.).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_cache_writes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>result</code></td>
+<td style="text-align: left;">RPC response cache write attempts.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_cache_stream_overflow_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code></td>
+<td style="text-align: left;">Streaming responses skipped due to cache size limits.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_cache_entry_bytes</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>op</code></td>
+<td style="text-align: left;">Serialized cache entry sizes in bytes.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_rpc_cache_ttl_seconds</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Configured RPC response cache TTL.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_redis_commands_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>cmd</code>, <code>result</code></td>
+<td style="text-align: left;">Executed Redis commands and pipelines (<code>ok</code>, <code>nil</code>, <code>error</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_redis_command_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>cmd</code></td>
+<td style="text-align: left;">Redis command/pipeline latency.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_redis_pool_hits_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Scrape-time <code>go-redis</code> pool hits.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_redis_pool_misses_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Scrape-time <code>go-redis</code> pool misses.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_redis_pool_timeouts_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Scrape-time <code>go-redis</code> pool wait timeouts.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_redis_pool_connections</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>state</code></td>
+<td style="text-align: left;"><code>go-redis</code> pool connection counts (<code>total</code>, <code>idle</code>, <code>stale</code>).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="bmp-collector">BMP Collector<a class="headerlink" href="#bmp-collector" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_connections_active</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Current open BMP TCP feeds.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_connections_max</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Configured concurrent BMP connection cap.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_connections_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>result</code></td>
+<td style="text-align: left;">Accepted/rejected BMP connections.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_up</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>matched</code></td>
+<td style="text-align: left;">Active BMP session indicator per router.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_connected_timestamp_seconds</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Connection Unix timestamp per router.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_peers_established</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Established BGP peers per active BMP session.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_queue_length</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Buffered BMP writer events per session.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_queue_capacity</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Per-session BMP writer queue capacity.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_replacements_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Active sessions replaced by a reconnect.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_session_disconnects_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>reason</code></td>
+<td style="text-align: left;">BMP session disconnects by reason.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_messages_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>type</code></td>
+<td style="text-align: left;">Decoded RFC 7854 BMP messages.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_bytes_received_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Raw BMP frame bytes received.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_decode_errors_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>stage</code></td>
+<td style="text-align: left;">BMP/BGP decode errors by parser stage.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_route_mutations_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>table</code>, <code>action</code>, <code>policy</code></td>
+<td style="text-align: left;">Processed BMP RIB route announce/withdraw events.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_eor_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">End-of-RIB markers observed.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_peer_events_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>event</code></td>
+<td style="text-align: left;">Peer Up/Down lifecycle transitions.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_rib_prefixes</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>type</code></td>
+<td style="text-align: left;">In-memory prefix counts (<code>received</code>, <code>accepted</code>, <code>sent</code>, <code>locrib</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_peer_up</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>peer_ip</code>, <code>peer_asn</code></td>
+<td style="text-align: left;">Per-peer up state (only when <code>metrics.per_peer_bmp: true</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_peer_prefixes</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>router</code>, <code>peer_ip</code>, <code>peer_asn</code>, <code>type</code></td>
+<td style="text-align: left;">Per-peer prefix counts (only when <code>metrics.per_peer_bmp: true</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_flush_batches_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>result</code></td>
+<td style="text-align: left;">Redis RIB flush batches.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_flush_batch_size</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Mutations coalesced per flush batch.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_flush_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Redis flush batch write latency.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_heartbeats_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>result</code></td>
+<td style="text-align: left;">Session heartbeat refreshes in Redis.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_reconciliations_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code>, <code>trigger</code>, <code>result</code></td>
+<td style="text-align: left;">Stale-peer reconciliations.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_stale_peers_removed_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>router</code></td>
+<td style="text-align: left;">Stale peers purged during reconciliation.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_queries_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>op</code>, <code>strategy</code>, <code>result</code></td>
+<td style="text-align: left;">Redis BMP route/peer lookups.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_bmp_query_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>op</code></td>
+<td style="text-align: left;">Redis BMP query latency.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="bgp-communities">BGP Communities<a class="headerlink" href="#bgp-communities" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Metric</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Labels</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_documents_loaded</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>source</code></td>
+<td style="text-align: left;">Loaded definition documents (<code>local</code>, <code>iana</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_rules_loaded</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>source</code></td>
+<td style="text-align: left;">Compiled community rules (<code>local</code>, <code>iana</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_cdr_index_asns</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">ASNs indexed in RPKI CDR.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_cdr_index_urls</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Total CDR definition URLs indexed.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_external_cache_entries</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;"><code>state</code></td>
+<td style="text-align: left;">In-memory external community cache entries (<code>positive</code>, <code>negative</code>, <code>expired</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_external_fetches_in_flight</code></td>
+<td style="text-align: left;">Gauge</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;">Current concurrent external ASN community fetches.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_decodes_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>result</code></td>
+<td style="text-align: left;">Community decode outcomes.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_cache_lookups_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>layer</code>, <code>result</code></td>
+<td style="text-align: left;">Cache lookups across memory/Redis layers.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_cache_evictions_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>reason</code></td>
+<td style="text-align: left;">External cache evictions.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_external_fetches_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>source</code>, <code>result</code></td>
+<td style="text-align: left;">Remote community definition fetches.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_external_fetch_duration_seconds</code></td>
+<td style="text-align: left;">Histogram</td>
+<td style="text-align: left;"><code>source</code></td>
+<td style="text-align: left;">Remote community fetch latency.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_ssrf_blocked_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>reason</code></td>
+<td style="text-align: left;">Remote fetches blocked by SSRF/DNS validation.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_resolver_lookups_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>backend</code>, <code>result</code></td>
+<td style="text-align: left;">ASN-to-website lookups (<code>peeringdb</code>, <code>rdap</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_reloads_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>source</code>, <code>result</code></td>
+<td style="text-align: left;">Community catalog reloads.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_reload_errors_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>source</code>, <code>stage</code></td>
+<td style="text-align: left;">Reload failures by stage.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>looking_glass_communities_publish_requests_total</code></td>
+<td style="text-align: left;">Counter</td>
+<td style="text-align: left;"><code>code</code></td>
+<td style="text-align: left;">HTTP responses served from <code>/.well-known/bgp-communities.json</code>.</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.expand", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
