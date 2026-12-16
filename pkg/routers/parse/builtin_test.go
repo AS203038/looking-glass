@@ -91,6 +91,118 @@ func TestParseLinuxPingIPv6(t *testing.T) {
 	}
 }
 
+// TestParseLinuxPingIPv6Variants verifies nested rDNS headers, unspaced hostnames, trailing :: sources, colon-attached sources, and duplicate clauses.
+func TestParseLinuxPingIPv6Variants(t *testing.T) {
+	t.Run("nested_rdns_stream_and_batch", func(t *testing.T) {
+		const out = `PING google.com(lh-in-x64.1e100.net (2a00:1450:4010:c01::64)) from 2a0d:bbc0:100:4::1 : 72 data bytes
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=1 ttl=111 time=7.53 ms
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=2 ttl=111 time=7.58 ms
+
+--- google.com ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 10ms
+rtt min/avg/max/mdev = 7.530/7.555/7.580/0.025 ms
+`
+		s := parseLinuxPing([]byte(out))
+		if s == nil {
+			t.Fatal("parseLinuxPing returned nil")
+		}
+		if s.Target != "2a00:1450:4010:c01::64" || s.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("target/source = %q / %q", s.Target, s.Source)
+		}
+		if s.PacketsSent != 2 || s.PacketsReceived != 2 || s.RttAvgMs != float32(7.555) {
+			t.Errorf("stats = %+v", s)
+		}
+
+		st := BuiltinParser{}.NewStream(OpPing, Config{})
+		defer st.Close()
+		var live []*pb.PingStats
+		emit := func(ev StreamEvent) error {
+			if ev.Ping != nil {
+				live = append(live, ev.Ping)
+			}
+			return nil
+		}
+		if err := st.Feed([]byte(out), emit); err != nil {
+			t.Fatal(err)
+		}
+		res, err := st.Finish(emit)
+		if err != nil || res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Finish = %+v, err=%v", res, err)
+		}
+		if len(live) != 2 {
+			t.Fatalf("live count = %d, want 2", len(live))
+		}
+		if live[1].Target != "2a00:1450:4010:c01::64" || live[1].Source != "2a0d:bbc0:100:4::1" {
+			t.Errorf("live[1] = %+v", live[1])
+		}
+	})
+
+	t.Run("hostname_no_space", func(t *testing.T) {
+		const out = `PING google.com(2a00:1450:4010:c01::64) from 2a0d:bbc0:100:4::1 : 72 data bytes
+--- google.com ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 1.000/1.000/1.000/0.000 ms
+`
+		s := parseLinuxPing([]byte(out))
+		if s == nil || s.Target != "2a00:1450:4010:c01::64" || s.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("stats = %+v", s)
+		}
+	})
+
+	t.Run("spaced_header", func(t *testing.T) {
+		const out = `PING 2a00:1450:4010:c03::65 (2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4::1 : 56 data bytes
+--- 2a00:1450:4010:c03::65 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+`
+		s := parseLinuxPing([]byte(out))
+		if s == nil || s.Target != "2a00:1450:4010:c03::65" || s.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("stats = %+v", s)
+		}
+	})
+
+	t.Run("trailing_double_colon_source", func(t *testing.T) {
+		const out = `PING 2a00:1450:4010:c03::65(2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4:: : 72 data bytes
+--- 2a00:1450:4010:c03::65 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+`
+		s := parseLinuxPing([]byte(out))
+		if s == nil || s.Target != "2a00:1450:4010:c03::65" || s.Source != "2a0d:bbc0:100:4::" {
+			t.Fatalf("stats = %+v", s)
+		}
+	})
+
+	t.Run("colon_attached_sources", func(t *testing.T) {
+		const out4 = `PING 1.1.1.1 (1.1.1.1) from 10.0.0.1: 56(84) bytes of data.
+--- 1.1.1.1 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+`
+		s4 := parseLinuxPing([]byte(out4))
+		if s4 == nil || s4.Target != "1.1.1.1" || s4.Source != "10.0.0.1" {
+			t.Fatalf("v4 stats = %+v", s4)
+		}
+
+		const out6 = `PING 2a00:1450:4010:c03::65(2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4::1: 72 data bytes
+--- 2a00:1450:4010:c03::65 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+`
+		s6 := parseLinuxPing([]byte(out6))
+		if s6 == nil || s6.Target != "2a00:1450:4010:c03::65" || s6.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("v6 stats = %+v", s6)
+		}
+	})
+
+	t.Run("duplicates_clause", func(t *testing.T) {
+		const out = `PING 2001:db8::1(2001:db8::1) from 2a0d:bbc0:100:4::1 : 72 data bytes
+--- 2001:db8::1 ping statistics ---
+2 packets transmitted, 2 received, +1 duplicates, 0% packet loss, time 10ms
+`
+		s := parseLinuxPing([]byte(out))
+		if s == nil || s.PacketsSent != 2 || s.PacketsReceived != 2 || s.LossPct != 0 {
+			t.Fatalf("stats = %+v", s)
+		}
+	})
+}
+
 // TestParseLinuxPingEmpty verifies that empty or non-ping input
 // returns nil.
 func TestParseLinuxPingEmpty(t *testing.T) {

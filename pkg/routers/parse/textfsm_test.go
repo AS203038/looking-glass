@@ -78,6 +78,159 @@ func TestTextFSMParserAristaPing(t *testing.T) {
 	}
 }
 
+// TestTextFSMParserAristaPingIPv6 verifies IPv6 target, source, reply streaming, and summary parsing for Arista EOS ping output.
+func TestTextFSMParserAristaPingIPv6(t *testing.T) {
+	t.Run("literal_target", func(t *testing.T) {
+		const out = `PING 2a00:1450:4010:c03::65(2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4::1 : 72 data bytes
+80 bytes from 2a00:1450:4010:c03::65: icmp_seq=1 ttl=58 time=10.12 ms
+80 bytes from 2a00:1450:4010:c03::65: icmp_seq=2 ttl=58 time=10.15 ms
+80 bytes from 2a00:1450:4010:c03::65: icmp_seq=3 ttl=58 time=10.19 ms
+80 bytes from 2a00:1450:4010:c03::65: icmp_seq=4 ttl=58 time=10.14 ms
+80 bytes from 2a00:1450:4010:c03::65: icmp_seq=5 ttl=58 time=10.15 ms
+
+--- 2a00:1450:4010:c03::65 ping statistics ---
+5 packets transmitted, 5 received, 0% packet loss, time 4005ms
+rtt min/avg/max/mdev = 10.120/10.150/10.190/0.070 ms
+`
+		got := mustParseAll(t, "arista_eos_ping", out)
+		if got.Ping.Target != "2a00:1450:4010:c03::65" || got.Ping.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("target/source = %q / %q, want 2a00:1450:4010:c03::65 / 2a0d:bbc0:100:4::1", got.Ping.Target, got.Ping.Source)
+		}
+		if got.Ping.PacketsSent != 5 || got.Ping.PacketsReceived != 5 || got.Ping.LossPct != 0 {
+			t.Errorf("packets/loss = %+v", got.Ping)
+		}
+	})
+
+	t.Run("hostname_nested_rdns_stream_and_parse", func(t *testing.T) {
+		const out = `PING google.com(lh-in-x64.1e100.net (2a00:1450:4010:c01::64)) from 2a0d:bbc0:100:4::1 : 72 data bytes
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=1 ttl=111 time=7.53 ms
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=2 ttl=111 time=7.53 ms
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=3 ttl=111 time=7.58 ms
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=4 ttl=111 time=7.51 ms
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=5 ttl=111 time=7.58 ms
+
+--- google.com ping statistics ---
+5 packets transmitted, 5 received, 0% packet loss, time 32ms
+rtt min/avg/max/mdev = 7.515/7.549/7.582/0.027 ms, ipg/ewma 8.002/7.541 ms
+`
+		got := mustParseAll(t, "arista_eos_ping", out)
+		if got.Ping.Target != "2a00:1450:4010:c01::64" || got.Ping.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("Parse target/source = %q / %q", got.Ping.Target, got.Ping.Source)
+		}
+		if got.Ping.PacketsSent != 5 || got.Ping.PacketsReceived != 5 || got.Ping.LossPct != 0 ||
+			got.Ping.RttMinMs != float32(7.515) || got.Ping.RttAvgMs != float32(7.549) ||
+			got.Ping.RttMaxMs != float32(7.582) || got.Ping.RttMdevMs != float32(0.027) {
+			t.Errorf("Parse stats = %+v", got.Ping)
+		}
+
+		st := TextFSMParser{}.NewStream(OpPing, Config{Template: "arista_eos_ping"})
+		defer st.Close()
+		var live []*pb.PingStats
+		emit := func(ev StreamEvent) error {
+			if ev.Ping != nil {
+				live = append(live, ev.Ping)
+			}
+			return nil
+		}
+		for _, line := range strings.SplitAfter(out, "\n") {
+			if line == "" {
+				continue
+			}
+			if err := st.Feed([]byte(line), emit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := st.Finish(emit)
+		if err != nil || res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Finish = %+v, err=%v", res, err)
+		}
+		if len(live) != 5 {
+			t.Fatalf("live ping count = %d, want 5", len(live))
+		}
+		for i, snap := range live {
+			if snap.Target != "2a00:1450:4010:c01::64" || snap.Source != "2a0d:bbc0:100:4::1" || snap.PacketsReceived != uint32(i+1) {
+				t.Errorf("live[%d] = %+v", i, snap)
+			}
+		}
+		final := res.Payload.(*pb.PingStats)
+		if final.Target != "2a00:1450:4010:c01::64" || final.Source != "2a0d:bbc0:100:4::1" ||
+			final.RttMinMs != float32(7.515) || final.RttAvgMs != float32(7.549) ||
+			final.RttMaxMs != float32(7.582) || final.RttMdevMs != float32(0.027) {
+			t.Errorf("stream final stats = %+v", final)
+		}
+	})
+
+	t.Run("ip_with_nested_rdns", func(t *testing.T) {
+		const out = `PING 2a00:1450:4010:c01::64(lh-in-x64.1e100.net (2a00:1450:4010:c01::64)) from 2a0d:bbc0:100:4::1 : 72 data bytes
+80 bytes from lh-in-x64.1e100.net (2a00:1450:4010:c01::64): icmp_seq=1 ttl=111 time=7.53 ms
+
+--- 2a00:1450:4010:c01::64 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 7.530/7.530/7.530/0.000 ms
+`
+		got := mustParseAll(t, "arista_eos_ping", out)
+		if got.Ping.Target != "2a00:1450:4010:c01::64" || got.Ping.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("target/source = %q / %q", got.Ping.Target, got.Ping.Source)
+		}
+	})
+
+	t.Run("spaced_header_with_interface", func(t *testing.T) {
+		const out = `PING 2a00:1450:4010:c03::65 (2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4::1 eth0: 56 data bytes
+64 bytes from 2a00:1450:4010:c03::65: icmp_seq=1 ttl=58 time=1.00 ms
+
+--- 2a00:1450:4010:c03::65 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms
+rtt min/avg/max/mdev = 1.000/1.000/1.000/0.000 ms
+`
+		got := mustParseAll(t, "arista_eos_ping", out)
+		if got.Ping.Target != "2a00:1450:4010:c03::65" || got.Ping.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("target/source = %q / %q", got.Ping.Target, got.Ping.Source)
+		}
+	})
+
+	t.Run("trailing_double_colon_and_colon_attached_sources", func(t *testing.T) {
+		const outTrailing = `PING 2a00:1450:4010:c03::65(2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4:: : 72 data bytes
+--- 2a00:1450:4010:c03::65 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+`
+		gotTrailing := mustParseAll(t, "arista_eos_ping", outTrailing)
+		if gotTrailing.Ping.Target != "2a00:1450:4010:c03::65" || gotTrailing.Ping.Source != "2a0d:bbc0:100:4::" {
+			t.Fatalf("trailing :: target/source = %q / %q", gotTrailing.Ping.Target, gotTrailing.Ping.Source)
+		}
+
+		const outAttached6 = `PING 2a00:1450:4010:c03::65(2a00:1450:4010:c03::65) from 2a0d:bbc0:100:4::1: 72 data bytes
+--- 2a00:1450:4010:c03::65 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+`
+		gotAttached6 := mustParseAll(t, "arista_eos_ping", outAttached6)
+		if gotAttached6.Ping.Target != "2a00:1450:4010:c03::65" || gotAttached6.Ping.Source != "2a0d:bbc0:100:4::1" {
+			t.Fatalf("attached v6 target/source = %q / %q", gotAttached6.Ping.Target, gotAttached6.Ping.Source)
+		}
+
+		const outAttached4 = `PING 1.1.1.1 (1.1.1.1) from 10.0.0.1: 56(84) bytes of data.
+--- 1.1.1.1 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+`
+		gotAttached4 := mustParseAll(t, "arista_eos_ping", outAttached4)
+		if gotAttached4.Ping.Target != "1.1.1.1" || gotAttached4.Ping.Source != "10.0.0.1" {
+			t.Fatalf("attached v4 target/source = %q / %q", gotAttached4.Ping.Target, gotAttached4.Ping.Source)
+		}
+	})
+
+	t.Run("ipv6_loss_with_errors", func(t *testing.T) {
+		const out = `PING 2001:db8::1(2001:db8::1) from 2a0d:bbc0:100:4::1 : 72 data bytes
+
+--- 2001:db8::1 ping statistics ---
+5 packets transmitted, 0 received, +5 errors, 100% packet loss, time 4000ms
+`
+		got := mustParseAll(t, "arista_eos_ping", out)
+		if got.Ping.Target != "2001:db8::1" || got.Ping.Source != "2a0d:bbc0:100:4::1" ||
+			got.Ping.PacketsSent != 5 || got.Ping.PacketsReceived != 0 || got.Ping.LossPct != 100 {
+			t.Fatalf("loss stats = %+v", got.Ping)
+		}
+	})
+}
+
 const ciscoIOSPingSample = `Type escape sequence to abort.
 Sending 5, 100-byte ICMP Echos to 1.1.1.1, timeout is 2 seconds:
 Packet sent with a source address of 10.0.0.1
@@ -202,6 +355,79 @@ func TestTextFSMParserJuniperPing(t *testing.T) {
 	if stats.RttAvgMs < 2.34 || stats.RttAvgMs > 2.35 {
 		t.Errorf("RttAvgMs = %f, want ~2.345", stats.RttAvgMs)
 	}
+}
+
+// TestTextFSMParserJuniperPingIPv6 verifies Junos PING6 headers, comma-delimited replies, std-dev summaries, and 100% loss.
+func TestTextFSMParserJuniperPingIPv6(t *testing.T) {
+	t.Run("rapid", func(t *testing.T) {
+		const out = `PING6(56=40+8+8 bytes) 2001:db8::1 --> 2606:4700:4700::1111
+!!!!!
+--- 2606:4700:4700::1111 ping6 statistics ---
+5 packets transmitted, 5 packets received, 0% packet loss
+round-trip min/avg/max/std-dev = 1.234/2.345/3.456/0.789 ms
+`
+		got := mustParseAll(t, "juniper_junos_ping", out)
+		if got.Ping.Target != "2606:4700:4700::1111" || got.Ping.Source != "2001:db8::1" {
+			t.Fatalf("target/source = %q / %q", got.Ping.Target, got.Ping.Source)
+		}
+		if got.Ping.PacketsSent != 5 || got.Ping.PacketsReceived != 5 || got.Ping.LossPct != 0 ||
+			got.Ping.RttMdevMs != float32(0.789) {
+			t.Errorf("stats = %+v", got.Ping)
+		}
+	})
+
+	t.Run("non_rapid_streaming", func(t *testing.T) {
+		const out = `PING6(56=40+8+8 bytes) 2001:db8::1 --> 2606:4700:4700::1111
+16 bytes from 2606:4700:4700::1111, icmp_seq=0 hlim=58 time=1.234 ms
+16 bytes from 2606:4700:4700::1111, icmp_seq=1 hlim=58 time=2.345 ms
+
+--- 2606:4700:4700::1111 ping6 statistics ---
+2 packets transmitted, 2 packets received, 0% packet loss
+round-trip min/avg/max/std-dev = 1.234/1.790/2.345/0.556 ms
+`
+		st := TextFSMParser{}.NewStream(OpPing, Config{Template: "juniper_junos_ping"})
+		defer st.Close()
+		var live []*pb.PingStats
+		emit := func(ev StreamEvent) error {
+			if ev.Ping != nil {
+				live = append(live, ev.Ping)
+			}
+			return nil
+		}
+		for _, line := range strings.SplitAfter(out, "\n") {
+			if line == "" {
+				continue
+			}
+			if err := st.Feed([]byte(line), emit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := st.Finish(emit)
+		if err != nil || res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+			t.Fatalf("Finish = %+v, err=%v", res, err)
+		}
+		if len(live) != 2 {
+			t.Fatalf("live count = %d, want 2", len(live))
+		}
+		final := res.Payload.(*pb.PingStats)
+		if final.Target != "2606:4700:4700::1111" || final.Source != "2001:db8::1" ||
+			final.PacketsSent != 2 || final.PacketsReceived != 2 || final.RttMdevMs != float32(0.556) {
+			t.Errorf("final stats = %+v", final)
+		}
+	})
+
+	t.Run("loss", func(t *testing.T) {
+		const out = `PING6(56=40+8+8 bytes) 2001:db8::1 --> 2001:db8::2
+
+--- 2001:db8::2 ping6 statistics ---
+5 packets transmitted, 0 packets received, 100% packet loss
+`
+		got := mustParseAll(t, "juniper_junos_ping", out)
+		if got.Ping.Target != "2001:db8::2" || got.Ping.Source != "2001:db8::1" ||
+			got.Ping.PacketsSent != 5 || got.Ping.PacketsReceived != 0 || got.Ping.LossPct != 100 {
+			t.Fatalf("loss stats = %+v", got.Ping)
+		}
+	})
 }
 
 const juniperTracerouteSample = `traceroute to 1.1.1.1 (1.1.1.1), 30 hops max, 40 byte packets
@@ -544,6 +770,48 @@ func TestTextFSMParserNokiaPing(t *testing.T) {
 	}
 	if stats.RttMdevMs < 0.15 || stats.RttMdevMs > 0.16 {
 		t.Errorf("RttMdevMs = %f, want ~0.156", stats.RttMdevMs)
+	}
+}
+
+// TestTextFSMParserNokiaPingIPv6 verifies Nokia SR OS IPv6 ping reply streaming without trailing responder colons and summary stats.
+func TestTextFSMParserNokiaPingIPv6(t *testing.T) {
+	const out = `PING 2606:4700:4700::1111 56 data bytes
+64 bytes from 2606:4700:4700::1111 icmp_seq=1 hlim=58 time=2.04ms.
+64 bytes from 2606:4700:4700::1111 icmp_seq=2 hlim=58 time=2.10ms.
+
+---- 2606:4700:4700::1111 PING Statistics ----
+2 packets transmitted, 2 packets received, 0.00% packet loss
+round-trip min = 2.040ms, avg = 2.070ms, max = 2.100ms, stddev = 0.030ms
+`
+	st := TextFSMParser{}.NewStream(OpPing, Config{Template: "nokia_sros_ping"})
+	defer st.Close()
+	var live []*pb.PingStats
+	emit := func(ev StreamEvent) error {
+		if ev.Ping != nil {
+			live = append(live, ev.Ping)
+		}
+		return nil
+	}
+	for _, line := range strings.SplitAfter(out, "\n") {
+		if line == "" {
+			continue
+		}
+		if err := st.Feed([]byte(line), emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := st.Finish(emit)
+	if err != nil || res.Status != pb.ParseStatus_PARSE_STATUS_OK {
+		t.Fatalf("Finish = %+v, err=%v", res, err)
+	}
+	if len(live) != 2 {
+		t.Fatalf("live count = %d, want 2", len(live))
+	}
+	final := res.Payload.(*pb.PingStats)
+	if final.Target != "2606:4700:4700::1111" || final.PacketsSent != 2 || final.PacketsReceived != 2 ||
+		final.RttMinMs != float32(2.040) || final.RttAvgMs != float32(2.070) ||
+		final.RttMaxMs != float32(2.100) || final.RttMdevMs != float32(0.030) {
+		t.Errorf("final stats = %+v", final)
 	}
 }
 

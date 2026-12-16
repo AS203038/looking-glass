@@ -110,13 +110,8 @@ func (s *builtinStream) processLine(line string, emit func(StreamEvent) error) e
 	switch s.op {
 	case OpPing:
 		if !s.pingHeaderSeen && strings.Contains(line, "PING") {
-			if m := pingHeaderRE.FindStringSubmatch(line); len(m) == 3 {
-				s.pingAcc.setMeta(m[1], m[2])
-				s.pingHeaderSeen = true
-				return nil
-			}
-			if m := pingHeader6.FindStringSubmatch(line); len(m) == 4 {
-				s.pingAcc.setMeta(m[2], m[3])
+			if target, source, ok := parseLinuxPingHeader(line); ok {
+				s.pingAcc.setMeta(target, source)
 				s.pingHeaderSeen = true
 				return nil
 			}
@@ -222,12 +217,23 @@ func (s *builtinStream) Close() {
 }
 
 var (
-	pingHeaderRE = regexp.MustCompile(`(?m)^PING\s+\S+\s+\(([0-9a-fA-F:.]+)\)(?:\s+from\s+([0-9a-fA-F:.]+))?`)
-	pingHeader6  = regexp.MustCompile(`(?m)^PING\s+([0-9a-fA-F:.]+)\(([0-9a-fA-F:.]+)\)(?:\s+from\s+([0-9a-fA-F:.]+))?`)
-	pingReplyRE  = regexp.MustCompile(`^\d+\s+bytes\s+from\s+\S+:\s+icmp_seq=(\d+)\s+.*time=(\d+(?:\.\d+)?)\s*ms`)
-	pingStatsRE  = regexp.MustCompile(`(?m)^(\d+)\s+packets transmitted,\s+(\d+)\s+received(?:,\s+(?:\+\d+\s+errors,\s+)?(?:(\d+(?:\.\d+)?)%\s+packet loss))?`)
-	pingRTTRE    = regexp.MustCompile(`(?m)^(?:rtt|round-trip)\s+min/avg/max/(?:mdev|stddev)\s+=\s+(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)\s+ms`)
+	pingHeaderNestedRE = regexp.MustCompile(`(?m)^PING[ \t]+[^\s(]+[ \t]*\([^\s()]+[ \t]+\(([0-9a-fA-F:.]+)\)\)(?:[ \t]+from[ \t]+([0-9a-fA-F:.]*[0-9a-fA-F]|(?:[0-9a-fA-F]+:)+:|::)(?:[ \t]|,|:(?:[ \t]|\r?$)|\r?$))?`)
+	pingHeaderRE       = regexp.MustCompile(`(?m)^PING[ \t]+[^\s(]+[ \t]*\(([0-9a-fA-F:.]+)\)(?:[ \t]+from[ \t]+([0-9a-fA-F:.]*[0-9a-fA-F]|(?:[0-9a-fA-F]+:)+:|::)(?:[ \t]|,|:(?:[ \t]|\r?$)|\r?$))?`)
+	pingReplyRE        = regexp.MustCompile(`^\d+\s+bytes\s+from\s+\S+(?:\s+\([^)]+\))?:\s+icmp_(?:seq|req)=(\d+)\s+.*time=(\d+(?:\.\d+)?)\s*ms`)
+	pingStatsRE        = regexp.MustCompile(`(?m)^(\d+)\s+packets transmitted,\s+(\d+)\s+received(?:,\s+(?:\+\d+\s+\w+,\s+)*(?:(\d+(?:\.\d+)?)%\s+packet loss))?`)
+	pingRTTRE          = regexp.MustCompile(`(?m)^(?:rtt|round-trip)\s+min/avg/max/(?:mdev|stddev)\s+=\s+(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)\s+ms`)
 )
+
+// parseLinuxPingHeader extracts target and optional source addresses from an iputils PING header.
+func parseLinuxPingHeader(text string) (target, source string, ok bool) {
+	if m := pingHeaderNestedRE.FindStringSubmatch(text); len(m) == 3 {
+		return m[1], m[2], true
+	}
+	if m := pingHeaderRE.FindStringSubmatch(text); len(m) == 3 {
+		return m[1], m[2], true
+	}
+	return "", "", false
+}
 
 // parseLinuxPing extracts a [pb.PingStats] from raw iputils ping
 // output, or nil when no statistics block was found.
@@ -251,15 +257,10 @@ func parseLinuxPing(raw []byte) *pb.PingStats {
 
 	hasHeader := strings.Contains(text, "PING")
 	if hasHeader {
-		if m := pingHeaderRE.FindStringSubmatch(text); len(m) == 3 {
-			stats.Target = m[1]
-			if m[2] != "" {
-				stats.Source = m[2]
-			}
-		} else if m := pingHeader6.FindStringSubmatch(text); len(m) == 4 {
-			stats.Target = m[2]
-			if m[3] != "" {
-				stats.Source = m[3]
+		if target, source, ok := parseLinuxPingHeader(text); ok {
+			stats.Target = target
+			if source != "" {
+				stats.Source = source
 			}
 		}
 	}

@@ -1,5 +1,5 @@
-Value Filldown,Required target ([^)\s]+)
-Value Filldown source ([^,\s:]+)
+Value Filldown,Required target ([0-9a-fA-F:.]+)
+Value Filldown source ([0-9a-fA-F:.]*[0-9a-fA-F]|(?:[0-9a-fA-F]+:)+:|::)
 Value seq (\d+)
 Value rtt_ms (\d+(?:\.\d+)?)
 Value packets_sent (\d+)
@@ -11,12 +11,12 @@ Value rtt_max_ms (\d+(?:\.\d+)?)
 Value rtt_mdev_ms (\d+(?:\.\d+)?)
 
 Start
-  ^PING\s+\S+\s+\(${target}\)(?:\s+from\s+${source})? -> Stats
-  ^PING\s+${target}\(\S+\)(?:\s+from\s+${source})? -> Stats
+  ^PING\s+[^\s(]+\s*\([^\s()]+\s+\(${target}\)\)(?:\s+from\s+${source}(?:\s|,|:(?:\s|$$)|$$))? -> Stats
+  ^PING\s+[^\s(]+\s*\(${target}\)(?:\s+from\s+${source}(?:\s|,|:(?:\s|$$)|$$))? -> Stats
 
 Stats
-  ^\d+\s+bytes\s+from\s+\S+:\s+icmp_seq=${seq}\s+.*time=${rtt_ms}\s*ms -> Record
-  ^${packets_sent}\s+packets transmitted,\s+${packets_received}\s+received,\s+(?:\+\d+\s+errors,\s+)?${loss_pct}%\s+packet loss
+  ^\d+\s+bytes\s+from\s+\S+(?:\s+\([^)]+\))?:\s+icmp_(?:seq|req)=${seq}\s+.*time=${rtt_ms}\s*ms -> Record
+  ^${packets_sent}\s+packets transmitted,\s+${packets_received}\s+received,\s+(?:\+\d+\s+\w+,\s+)*${loss_pct}%\s+packet loss
   ^(?:rtt|round-trip)\s+min/avg/max/(?:mdev|stddev)\s+=\s+${rtt_min_ms}/${rtt_avg_ms}/${rtt_max_ms}/${rtt_mdev_ms}\s+ms -> Record End
 
 End
