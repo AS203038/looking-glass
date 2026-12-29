@@ -21,7 +21,7 @@
 		"@connectrpc/connect-web": "^2.4.2",
 		"@lucide/svelte": "^1.96.0",
 		"@sentry/svelte": "^11.29.0",
-		"diff": "^9.0.0"
+		"diff": "^10.0.1"
 	},
 	"devDependencies": {
 		"@eslint/compat": "^2.1.1",
